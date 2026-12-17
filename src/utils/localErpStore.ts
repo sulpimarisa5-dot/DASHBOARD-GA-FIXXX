@@ -1,0 +1,1771 @@
+import {
+  ROLE_MATRIX_ALL_KEYS,
+  type AccessCardRecord,
+  type ActivityLogRecord,
+  type AppSettings,
+  type AssetCategoryRecord,
+  type AssetMaintenanceRecord,
+  type AssetRecord,
+  type AssetTransferRecord,
+  type AuditRecord,
+  type CardHistoryRecord,
+  type DashboardAccessRules,
+  type DashboardFleetDailyUnitStatus,
+  type DashboardNotification,
+  type DashboardWarningItem,
+  type DepartmentRecord,
+  type DivisionOpsRecord,
+  type DriverSimRecord,
+  type ErpDashboardSummary,
+  type ErpMenuId,
+  type ErpRole,
+  type ErpRoleCode,
+  type ErpUser,
+  type FacilityTourRecord,
+  type FleetComplianceAlertItem,
+  type FleetOperationalLogRecord,
+  type GaBudgetRecord,
+  type GaLicenseRecord,
+  type GoogleAccountRequestRecord,
+  type HygieneDispenserItemRecord,
+  type HygieneLogisticsRecord,
+  type HygieneMonthlyCleaningRecord,
+  type HygieneRefillLogRecord,
+  type InspectionRecord,
+  type LinenCleanroomChecklistRecord,
+  type LinenFindingRecord,
+  type LinenSlaEvaluationRecord,
+  type LinenStockCardRecord,
+  type LinenVendorChecklistRecord,
+  type LocationRecord,
+  type MasterItemRecord,
+  type MeetingRoomBookingItem,
+  type MonthlyRiskRecord,
+  type MonthlyWorkProgramRecord,
+  type MortuaryApdChecklistRecord,
+  type MortuaryRecord,
+  type OperationalChecklistMonitorRecord,
+  type ParkingCardRecord,
+  type ParkingTransactionRecord,
+  type PinRoleProfileKey,
+  type ReportHistoryRecord,
+  type RolePermissionEntry,
+  type SecurityCctvComplianceRecord,
+  type SecurityCctvOpeningRecord,
+  type SecuritySlaEvaluationRecord,
+  type SlaRecord,
+  type VehicleCardUsageRecord,
+  type VehicleHygieneCategory,
+  type VehicleHygieneLogRecord,
+  type VehicleMaintenanceRecord,
+  type VehicleRecord,
+  type VehicleTaxRecord,
+  type VehicleUsageRecord,
+  type VehicleWashScheduleRecord,
+} from '../types/erp';
+import type { PublicPortalSummary } from '../types/ga';
+import {
+  calculateAuditSummary,
+  deriveSlaStatus,
+  diffDaysFromDate,
+  filterActiveFacilityTours,
+  filterActiveWorkPrograms,
+  getCurrentTransportationShift,
+  getDefaultDashboardAccessRules,
+  getDefaultPermissionForRoleModule,
+  getLocalIsoDate,
+  getMonthTurnoverInfo,
+  getMortuaryMissingFields,
+  isMeetingRoomUsedForDate,
+  syncDerivedModulePermissions,
+  TRANSPORTATION_SHIFT_WINDOWS,
+} from './erpLogic';
+
+export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
+export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
+export const OFFICER_NAME_STORAGE_PREFIX = 'mhkn_ga_officer_name_';
+export const DATA_MUTATED_EVENT = 'mhkn-ga-data-mutated';
+
+export interface StoredAttachment {
+  id: string;
+  entityType: string;
+  entityId: string;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+export interface MeetingRoomDef {
+  id: string;
+  roomCode: string;
+  name: string;
+  floor: string;
+  capacity: number;
+}
+
+export interface LocalErpDatabase {
+  version: number;
+  updatedAt: string;
+  settings: AppSettings;
+  externalWorksheetUrl: string;
+  externalWorksheetName: string;
+  dashboardAccessRules: DashboardAccessRules;
+  roles: ErpRole[];
+  rolePermissions: Record<string, RolePermissionEntry[]>;
+  users: ErpUser[];
+  departments: DepartmentRecord[];
+  locations: LocationRecord[];
+  assetCategories: AssetCategoryRecord[];
+  masterItems: MasterItemRecord[];
+  divisionOps: DivisionOpsRecord[];
+  slas: SlaRecord[];
+  inspections: InspectionRecord[];
+  facilityTours: FacilityTourRecord[];
+  operationalChecklists: OperationalChecklistMonitorRecord[];
+  workPrograms: MonthlyWorkProgramRecord[];
+  risks: MonthlyRiskRecord[];
+  meetingRooms: MeetingRoomDef[];
+  meetingBookings: Array<MeetingRoomBookingItem & { roomId: string }>;
+  vehicles: VehicleRecord[];
+  vehicleUsage: VehicleUsageRecord[];
+  vehicleMaintenance: VehicleMaintenanceRecord[];
+  vehicleTax: VehicleTaxRecord[];
+  vehicleWash: VehicleWashScheduleRecord[];
+  vehicleCardUsage: VehicleCardUsageRecord[];
+  driverSims: DriverSimRecord[];
+  securityCctvOpenings: SecurityCctvOpeningRecord[];
+  securityCctvCompliance: SecurityCctvComplianceRecord[];
+  securitySlaEvaluations: SecuritySlaEvaluationRecord[];
+  linenStockCards: LinenStockCardRecord[];
+  linenCleanroomChecklists: LinenCleanroomChecklistRecord[];
+  linenVendorChecklists: LinenVendorChecklistRecord[];
+  linenFindings: LinenFindingRecord[];
+  linenSlaEvaluations: LinenSlaEvaluationRecord[];
+  fleetOperationalLogs: FleetOperationalLogRecord[];
+  vehicleHygieneLogs: VehicleHygieneLogRecord[];
+  mortuary: MortuaryRecord[];
+  mortuaryApdChecklists: MortuaryApdChecklistRecord[];
+  assets: AssetRecord[];
+  assetTransfers: AssetTransferRecord[];
+  assetMaintenance: AssetMaintenanceRecord[];
+  parkingCards: ParkingCardRecord[];
+  accessCards: AccessCardRecord[];
+  cardHistory: CardHistoryRecord[];
+  parkingTransactions: ParkingTransactionRecord[];
+  audits: AuditRecord[];
+  licenses: GaLicenseRecord[];
+  budgets: GaBudgetRecord[];
+  hygieneMonthlyLogs: HygieneMonthlyCleaningRecord[];
+  hygieneLogistics: HygieneLogisticsRecord[];
+  hygieneItems: HygieneDispenserItemRecord[];
+  hygieneRefillLogs: HygieneRefillLogRecord[];
+  attachments: Record<string, StoredAttachment>;
+  reportHistory: ReportHistoryRecord[];
+  activityLogs: ActivityLogRecord[];
+  googleRequests: GoogleAccountRequestRecord[];
+}
+
+export interface ActiveSessionPayload {
+  token: string;
+  user: ErpUser;
+  permissions: RolePermissionEntry[];
+  targetMenu?: ErpMenuId;
+  savedAt: string;
+}
+
+let inMemoryDbCache: LocalErpDatabase | null = null;
+
+export function notifyLocalDataMutated(source: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(DATA_MUTATED_EVENT, {
+        detail: { source, at: Date.now() },
+      }),
+    );
+  } catch {
+    // ignore event dispatch errors
+  }
+}
+
+export function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function addDaysIso(baseIso: string, deltaDays: number): string {
+  const d = new Date(`${baseIso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+export function buildPermissionsForRole(roleCode: ErpRoleCode): RolePermissionEntry[] {
+  const base = ROLE_MATRIX_ALL_KEYS.map((k) => getDefaultPermissionForRoleModule(roleCode, k));
+  return syncDerivedModulePermissions(roleCode, base);
+}
+
+export function buildScopedPermissions(
+  allowedKeys: string[],
+  canEdit = true,
+): RolePermissionEntry[] {
+  const allowSet = new Set(allowedKeys);
+  const entries: RolePermissionEntry[] = ROLE_MATRIX_ALL_KEYS.map((moduleKey) => {
+    const allowed = allowSet.has(moduleKey);
+    return {
+      moduleKey,
+      canView: allowed,
+      canCreate: allowed,
+      canEdit: allowed && canEdit,
+      canDelete: false,
+      canApprove: false,
+    };
+  });
+  return syncDerivedModulePermissions('USER', entries);
+}
+
+export function createSeedLocalErpDatabase(): LocalErpDatabase {
+  const today = getLocalIsoDate();
+  const monthPeriod = today.slice(0, 7);
+  const nowIso = new Date().toISOString();
+
+  const roles: ErpRole[] = [
+    { id: 'role-super-admin', code: 'SUPER_ADMIN', name: 'Admin General Affair', description: 'Akses penuh seluruh 9 bagian, SLA, Inspeksi, PDF & Database Google Sheets.' },
+    { id: 'role-admin', code: 'ADMIN', name: 'Koordinator GA', description: 'Pengelola operasional divisi General Affairs.' },
+    { id: 'role-user', code: 'USER', name: 'Petugas Operasional Bagian', description: 'Pelaksana operasional lapangan sesuai bagian (Security, Linen, Cleaning).' },
+    { id: 'role-viewer', code: 'VIEWER', name: 'Auditor / Viewer', description: 'Akses baca laporan operasional.' },
+  ];
+
+  const rolePermissions: Record<string, RolePermissionEntry[]> = {
+    'role-super-admin': buildPermissionsForRole('SUPER_ADMIN'),
+    'role-admin': buildPermissionsForRole('ADMIN'),
+    'role-user': buildPermissionsForRole('USER'),
+    'role-viewer': buildPermissionsForRole('VIEWER'),
+  };
+
+  const departments: DepartmentRecord[] = [
+    { id: 'dept-ga', code: 'GA', name: 'General Affairs', headName: 'Koordinator General Affairs' },
+    { id: 'dept-sec', code: 'SEC', name: 'Security', headName: 'Komandan Regu Security' },
+    { id: 'dept-cs', code: 'CS', name: 'Cleaning Service', headName: 'Supervisor Cleaning Service' },
+    { id: 'dept-lin', code: 'LIN', name: 'Linen & Laundry', headName: 'Koordinator Linen & Laundry' },
+    { id: 'dept-drv', code: 'DRV', name: 'Driver & Transport', headName: 'Koordinator Transport' },
+    { id: 'dept-hyg', code: 'HYG', name: 'Hygiene', headName: 'PJ Hygiene & Sanitasi' },
+    { id: 'dept-mrt', code: 'MRT', name: 'Mortuary', headName: 'PJ Kamar Jenazah' },
+    { id: 'dept-ast', code: 'AST', name: 'Aset Non Medis', headName: 'Staff Aset GA' },
+  ];
+
+  const locations: LocationRecord[] = [
+    { id: 'loc-b1', code: 'B1', name: 'Basement & Area Parkir', floor: 'Basement', building: 'Gedung Utama MHKN' },
+    { id: 'loc-l1', code: 'LT1', name: 'Lobby Utama & IGD', floor: 'Lantai 1', building: 'Gedung Utama MHKN' },
+    { id: 'loc-l2', code: 'LT2', name: 'Poliklinik Rawat Jalan', floor: 'Lantai 2', building: 'Gedung Utama MHKN' },
+    { id: 'loc-l3', code: 'LT3', name: 'Ruang Linen & Laundry', floor: 'Lantai 3', building: 'Gedung Utama MHKN' },
+    { id: 'loc-l5', code: 'LT5', name: 'Rawat Inap Paviliun A', floor: 'Lantai 5', building: 'Gedung Utama MHKN' },
+    { id: 'loc-l8', code: 'LT8', name: 'Kantor Manajemen & Meeting Room', floor: 'Lantai 8', building: 'Gedung Utama MHKN' },
+  ];
+
+  const assetCategories: AssetCategoryRecord[] = [
+    { id: 'cat-fn', code: 'FRN', name: 'Furnitur & Sarana Ruang', description: 'Meja, kursi, rak linen, lemari.' },
+    { id: 'cat-sec', code: 'SEC', name: 'Peralatan Keamanan', description: 'HT, metal detector, boom gate.' },
+    { id: 'cat-cs', code: 'CS', name: 'Peralatan Kebersihan', description: 'Polisher, vacuum, janitor trolley.' },
+  ];
+
+  const masterItems: MasterItemRecord[] = [
+    { id: 'mi-1', categoryType: 'sla_category', code: 'SLA-SEC', name: 'Security', description: 'Respon patroli & akses pos', isActive: true },
+    { id: 'mi-2', categoryType: 'sla_category', code: 'SLA-CS', name: 'Cleaning Service', description: 'Kebersihan klinis & publik', isActive: true },
+    { id: 'mi-3', categoryType: 'sla_category', code: 'SLA-LIN', name: 'Linen & Laundry', description: 'Distribusi & mutu linen', isActive: true },
+    { id: 'mi-4', categoryType: 'sla_category', code: 'SLA-DRV', name: 'Driver', description: 'Respon ambulans & armada', isActive: true },
+    { id: 'mi-5', categoryType: 'sla_category', code: 'SLA-HYG', name: 'Hygiene', description: 'Sanitasi, sabun, tisu, pest control', isActive: true },
+    { id: 'mi-6', categoryType: 'parking_type', code: 'PRK-MBL', name: 'Mobil Umum & Pasien', description: 'Tarif standar mobil', isActive: true },
+    { id: 'mi-7', categoryType: 'card_type', code: 'CRD-KRY', name: 'Kartu Parkir Karyawan', description: 'Kartu parkir karyawan MHKN', isActive: true },
+    { id: 'mi-7b', categoryType: 'card_type', code: 'CRD-PSN', name: 'Kartu Parkir Pasien', description: 'Kartu parkir pasien & keluarga MHKN', isActive: true },
+    { id: 'mi-8', categoryType: 'access_level', code: 'ACS-ALL', name: 'Akses Gedung Utama Lt.1-10', description: 'Kartu akses lift & koridor', isActive: true },
+    { id: 'mi-9', categoryType: 'service_type', code: 'SRV-BER', name: 'Servis Berkala 10.000 KM', description: 'Ganti oli, filter, rem', isActive: true },
+    { id: 'mi-10', categoryType: 'tax_type', code: 'TAX-STNK', name: 'Pajak Tahunan STNK', description: 'Pengesahan STNK tahunan', isActive: true },
+  ];
+
+  const users: ErpUser[] = [
+    {
+      id: 'usr-admin-ga',
+      name: 'Admin General Affair',
+      email: 'admin.ga@mhkn.local',
+      employeeId: 'GA-6666',
+      roleId: 'role-super-admin',
+      roleCode: 'SUPER_ADMIN',
+      roleName: 'Admin General Affair',
+      departmentId: 'dept-ga',
+      departmentName: 'General Affairs',
+      divisionScope: 'Semua Bagian',
+      subDivisionScope: 'Seluruh Sub-Bagian',
+      pinProfileKey: 'admin_ga',
+      status: 'Aktif',
+      createdAt: nowIso,
+    },
+    {
+      id: 'usr-security',
+      name: 'Petugas Bagian Security',
+      email: 'security.ga@mhkn.local',
+      employeeId: 'SEC-1111',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Bagian Security',
+      departmentId: 'dept-sec',
+      departmentName: 'Security',
+      divisionScope: 'Security',
+      subDivisionScope: 'Patroli, Visitor & Pos',
+      pinProfileKey: 'security',
+      status: 'Aktif',
+      createdAt: nowIso,
+    },
+    {
+      id: 'usr-linen',
+      name: 'Petugas Bagian Linen',
+      email: 'linen.ga@mhkn.local',
+      employeeId: 'LIN-2222',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Bagian Linen',
+      departmentId: 'dept-lin',
+      departmentName: 'Linen & Laundry',
+      divisionScope: 'Linen & Laundry',
+      subDivisionScope: 'Pemilahan, Cuci & Distribusi',
+      pinProfileKey: 'linen',
+      status: 'Aktif',
+      createdAt: nowIso,
+    },
+    {
+      id: 'usr-cleaning',
+      name: 'Petugas Cleaning Service',
+      email: 'cleaning.ga@mhkn.local',
+      employeeId: 'CS-3333',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Cleaning Service',
+      departmentId: 'dept-cs',
+      departmentName: 'Cleaning Service',
+      divisionScope: 'Cleaning Service',
+      subDivisionScope: 'Kebersihan & Sweeping',
+      pinProfileKey: 'cleaning',
+      status: 'Aktif',
+      createdAt: nowIso,
+    },
+  ];
+
+  const vehicles: VehicleRecord[] = [
+    { id: 'veh-1', vehicleCode: 'VH-001', name: 'Fortuner', plateNumber: 'B 1362 CJC', brand: 'Toyota', model: 'Fortuner VRZ', vehicleType: 'Mobil', year: 2023, driver: 'Dedi Kurniawan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 28450, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Unit operasional direksi & manajemen' },
+    { id: 'veh-3', vehicleCode: 'VH-003', name: 'Shuttle Hiace', plateNumber: 'B 7119 IE', brand: 'Toyota', model: 'Hiace Commuter', vehicleType: 'Mobil', year: 2023, driver: 'Agus Santoso', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 36100, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Shuttle pasien & staf MHKN' },
+    { id: 'veh-5', vehicleCode: 'AMB-001', name: 'Ambulance Hiace', plateNumber: 'B 1794 SIX', brand: 'Hyundai', model: 'H-1 Ambulance', vehicleType: 'Ambulance', year: 2023, driver: 'Surya Pratama', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 22600, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Siaga IGD 24 jam · Tabung O2 penuh' },
+    { id: 'veh-7', vehicleCode: 'MTR-001', name: 'Motor Beat', plateNumber: 'B 4368 SPT', brand: 'Honda', model: 'Beat', vehicleType: 'Motor', year: 2023, driver: 'Rizky Ramadhan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 14200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Kurir dokumen & farmasi cepat' },
+    { id: 'veh-2', vehicleCode: 'VH-002', name: 'Avanza', plateNumber: 'B 2898 SRA', brand: 'Toyota', model: 'Avanza Veloz', vehicleType: 'Mobil', year: 2022, driver: 'Rahmat Hidayat', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 41200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional logistik & antar dokumen' },
+    { id: 'veh-4', vehicleCode: 'VH-004', name: 'Avanza', plateNumber: 'B 2683 SRB', brand: 'Toyota', model: 'Avanza G', vehicleType: 'Mobil', year: 2022, driver: 'Bambang Tri', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 38900, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional harian GA' },
+    { id: 'veh-6', vehicleCode: 'AMB-002', name: 'Ambulance Luxio', plateNumber: 'B 1792 SIX', brand: 'Daihatsu', model: 'Luxio Ambulance', vehicleType: 'Ambulance', year: 2024, driver: 'Fajar Nugroho', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 15800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Unit rujukan ICU & evakuasi' },
+    { id: 'veh-8', vehicleCode: 'MTR-002', name: 'Motor Mio', plateNumber: 'B 4374 SKW', brand: 'Yamaha', model: 'Mio', vehicleType: 'Motor', year: 2022, driver: 'Yusuf Maulana', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 19800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Operasional lapangan perizinan' },
+  ];
+
+  const divisionOps: DivisionOpsRecord[] = [
+    {
+      id: 'div-sec-1',
+      recordCode: 'SEC-2026-001',
+      division: 'security',
+      subModule: 'Patroli',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'Emergency Exit Lt.1-10 & Ruang Genset',
+      title: 'Patroli Rutin Area Utilitas Vital & Pintu Darurat',
+      pic: 'A. Pratama',
+      metricValue: '100% Titik Aman',
+      status: 'Normal',
+      notes: 'Seluruh akses tangga darurat bebas hambatan, segel APAR & tekanan normal.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-sec-2',
+      recordCode: 'SEC-2026-002',
+      division: 'security',
+      subModule: 'Visitor',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'Lobby Utama & Pos Vendor',
+      title: 'Verifikasi Work Permit Vendor AC & Penukaran Kartu Tamu',
+      pic: 'M. Ridwan',
+      metricValue: '14 Tamu / 3 Vendor',
+      status: 'Normal',
+      notes: 'Seluruh vendor memiliki Work Permit valid dan telah menukar kartu identitas.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-sec-3',
+      recordCode: 'SEC-2026-003',
+      division: 'security',
+      subModule: 'Monitoring Pos & Akses Operasional',
+      recordDate: today,
+      shift: 'Siang',
+      area: 'Pos Utama, Pos IGD & Jalur Ambulans',
+      title: 'Sterilisasi Jalur Drop-Off IGD & Uji Komunikasi HT',
+      pic: 'R. Wibowo',
+      metricValue: '6 HT Aktif · Jalur Steril',
+      status: 'Normal',
+      notes: 'Jalur ambulans steril 100%, boom gate berfungsi normal (Non-CCTV).',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-cs-1',
+      recordCode: 'CS-2026-001',
+      division: 'cleaning',
+      subModule: 'Kebersihan & Sweeping',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'IGD, Poliklinik Lt.2 & Toilet Umum',
+      title: 'Damp Mopping Disinfektan & High-Touch Surfaces',
+      pic: 'Rina Kartika',
+      metricValue: '98% Kepatuhan',
+      status: 'Normal',
+      notes: 'Gagang pintu, nurse station, handrail, dan tombol lift sudah didisinfeksi.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-cs-2',
+      recordCode: 'CS-2026-002',
+      division: 'cleaning',
+      subModule: 'Kebersihan & Sweeping',
+      recordDate: today,
+      shift: 'Siang',
+      area: 'Koridor Lt.5 & TPS Sementara',
+      title: 'Pengangkutan Sampah Medis & Domestik (2/3 Kapasitas)',
+      pic: 'Siti Aminah',
+      metricValue: '12 Kantong Terangkut',
+      status: 'Selesai',
+      notes: 'Pemilahan kantong kuning infeksius dan hitam domestik sesuai standar K3RS.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-lin-1',
+      recordCode: 'LIN-2026-001',
+      division: 'linen',
+      subModule: 'Stok Linen & Wash',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'Laundry Sentral & Gudang Linen Bersih',
+      title: 'Distribusi Linen Bersih Paviliun Rawat Inap & OK',
+      pic: 'Hendra Wijaya',
+      metricValue: '420 pcs Tersalurkan',
+      status: 'Normal',
+      notes: 'Suhu termal disinfeksi 75°C terpenuhi, rotasi FIFO berjalan baik.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-lin-2',
+      recordCode: 'LIN-2026-002',
+      division: 'linen',
+      subModule: 'Kerusakan Kain',
+      recordDate: addDaysIso(today, -1),
+      shift: 'Siang',
+      area: 'Ruang Sortir Linen',
+      title: 'Rekap Linen Aphkir (Noda Permanen / Robek)',
+      pic: 'Hendra Wijaya',
+      metricValue: '6 pcs Aphkir',
+      status: 'Perlu Tindak Lanjut',
+      notes: '4 sprei & 2 selimut diajukan penggantian stok bulanan.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-drv-1',
+      recordCode: 'DRV-2026-001',
+      division: 'driver',
+      subModule: 'SLA Ambulance',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'IGD Mayapada Hospital Kuningan',
+      title: 'Respon Dispatch Ambulans Rujukan Pasien',
+      pic: 'Surya Pratama',
+      metricValue: '4 Menit Respon',
+      status: 'Selesai',
+      notes: 'Respon di bawah target SLA 5 menit, peralatan medis dan oksigen lengkap.',
+      createdAt: nowIso,
+    },
+    {
+      id: 'div-hyg-1',
+      recordCode: 'HYG-2026-001',
+      division: 'hygiene',
+      subModule: 'Limbah B3 & Medis',
+      recordDate: today,
+      shift: 'Pagi',
+      area: 'TPS Limbah B3 MHKN',
+      title: 'Penimbangan & Manifest Transporter Resmi Limbah B3',
+      pic: 'N. Sari',
+      metricValue: '84.5 kg Terangkut',
+      status: 'Selesai',
+      notes: 'Manifest elektronik Festronik terverifikasi lengkap.',
+      createdAt: nowIso,
+    },
+  ];
+
+  const slas: SlaRecord[] = [
+    { id: 'sla-1', slaCode: 'SLA-2026-001', category: 'Security', departmentId: 'dept-sec', departmentName: 'Security', requestDate: addDaysIso(today, -2), targetDate: today, actualDate: today, responsiblePerson: 'A. Pratama', status: 'Tercapai', notes: '[Harian] Kepatuhan patroli 3 shift & sterilisasi jalur IGD 100%.' },
+    { id: 'sla-2', slaCode: 'SLA-2026-002', category: 'Cleaning Service', departmentId: 'dept-cs', departmentName: 'Cleaning Service', requestDate: addDaysIso(today, -3), targetDate: today, actualDate: today, responsiblePerson: 'Rina Kartika', status: 'Tercapai', notes: '[Harian] Respon pembersihan tumpahan klinis < 10 menit.' },
+    { id: 'sla-3', slaCode: 'SLA-2026-003', category: 'Linen & Laundry', departmentId: 'dept-lin', departmentName: 'Linen & Laundry', requestDate: addDaysIso(today, -5), targetDate: addDaysIso(today, -1), actualDate: addDaysIso(today, -1), responsiblePerson: 'Hendra Wijaya', status: 'Tercapai', notes: '[Mingguan] Ketepatan distribusi linen bersih sebelum pukul 08:30 WIB.' },
+    { id: 'sla-4', slaCode: 'SLA-2026-004', category: 'Driver', departmentId: 'dept-drv', departmentName: 'Driver & Transport', requestDate: addDaysIso(today, -4), targetDate: addDaysIso(today, 2), actualDate: null, responsiblePerson: 'Dedi Kurniawan', status: 'Menunggu', notes: '[Bulanan] Evaluasi kesiapan armada ambulans & servis berkala.' },
+    { id: 'sla-5', slaCode: 'SLA-2026-005', category: 'Hygiene', departmentId: 'dept-hyg', departmentName: 'Hygiene', requestDate: addDaysIso(today, -7), targetDate: addDaysIso(today, -1), actualDate: addDaysIso(today, -1), responsiblePerson: 'N. Sari', status: 'Tercapai', notes: '[Bulanan] Pest control & pengecekan isi ulang sabun/tisu seluruh lantai.' },
+    { id: 'sla-6', slaCode: 'SLA-2026-006', category: 'Aset Non Medis', departmentId: 'dept-ast', departmentName: 'Aset Non Medis', requestDate: addDaysIso(today, -10), targetDate: addDaysIso(today, 5), actualDate: null, responsiblePerson: 'T. Maharani', status: 'Menunggu', notes: '[Tahunan] Stock opname aset non-medis & penempelan QR asset tag.' },
+  ];
+
+  const inspections: InspectionRecord[] = [
+    {
+      id: 'insp-1',
+      inspectionCode: 'INSP-D-001',
+      inspectionType: 'Daily',
+      inspectionDate: today,
+      inspector: 'Rina Kartika',
+      location: 'Area Operasional Cleaning Service — Lt. 1, 2 & IGD',
+      checklist: [
+        { item: 'Pengepelan damp mopping disinfektan area klinis & koridor publik', passed: true },
+        { item: 'Disinfeksi high-touch surfaces (gagang pintu, nurse station, lift)', passed: true },
+        { item: 'Sanitasi toilet umum/pasien & pemasangan Wet Floor Sign', passed: true },
+        { item: 'Pengosongan tempat sampah maksimal 2/3 kapasitas', passed: true },
+      ],
+      findings: 'Seluruh area klinis dan toilet umum bersih, kering, dan wangi.',
+      evidenceRef: 'Checklist Harian CS',
+      correctiveAction: 'Pertahankan jadwal pengecekan tiap 2 jam di jam puncak poliklinik.',
+      pic: 'Rina Kartika',
+      dueDate: today,
+      status: 'Closed',
+      score: 100,
+    },
+    {
+      id: 'insp-2',
+      inspectionCode: 'INSP-D-002',
+      inspectionType: 'Daily',
+      inspectionDate: today,
+      inspector: 'A. Pratama',
+      location: 'Area Operasional Security — Pos Utama, Pos IGD & Basement',
+      checklist: [
+        { item: 'Kelengkapan personel jaga Pos Utama, Pos IGD & Pos Parkir', passed: true },
+        { item: 'Pemeriksaan akses Emergency Exit & jalur ambulans steril', passed: true },
+        { item: 'Verifikasi log Visitor, Work Permit & pengembalian kartu akses', passed: true },
+        { item: 'Uji fungsi HT komunikasi & boom gate (Non-CCTV)', passed: true },
+      ],
+      findings: 'Pos jaga lengkap dan komunikasi HT jernih.',
+      evidenceRef: 'Log Patroli Security',
+      correctiveAction: 'Lanjutkan monitoring rutin saat jam besuk sore.',
+      pic: 'A. Pratama',
+      dueDate: today,
+      status: 'Closed',
+      score: 100,
+    },
+    {
+      id: 'insp-3',
+      inspectionCode: 'INSP-W-001',
+      inspectionType: 'Weekly',
+      inspectionDate: addDaysIso(today, -2),
+      inspector: 'Hendra Wijaya',
+      location: 'Area Operasional Linen & Laundry — Gudang Linen Lt.3',
+      checklist: [
+        { item: 'Audit kebersihan rak, suhu & kelembapan gudang linen bersih (FIFO)', passed: true },
+        { item: 'Rekapitulasi linen rusak/noda permanen & pengajuan aphkir', passed: true },
+        { item: 'Pemeriksaan performa mesin cuci, dryer & setrika laundry', passed: true },
+        { item: 'Evaluasi ketepatan waktu distribusi linen antar ruangan', passed: false, note: '1 troli paviliun Lt.6 terlambat 15 menit' },
+      ],
+      findings: 'Suhu & kelembapan gudang sesuai standar; distribusi Lt.6 perlu penyesuaian jadwal lift barang.',
+      evidenceRef: 'Audit Mingguan Linen',
+      correctiveAction: 'Koordinasi slot lift servis pukul 07:30 WIB.',
+      pic: 'Hendra Wijaya',
+      dueDate: addDaysIso(today, 3),
+      status: 'Closed',
+      score: 100,
+    },
+    {
+      id: 'insp-4',
+      inspectionCode: 'INSP-M-001',
+      inspectionType: 'Monthly',
+      inspectionDate: addDaysIso(today, -5),
+      inspector: 'Admin General Affair',
+      location: 'Gedung Utama Mayapada Hospital Kuningan (9 Bagian GA)',
+      checklist: [
+        { item: 'Rekapitulasi bulanan kepatuhan SLA lintas 9 Bagian General Affairs', passed: true },
+        { item: 'Audit menyeluruh fasilitas gedung, utilitas vital & program kerja bulanan', passed: true },
+        { item: 'Stock opname aset non-medis, stok linen & perlengkapan operasional', passed: true },
+        { item: 'Review kepuasan unit layanan RS & rencana perbaikan bulan berikutnya', passed: true },
+      ],
+      findings: 'Skor kepatuhan rata-rata 9 Bagian mencapai 96,4% pada evaluasi bulanan.',
+      evidenceRef: 'Laporan Evaluasi Bulanan GA',
+      correctiveAction: 'Lanjutkan digitalisasi checklist & sinkronisasi Google Sheets.',
+      pic: 'Koordinator GA',
+      dueDate: addDaysIso(today, 10),
+      status: 'Closed',
+      score: 100,
+    },
+  ];
+
+  const facilityTours: FacilityTourRecord[] = [];
+
+  const operationalChecklists: OperationalChecklistMonitorRecord[] = [
+    {
+      id: 'oc-1',
+      checklistCode: 'CHK-H-001',
+      cadence: 'Harian',
+      divisionScope: 'Security',
+      subDivisionScope: 'Patroli',
+      title: 'Patroli Keamanan & Akses Darurat 3 Shift',
+      pic: 'A. Pratama',
+      dueDate: today,
+      completedItems: 6,
+      totalItems: 6,
+      completionRate: 100,
+      status: 'Selesai',
+      items: [
+        { item: 'Pengecekan pintu darurat & tangga darurat', checked: true },
+        { item: 'Pemeriksaan ruang genset & utilitas vital', checked: true },
+        { item: 'Pengecekan segel APAR & kotak Hydrant', checked: true },
+        { item: 'Kontrol perimeter luar & penerangan malam', checked: true },
+        { item: 'Pemeriksaan keamanan area parkir basement', checked: true },
+        { item: 'Penguncian ruang farmasi & arsip luar jam kerja', checked: true },
+      ],
+    },
+    {
+      id: 'oc-2',
+      checklistCode: 'CHK-H-002',
+      cadence: 'Harian',
+      divisionScope: 'Cleaning Service',
+      subDivisionScope: 'Kebersihan & Sweeping',
+      title: 'Kebersihan Area Klinis, Toilet & Limbah Awal',
+      pic: 'Rina Kartika',
+      dueDate: today,
+      completedItems: 5,
+      totalItems: 5,
+      completionRate: 100,
+      status: 'Selesai',
+      items: [
+        { item: 'Damp mopping disinfektan area klinis & IGD', checked: true },
+        { item: 'Disinfeksi high-touch surfaces tiap shift', checked: true },
+        { item: 'Sanitasi toilet umum & pengisian sabun/tisu', checked: true },
+        { item: 'Pengangkutan sampah 2/3 kapasitas ke TPS', checked: true },
+        { item: 'Serah terima area tugas shift malam', checked: true },
+      ],
+    },
+    {
+      id: 'oc-3',
+      checklistCode: 'CHK-H-003',
+      cadence: 'Harian',
+      divisionScope: 'Linen & Laundry',
+      subDivisionScope: 'Stok Linen & Wash',
+      title: 'Siklus Penerimaan, Pencucian & Distribusi Linen',
+      pic: 'Hendra Wijaya',
+      dueDate: today,
+      completedItems: 3,
+      totalItems: 3,
+      completionRate: 100,
+      status: 'Selesai',
+      items: [
+        { item: 'Pemilahan kantong linen infeksius & non-infeksius', checked: true },
+        { item: 'Pemantauan suhu termal disinfeksi laundry', checked: true },
+        { item: 'Pencatatan stok akhir & distribusi linen bersih FIFO', checked: true },
+      ],
+    },
+  ];
+
+  const workPrograms: MonthlyWorkProgramRecord[] = [];
+
+  const risks: MonthlyRiskRecord[] = [];
+
+  const meetingRooms: MeetingRoomDef[] = [
+    { id: 'mr-1', roomCode: 'MR-01', name: 'ROOM MEETING MHKN', floor: 'LANTAI 9', capacity: 0 },
+    { id: 'mr-2', roomCode: 'MR-02', name: 'ROOM MEETING MEDIUM BINAKARSA', floor: 'LANTAI 6', capacity: 0 },
+    { id: 'mr-3', roomCode: 'MR-03', name: 'ROOM MEETING SMALL', floor: 'LANTAI 6', capacity: 0 },
+    { id: 'mr-4', roomCode: 'MR-04', name: 'ROOM MEETING BIG', floor: 'LANTAI 6', capacity: 0 },
+  ];
+
+  const meetingBookings: Array<MeetingRoomBookingItem & { roomId: string }> = [];
+
+  const licenses: GaLicenseRecord[] = [
+    { id: 'lic-1', licenseCode: 'IZN-2026-001', licenseName: 'Izin Operasional Pengelolaan Parkir RS', issuer: 'Dinas Perhubungan DKI Jakarta', category: 'Outsource', issueDate: '2025-01-15', expiryDate: addDaysIso(today, 90), pic: 'Legal & GA', renewalStatus: 'Aktif', slaDays: 30, notes: 'Dokumen lengkap dan aktif.', createdAt: nowIso },
+    { id: 'lic-2', licenseCode: 'IZN-2026-002', licenseName: 'Izin TPS Limbah B3 & Kontrak Transporter', issuer: 'DLH DKI Jakarta', category: 'Outsource', issueDate: '2025-03-01', expiryDate: addDaysIso(today, 25), pic: 'PJ Hygiene', renewalStatus: 'Proses Perpanjangan', slaDays: 21, notes: 'Berkas perpanjangan sudah diunggah.', createdAt: nowIso },
+    { id: 'lic-3', licenseCode: 'IZN-2026-003', licenseName: 'Perizinan Operasional Tenant Kafetaria Lobby', issuer: 'Manajemen MHKN', category: 'Tenant', issueDate: '2025-06-01', expiryDate: addDaysIso(today, 120), pic: 'Admin GA', renewalStatus: 'Aktif', slaDays: 14, notes: 'Sertifikat laik hygiene berlaku.', createdAt: nowIso },
+  ];
+
+  const budgets: GaBudgetRecord[] = [];
+
+  const assets: AssetRecord[] = [];
+
+  const parkingCards: ParkingCardRecord[] = [];
+
+  const accessCards: AccessCardRecord[] = [
+    { id: 'ac-1', cardNumber: 'ACS-001', holderName: 'Hendra Wijaya', employeeId: 'LIN-2222', departmentId: 'dept-lin', departmentName: 'Linen & Laundry', accessLevel: 'Akses Gedung Utama Lt.1-10', accessLocation: 'Lift Servis & Gudang Linen Lt.3', registrationDate: '2025-01-15', activationDate: '2025-01-15', expirationDate: '2026-12-31', status: 'Active', responsibleStaff: 'Admin GA', notes: 'Aktif penuh' },
+  ];
+
+  const parkingTransactions: ParkingTransactionRecord[] = [
+    { id: 'pt-1', txCode: 'PTX-001', txDate: today, shift: 'Pagi', cashier: 'Kasir Pos B1', parkingType: 'Mobil Umum & Pasien', transactionCount: 285, grossRevenue: 4_850_000, discount: 250_000, refund: 0, netRevenue: 4_600_000, cashPayment: 1_100_000, nonCashPayment: 3_500_000, settlementStatus: 'Settled', notes: 'Rekonsiliasi QRIS & e-Money cocok.' },
+    { id: 'pt-2', txCode: 'PTX-002', txDate: addDaysIso(today, -1), shift: 'Siang', cashier: 'Kasir Pos B1', parkingType: 'Mobil Umum & Pasien', transactionCount: 312, grossRevenue: 5_240_000, discount: 180_000, refund: 20_000, netRevenue: 5_040_000, cashPayment: 1_240_000, nonCashPayment: 3_800_000, settlementStatus: 'Settled', notes: 'Normal' },
+  ];
+
+  const audits: AuditRecord[] = [
+    {
+      id: 'aud-1',
+      auditCode: 'AUD-PRK-001',
+      auditType: 'Parking Audit',
+      auditDate: addDaysIso(today, -3),
+      auditor: 'Admin General Affair',
+      location: 'Pos Parkir B1 & Gate Utama',
+      shift: 'Pagi',
+      correctiveAction: 'Kalibrasi sensor palang parkir gate keluar.',
+      pic: 'Koordinator Parkir',
+      dueDate: addDaysIso(today, 4),
+      status: 'Closed',
+      closingDate: addDaysIso(today, -1),
+      evidenceRef: 'BA Audit Parkir',
+      checklists: [
+        { id: 'ac-c1', auditId: 'aud-1', itemText: 'Kesesuaian jumlah tiket & transaksi non-tunai', checked: true, remarks: 'Cocok 100%' },
+        { id: 'ac-c2', auditId: 'aud-1', itemText: 'Fungsi boom gate & mesin dispenser karcis', checked: true, remarks: 'Normal' },
+      ],
+      findings: [],
+    },
+  ];
+
+  const vehicleMaintenance: VehicleMaintenanceRecord[] = [];
+
+  const vehicleTax: VehicleTaxRecord[] = [];
+
+  const mortuary: MortuaryRecord[] = [
+    { id: 'mrt-1', registrationId: 'MRT-2026-001', recordDate: addDaysIso(today, -1), recordTime: '14:20', referenceNumber: 'REF-MRT-01', unit: 'Kamar Jenazah MHKN', status: 'Selesai', responsibleStaff: 'B. Santoso', notes: 'Serah terima keluarga berjalan tertib & lengkap.', attachmentId: null, completionStatus: 'Selesai', createdAt: nowIso },
+  ];
+
+  const hygieneItems: HygieneDispenserItemRecord[] = [
+    { id: 'hyg-i1', categoryKey: 'sabun-sanitizer', code: 'HYG-SB-01', area: 'Lobby Utama & Poliklinik Lt.1', productType: 'Hand Sanitizer Gel 500ml', vendor: 'Calmic Indonesia', statusIsi: 'Terisi Baik', stockQty: 24, stockUnit: 'Botol', minStock: 8, lastCheckedAt: nowIso, officerName: 'N. Sari', notes: 'Sensor dispenser normal', updatedAt: nowIso },
+    { id: 'hyg-i2', categoryKey: 'tisu', code: 'HYG-TS-01', area: 'Toilet Umum Lt.1 - Lt.5', productType: 'Hand Towel Tissue', vendor: 'Gudang Umum MHKN', statusIsi: 'Terisi Baik', stockQty: 42, stockUnit: 'Pack', minStock: 15, lastCheckedAt: nowIso, officerName: 'N. Sari', notes: 'Stok mencukupi', updatedAt: nowIso },
+  ];
+
+  const activityLogs: ActivityLogRecord[] = [
+    { id: 'act-1', userId: 'usr-admin-ga', userName: 'Admin General Affair', userRole: 'SUPER_ADMIN', moduleKey: 'dashboard', action: 'INIT', entityType: 'system', entityId: 'seed', details: 'Database lokal DASHBOARD GA MHKN siap digunakan (100% Standalone Client-Side).', createdAt: nowIso },
+  ];
+
+  return {
+    version: 5,
+    updatedAt: nowIso,
+    settings: {
+      companyName: 'Mayapada Hospital Kuningan',
+      divisionName: 'General Affairs Operations',
+      hospitalAddress: 'Jl. H. R. Rasuna Said Kav. C-18, Karet Kuningan, Jakarta Selatan 12940',
+      city: 'Jakarta Selatan',
+      approvalTitle: 'Koordinator General Affairs',
+      approverName: 'Koordinator General Affairs',
+    },
+    externalWorksheetUrl: '',
+    externalWorksheetName: 'MASTER_DASHBOARD_GA_MHKN',
+    dashboardAccessRules: getDefaultDashboardAccessRules(),
+    roles,
+    rolePermissions,
+    users,
+    departments,
+    locations,
+    assetCategories,
+    masterItems,
+    divisionOps,
+    slas,
+    inspections,
+    facilityTours,
+    operationalChecklists,
+    workPrograms,
+    risks,
+    meetingRooms,
+    meetingBookings,
+    vehicles,
+    vehicleUsage: [],
+    vehicleMaintenance,
+    vehicleTax,
+    vehicleWash: [],
+    vehicleCardUsage: [],
+    driverSims: [],
+    securityCctvOpenings: [],
+    securityCctvCompliance: [],
+    securitySlaEvaluations: [],
+    linenStockCards: [],
+    linenCleanroomChecklists: [],
+    linenVendorChecklists: [],
+    linenFindings: [],
+    linenSlaEvaluations: [],
+    fleetOperationalLogs: [],
+    vehicleHygieneLogs: [],
+    mortuary,
+    mortuaryApdChecklists: [],
+    assets,
+    assetTransfers: [],
+    assetMaintenance: [],
+    parkingCards,
+    accessCards,
+    cardHistory: [],
+    parkingTransactions,
+    audits,
+    licenses,
+    budgets,
+    hygieneMonthlyLogs: [],
+    hygieneLogistics: [],
+    hygieneItems,
+    hygieneRefillLogs: [],
+    attachments: {},
+    reportHistory: [],
+    activityLogs,
+    googleRequests: [],
+  };
+}
+
+export function loadLocalErpDb(): LocalErpDatabase {
+  if (inMemoryDbCache) return inMemoryDbCache;
+  if (typeof window === 'undefined') {
+    inMemoryDbCache = createSeedLocalErpDatabase();
+    return inMemoryDbCache;
+  }
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+    if (!raw) {
+      const seeded = createSeedLocalErpDatabase();
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded));
+      inMemoryDbCache = seeded;
+      return seeded;
+    }
+    const parsed = JSON.parse(raw) as Partial<LocalErpDatabase>;
+    const defaults = createSeedLocalErpDatabase();
+    const merged: LocalErpDatabase = {
+      ...defaults,
+      ...parsed,
+      settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
+      dashboardAccessRules: parsed.dashboardAccessRules ?? defaults.dashboardAccessRules,
+      roles: parsed.roles?.length ? parsed.roles : defaults.roles,
+      rolePermissions: parsed.rolePermissions ?? defaults.rolePermissions,
+      users: parsed.users?.length ? parsed.users : defaults.users,
+      departments: parsed.departments?.length ? parsed.departments : defaults.departments,
+      locations: parsed.locations?.length ? parsed.locations : defaults.locations,
+      assetCategories: parsed.assetCategories?.length ? parsed.assetCategories : defaults.assetCategories,
+      masterItems: parsed.masterItems?.length ? parsed.masterItems : defaults.masterItems,
+      meetingRooms: parsed.meetingRooms?.length ? parsed.meetingRooms : defaults.meetingRooms,
+      vehicles: parsed.vehicles?.length ? parsed.vehicles : defaults.vehicles,
+      driverSims: Array.isArray(parsed.driverSims) ? parsed.driverSims : [],
+      securityCctvOpenings: Array.isArray(parsed.securityCctvOpenings) ? parsed.securityCctvOpenings : [],
+      securityCctvCompliance: Array.isArray(parsed.securityCctvCompliance) ? parsed.securityCctvCompliance : [],
+      securitySlaEvaluations: Array.isArray(parsed.securitySlaEvaluations) ? parsed.securitySlaEvaluations : [],
+      linenStockCards: Array.isArray(parsed.linenStockCards) ? parsed.linenStockCards : [],
+      linenCleanroomChecklists: Array.isArray(parsed.linenCleanroomChecklists) ? parsed.linenCleanroomChecklists : [],
+      linenVendorChecklists: Array.isArray(parsed.linenVendorChecklists) ? parsed.linenVendorChecklists : [],
+      linenFindings: Array.isArray(parsed.linenFindings) ? parsed.linenFindings : [],
+      linenSlaEvaluations: Array.isArray(parsed.linenSlaEvaluations) ? parsed.linenSlaEvaluations : [],
+      attachments: parsed.attachments ?? {},
+    };
+
+    // Migrate v1 dummy seed records cleanly without touching any user-created data
+    if (!parsed.version || parsed.version < 2) {
+      const legacyTourIds = new Set(['ft-1', 'ft-2']);
+      const legacyProgIds = new Set(['wp-1', 'wp-2', 'wp-3']);
+      const legacyRiskIds = new Set(['rsk-1', 'rsk-2']);
+      const legacyBookingIds = new Set(['mb-1', 'mb-2']);
+      const legacyBudgetIds = new Set(['bdg-1', 'bdg-2', 'bdg-3', 'bdg-4', 'bdg-5']);
+      const legacyMaintIds = new Set(['vm-1']);
+      const legacyTaxIds = new Set(['vt-1']);
+
+      merged.facilityTours = merged.facilityTours.filter((x) => !legacyTourIds.has(x.id));
+      merged.workPrograms = merged.workPrograms.filter((x) => !legacyProgIds.has(x.id));
+      merged.risks = merged.risks.filter((x) => !legacyRiskIds.has(x.id));
+      merged.meetingBookings = merged.meetingBookings.filter((x) => !legacyBookingIds.has(x.id));
+      merged.budgets = merged.budgets.filter((x) => !legacyBudgetIds.has(x.id));
+      merged.vehicleMaintenance = merged.vehicleMaintenance.filter((x) => !legacyMaintIds.has(x.id));
+      merged.vehicleTax = merged.vehicleTax.filter((x) => !legacyTaxIds.has(x.id));
+      merged.inspections = merged.inspections.map((ins) =>
+        ins.id === 'insp-3' ? { ...ins, status: 'Closed', score: 100 } : ins,
+      );
+      if (!merged.meetingRooms.some((r) => r.id === 'mr-4')) {
+        merged.meetingRooms = defaults.meetingRooms;
+      }
+      const isDefaultFleetIds = merged.vehicles.every((v) => v.id.startsWith('veh-'));
+      if (isDefaultFleetIds) {
+        merged.vehicles = defaults.vehicles;
+      }
+      merged.version = 2;
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    // Migrate v3: clear legacy dummy non-medical assets and remove Elektronik & Utilitas category
+    if (!merged.version || merged.version < 3) {
+      const legacyAssetIds = new Set(['ast-1', 'ast-2', 'ast-3']);
+      merged.assets = merged.assets.filter((x) => !legacyAssetIds.has(x.id));
+      merged.assetCategories = merged.assetCategories.filter(
+        (c) => c.id !== 'cat-el' && !/elektronik\s*&\s*utilitas/i.test(c.name),
+      );
+      merged.version = 3;
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    // Migrate v4: clear legacy dummy parking cards (pc-1, pc-2) while keeping user-created records
+    if (!merged.version || merged.version < 4) {
+      const legacyParkingCardIds = new Set(['pc-1', 'pc-2']);
+      merged.parkingCards = merged.parkingCards.filter((x) => !legacyParkingCardIds.has(x.id));
+      merged.version = 4;
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    // Migrate v5: update 4 Meeting Room names and floors (MHKN Lt.9 & Binakarsa/Small/Big Lt.6)
+    if (!merged.version || merged.version < 5) {
+      const preservedCustomRooms = merged.meetingRooms.filter(
+        (r) => !['mr-1', 'mr-2', 'mr-3', 'mr-4'].includes(r.id),
+      );
+      merged.meetingRooms = [...defaults.meetingRooms, ...preservedCustomRooms];
+      merged.version = 5;
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    inMemoryDbCache = merged;
+    return merged;
+  } catch {
+    const seeded = createSeedLocalErpDatabase();
+    inMemoryDbCache = seeded;
+    return seeded;
+  }
+}
+
+export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitEvent = true): void {
+  db.updatedAt = new Date().toISOString();
+  inMemoryDbCache = db;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(db));
+    } catch {
+      // If storage quota exceeded by large base64 attachments, trim oldest attachments and retry
+      const keys = Object.keys(db.attachments);
+      if (keys.length > 5) {
+        for (const k of keys.slice(0, keys.length - 5)) {
+          delete db.attachments[k];
+        }
+        try {
+          window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(db));
+        } catch {
+          // keep in memory
+        }
+      }
+    }
+  }
+  if (emitEvent) {
+    notifyLocalDataMutated(source);
+  }
+}
+
+export function appendActivityLog(
+  db: LocalErpDatabase,
+  user: ErpUser | null,
+  moduleKey: string,
+  action: string,
+  entityType: string,
+  entityId: string,
+  details: string,
+): void {
+  db.activityLogs.unshift({
+    id: uid('act'),
+    userId: user?.id ?? 'system',
+    userName: user?.name ?? 'Petugas GA',
+    userRole: user?.roleCode ?? 'USER',
+    moduleKey,
+    action,
+    entityType,
+    entityId,
+    details,
+    createdAt: new Date().toISOString(),
+  });
+  if (db.activityLogs.length > 120) {
+    db.activityLogs = db.activityLogs.slice(0, 120);
+  }
+}
+
+export function saveActiveSession(payload: ActiveSessionPayload): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveSession(): ActiveSessionPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveSessionPayload;
+    if (!parsed?.token || !parsed?.user?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveSession(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+}
+
+export function resolvePinProfile(pin: string, officerName?: string): {
+  token: string;
+  user: ErpUser;
+  permissions: RolePermissionEntry[];
+  targetMenu: ErpMenuId;
+} | null {
+  const cleanPin = (pin || '').trim();
+  const db = loadLocalErpDb();
+  const nowIso = new Date().toISOString();
+
+  const savedCustomName = (profileKey: PinRoleProfileKey, fallback: string) => {
+    if (officerName && officerName.trim()) return officerName.trim();
+    if (typeof window !== 'undefined') {
+      const stored = window.localStorage.getItem(`${OFFICER_NAME_STORAGE_PREFIX}${profileKey}`);
+      if (stored && stored.trim()) return stored.trim();
+    }
+    return fallback;
+  };
+
+  if (cleanPin === '1111') {
+    const name = savedCustomName('security', 'Petugas Bagian Security');
+    const user: ErpUser = {
+      id: 'usr-security',
+      name,
+      email: 'security.ga@mhkn.local',
+      employeeId: 'SEC-1111',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Bagian Security',
+      departmentId: 'dept-sec',
+      departmentName: 'Security',
+      divisionScope: 'Security',
+      subDivisionScope: 'Patroli, Visitor & Monitoring Pos (Non-CCTV)',
+      pinProfileKey: 'security',
+      status: 'Aktif',
+      createdAt: nowIso,
+    };
+    const permissions = buildScopedPermissions(['security', 'division-ops', 'sla', 'inspections']);
+    return { token: 'local-pin-security-1111', user, permissions, targetMenu: 'div-security-patrol' };
+  }
+
+  if (cleanPin === '2222') {
+    const name = savedCustomName('linen', 'Petugas Bagian Linen');
+    const user: ErpUser = {
+      id: 'usr-linen',
+      name,
+      email: 'linen.ga@mhkn.local',
+      employeeId: 'LIN-2222',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Bagian Linen',
+      departmentId: 'dept-lin',
+      departmentName: 'Linen & Laundry',
+      divisionScope: 'Linen & Laundry',
+      subDivisionScope: 'Pemilahan, Pencucian & Distribusi Linen',
+      pinProfileKey: 'linen',
+      status: 'Aktif',
+      createdAt: nowIso,
+    };
+    const permissions = buildScopedPermissions(['linen', 'division-ops', 'sla', 'inspections']);
+    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'div-linen-stock' };
+  }
+
+  if (cleanPin === '3333') {
+    const name = savedCustomName('cleaning', 'Petugas Cleaning Service');
+    const user: ErpUser = {
+      id: 'usr-cleaning',
+      name,
+      email: 'cleaning.ga@mhkn.local',
+      employeeId: 'CS-3333',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Bagian Cleaning Service',
+      departmentId: 'dept-cs',
+      departmentName: 'Cleaning Service',
+      divisionScope: 'Cleaning Service',
+      subDivisionScope: 'Area Klinis, Toilet & Limbah Awal',
+      pinProfileKey: 'cleaning',
+      status: 'Aktif',
+      createdAt: nowIso,
+    };
+    const permissions = buildScopedPermissions(['cleaning', 'division-ops', 'sla', 'inspections']);
+    return { token: 'local-pin-cleaning-3333', user, permissions, targetMenu: 'div-cleaning-sweeping' };
+  }
+
+  if (cleanPin === '6666') {
+    const name = savedCustomName('admin_ga', 'Admin General Affair');
+    const adminRec = db.users.find((u) => u.roleCode === 'SUPER_ADMIN');
+    const user: ErpUser = {
+      ...(adminRec ?? {
+        id: 'usr-admin-ga',
+        email: 'admin.ga@mhkn.local',
+        employeeId: 'GA-6666',
+        roleId: 'role-super-admin',
+        roleCode: 'SUPER_ADMIN',
+        roleName: 'Admin General Affair',
+        departmentId: 'dept-ga',
+        departmentName: 'General Affairs',
+        divisionScope: 'Semua Bagian',
+        subDivisionScope: 'Seluruh Sub-Bagian',
+        status: 'Aktif',
+        createdAt: nowIso,
+      }),
+      name,
+      pinProfileKey: 'admin_ga',
+    };
+    const permissions = buildPermissionsForRole('SUPER_ADMIN');
+    return { token: 'local-pin-admin-6666', user, permissions, targetMenu: 'dashboard' };
+  }
+
+  return null;
+}
+
+export function buildDashboardSummaryFromLocalDb(
+  db: LocalErpDatabase,
+  meetingDate?: string,
+): ErpDashboardSummary {
+  const today = getLocalIsoDate();
+  const selMeetingDate = (meetingDate || today).slice(0, 10);
+  const turnover = getMonthTurnoverInfo();
+
+  const totalAssets = db.assets.length;
+  const totalAssetValue = db.assets.reduce((acc, a) => acc + (Number(a.purchaseValue) || 0), 0);
+  const totalVehicles = db.vehicles.length;
+  const availableVehicles = db.vehicles.filter((v) => v.status === 'Available').length;
+  const parkingRevenueNet = db.parkingTransactions.reduce((acc, t) => acc + (Number(t.netRevenue) || 0), 0);
+  const auditSum = calculateAuditSummary(
+    db.audits,
+    db.audits.flatMap((a) => a.findings),
+  );
+
+  let upcomingServicesCount = 0;
+  let overdueServicesCount = 0;
+  let upcomingTaxesCount = 0;
+  let overdueTaxesCount = 0;
+
+  const fleetAlerts: FleetComplianceAlertItem[] = [];
+  const notifications: DashboardNotification[] = [];
+  const warningList: DashboardWarningItem[] = [];
+
+  // 1. Scheduled Servis, Uji KIR, and Pajak Kendaraan (derived strictly from recorded schedules)
+  const pendingMaintSchedules = db.vehicleMaintenance
+    .filter((m) => m.status !== 'Completed' && Boolean(m.nextServiceDate || m.serviceDate))
+    .map((m) => {
+      const dueDate = m.nextServiceDate || m.serviceDate;
+      return {
+        id: m.id,
+        vehicleCode: m.vehicleCode,
+        vehicleName: m.vehicleName,
+        plateNumber: m.plateNumber,
+        dueDate,
+        daysRemaining: diffDaysFromDate(dueDate),
+      };
+    })
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const pendingKirSchedules = db.vehicleTax
+    .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && /kir/i.test(t.taxType))
+    .map((t) => ({
+      id: t.id,
+      vehicleCode: t.vehicleCode,
+      vehicleName: t.vehicleName,
+      plateNumber: t.plateNumber,
+      dueDate: t.dueDate,
+      daysRemaining: diffDaysFromDate(t.dueDate),
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const pendingTaxSchedules = db.vehicleTax
+    .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && !/kir/i.test(t.taxType))
+    .map((t) => ({
+      id: t.id,
+      vehicleCode: t.vehicleCode,
+      vehicleName: t.vehicleName,
+      plateNumber: t.plateNumber,
+      dueDate: t.dueDate,
+      daysRemaining: diffDaysFromDate(t.dueDate),
+      isGps: /gps/i.test(t.taxType),
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  for (const srv of pendingMaintSchedules) {
+    if (srv.daysRemaining < 0) overdueServicesCount += 1;
+    else if (srv.daysRemaining <= 30) upcomingServicesCount += 1;
+
+    if (srv.daysRemaining <= 30) {
+      fleetAlerts.push({
+        id: `srv-${srv.id}`,
+        kind: 'Servis',
+        vehicleCode: srv.vehicleCode,
+        vehicleName: srv.vehicleName,
+        plateNumber: srv.plateNumber,
+        title: `Jadwal Servis ${srv.vehicleName} (${srv.plateNumber})`,
+        dueDate: srv.dueDate,
+        daysRemaining: srv.daysRemaining,
+        tier: srv.daysRemaining < 0 ? 'Overdue' : srv.daysRemaining <= 7 ? '7 Hari' : srv.daysRemaining <= 14 ? '14 Hari' : '30 Hari',
+        targetMenu: 'vehicle-maintenance',
+      });
+    }
+  }
+
+  for (const tax of [...pendingKirSchedules, ...pendingTaxSchedules]) {
+    if (tax.daysRemaining < 0) overdueTaxesCount += 1;
+    else if (tax.daysRemaining <= 30) upcomingTaxesCount += 1;
+
+    if (tax.daysRemaining <= 30) {
+      const isKir = pendingKirSchedules.some((k) => k.id === tax.id);
+      const isGps = 'isGps' in tax && Boolean(tax.isGps);
+      fleetAlerts.push({
+        id: `tax-${tax.id}`,
+        kind: isKir ? 'KIR' : 'Pajak',
+        vehicleCode: tax.vehicleCode,
+        vehicleName: tax.vehicleName,
+        plateNumber: tax.plateNumber,
+        title: `${isKir ? 'Uji KIR' : isGps ? 'Perizinan GPS' : 'Pajak Kendaraan'} ${tax.vehicleName} (${tax.plateNumber})`,
+        dueDate: tax.dueDate,
+        daysRemaining: tax.daysRemaining,
+        tier: tax.daysRemaining < 0 ? 'Overdue' : tax.daysRemaining <= 7 ? '7 Hari' : tax.daysRemaining <= 14 ? '14 Hari' : '30 Hari',
+        targetMenu: 'vehicle-tax',
+      });
+    }
+  }
+
+  for (const sim of db.driverSims ?? []) {
+    if (!sim.expiryDate) continue;
+    const days = diffDaysFromDate(sim.expiryDate);
+    if (days <= 30) {
+      notifications.push({
+        id: `sim-${sim.id}`,
+        type: 'tax',
+        severity: days < 0 ? 'critical' : days <= 14 ? 'warning' : 'info',
+        title: `Masa Berlaku ${sim.simType} — ${sim.driverName}`,
+        subtitle:
+          days < 0
+            ? `SIM ${sim.simNumber} kadaluarsa ${Math.abs(days)} hari lalu`
+            : `SIM ${sim.simNumber} berakhir dalam ${days} hari`,
+        dueDate: sim.expiryDate,
+        targetMenu: 'driver-sim',
+      });
+    }
+  }
+
+  for (const a of fleetAlerts.slice(0, 6)) {
+    const sev = a.daysRemaining < 0 ? 'critical' : a.daysRemaining <= 14 ? 'warning' : 'info';
+    notifications.push({
+      id: a.id,
+      type: a.kind === 'Servis' ? 'service' : 'tax',
+      severity: sev,
+      title: a.title,
+      subtitle: `${a.kind} · Sisa ${a.daysRemaining} hari`,
+      dueDate: a.dueDate,
+      targetMenu: a.targetMenu,
+    });
+    if (sev === 'critical' || sev === 'warning') {
+      warningList.push({
+        id: `warn-${a.id}`,
+        title: a.title,
+        detail: `${a.kind} jatuh tempo ${a.dueDate} (${a.daysRemaining < 0 ? `terlambat ${Math.abs(a.daysRemaining)} hari` : `${a.daysRemaining} hari lagi`})`,
+        category: a.kind,
+        ruleLabel: a.daysRemaining < 0 ? 'Terlambat' : 'Belum Terlaksana',
+        severity: sev,
+        dueDate: a.dueDate,
+        plateNumber: a.plateNumber,
+        targetMenu: a.targetMenu,
+      });
+    }
+  }
+
+  const activeTours = filterActiveFacilityTours(db.facilityTours);
+  const completedTours = db.facilityTours.filter((t) => t.status === 'Selesai');
+  for (const t of activeTours.slice(0, 4)) {
+    notifications.push({
+      id: `ft-${t.id}`,
+      type: 'facility-tour',
+      severity: t.priority === 'Tinggi' ? 'warning' : 'info',
+      title: t.findingTitle,
+      subtitle: `${t.area} · ${t.divisionScope}`,
+      dueDate: t.dueDate,
+      targetMenu: 'dashboard-facility-tour',
+    });
+    const tourDays = t.dueDate ? diffDaysFromDate(t.dueDate) : 999;
+    warningList.push({
+      id: `warn-tour-${t.id}`,
+      title: `Facility Tour Belum Selesai — ${t.findingTitle}`,
+      detail: `${t.area} · ${t.responsibleUnit || t.divisionScope} · Due ${t.dueDate}`,
+      category: 'Facility Tour',
+      ruleLabel: tourDays < 0 ? 'Terlambat' : 'Belum Terlaksana',
+      severity: tourDays < 0 || t.priority === 'Tinggi' ? 'critical' : 'warning',
+      dueDate: t.dueDate,
+      targetMenu: 'dashboard-facility-tour',
+    });
+  }
+
+  // Active overdue or unfinished work programs appear in Warning List until completed ('Selesai')
+  const activeWorkProgramsList = filterActiveWorkPrograms(db.workPrograms);
+  for (const wp of activeWorkProgramsList) {
+    if (wp.targetDate && diffDaysFromDate(wp.targetDate) < 0) {
+      warningList.push({
+        id: `warn-prog-${wp.id}`,
+        title: `Program Kerja Melewati Target — ${wp.title}`,
+        detail: `${wp.divisionScope} · Target ${wp.targetDate} (${wp.progressPct}%)`,
+        category: 'Monthly Work Program',
+        ruleLabel: 'Belum Terlaksana',
+        severity: 'warning',
+        dueDate: wp.targetDate,
+        targetMenu: 'dashboard-work-program',
+      });
+    }
+  }
+
+  // Open non-compliant inspections (< 100%) appear in Warning List until Closed
+  for (const ins of db.inspections) {
+    if (ins.status !== 'Closed' && ins.score < 100) {
+      warningList.push({
+        id: `warn-insp-${ins.id}`,
+        title: `Temuan Inspeksi ${ins.inspectionType} Belum Ditutup (${ins.score}%)`,
+        detail: `${ins.location} · ${ins.findings || 'Perlu tindak lanjut perbaikan'}`,
+        category: 'Inspeksi GA',
+        ruleLabel: 'Tidak Sesuai',
+        severity: 'warning',
+        dueDate: ins.dueDate,
+        targetMenu:
+          ins.inspectionType === 'Daily'
+            ? 'inspection-daily'
+            : ins.inspectionType === 'Monthly'
+              ? 'inspection-monthly'
+              : 'inspection-weekly',
+      });
+    }
+  }
+
+  // Incomplete Mortuary Form Logbook & Informasi Petugas records appear in Dashboard Warning List until all required fields are completed
+  const legacyMortuarySeedIds = new Set(['mor-01', 'mor-02', 'mor-03', 'mrt-1']);
+  for (const mrt of db.mortuary) {
+    const hasDetails = Boolean(mrt.details && Object.keys(mrt.details).length > 0);
+    if (legacyMortuarySeedIds.has(mrt.id) && !hasDetails && mrt.completionStatus === 'Selesai') {
+      continue;
+    }
+    const missing = getMortuaryMissingFields(
+      mrt.details,
+      hasDetails
+        ? undefined
+        : {
+            referenceNumber: mrt.referenceNumber,
+            unit: mrt.unit,
+            responsibleStaff: mrt.responsibleStaff,
+          },
+    );
+    if (missing.length > 0) {
+      const patientName = mrt.details?.patientName?.trim() || '';
+      const roomLabel = mrt.details?.fromRoom?.trim() || mrt.unit || 'Kamar Jenazah MHKN';
+      const previewMissing = missing.slice(0, 5).join(', ');
+      const suffix = missing.length > 5 ? `, +${missing.length - 5} kolom lainnya` : '';
+      warningList.push({
+        id: `warn-mrt-${mrt.id}`,
+        title: `Form Logbook & Informasi Petugas ${mrt.registrationId}${patientName ? ` (${patientName})` : ''} Belum Lengkap`,
+        detail: `${missing.length} kolom belum dilengkapi: ${previewMissing}${suffix} · Ruangan: ${roomLabel}`,
+        category: 'Pengelolaan Kamar Jenazah (Mortuary)',
+        ruleLabel: `Belum Lengkap (${missing.length})`,
+        severity: 'critical',
+        dueDate: mrt.recordDate || today,
+        targetMenu: 'mortuary-history',
+      });
+    }
+  }
+
+  // Division daily checklists marked 'tidak_sesuai' today appear in Warning List until fixed to 'sesuai'
+  if (typeof window !== 'undefined') {
+    const divTargets: Array<{ key: 'security' | 'linen' | 'cleaning'; label: string; menu: ErpMenuId }> = [
+      { key: 'security', label: 'Security', menu: 'div-security-patrol' },
+      { key: 'linen', label: 'Linen & Laundry', menu: 'div-linen-stock' },
+      { key: 'cleaning', label: 'Cleaning Service', menu: 'div-cleaning-sweeping' },
+    ];
+    for (const div of divTargets) {
+      try {
+        const raw = window.localStorage.getItem(`mhkn_ga_div_checklist_v1_${div.key}_${today}`);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as {
+          answers?: Record<string, Record<string, { status?: string; note?: string }>>;
+        };
+        let nonCompliantCount = 0;
+        const answersByShift = parsed.answers ?? {};
+        for (const shiftMap of Object.values(answersByShift)) {
+          for (const ans of Object.values(shiftMap ?? {})) {
+            if (ans?.status === 'tidak_sesuai') nonCompliantCount += 1;
+          }
+        }
+        if (nonCompliantCount > 0) {
+          warningList.push({
+            id: `warn-div-chk-${div.key}-${today}`,
+            title: `${nonCompliantCount} Item Checklist ${div.label} Tidak Sesuai`,
+            detail: `Ditemukan ${nonCompliantCount} item berstatus "Tidak Sesuai" pada checklist harian ${today}. Segera tindak lanjuti agar hilang dari daftar peringatan.`,
+            category: `Checklist ${div.label}`,
+            ruleLabel: 'Tidak Sesuai',
+            severity: 'warning',
+            dueDate: today,
+            targetMenu: div.menu,
+          });
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    }
+  }
+
+  const fleetDailyUnits: DashboardFleetDailyUnitStatus[] = db.vehicles.map((v, idx) => {
+    const kind: 'mobil' | 'ambulance' | 'motor' =
+      v.vehicleType === 'Ambulance' ? 'ambulance' : v.vehicleType === 'Motor' ? 'motor' : 'mobil';
+    const logsToday = db.fleetOperationalLogs.filter(
+      (l) => l.logDate === today && l.plateNumber === v.plateNumber,
+    );
+    return {
+      plateNumber: v.plateNumber,
+      vehicleLabel: v.name,
+      kind,
+      column: idx < 4 ? 1 : 2,
+      shifts: {
+        P: logsToday.some((l) => l.shift === 'P'),
+        S: logsToday.some((l) => l.shift === 'S'),
+        M: logsToday.some((l) => l.shift === 'M'),
+      },
+    };
+  });
+
+  const pCount = fleetDailyUnits.filter((u) => u.shifts.P).length;
+  const sCount = fleetDailyUnits.filter((u) => u.shifts.S).length;
+  const mCount = fleetDailyUnits.filter((u) => u.shifts.M).length;
+  const activeShiftKey = getCurrentTransportationShift();
+  const activeShiftWindow =
+    TRANSPORTATION_SHIFT_WINDOWS.find((w) => w.key === activeShiftKey) ?? TRANSPORTATION_SHIFT_WINDOWS[2];
+  const uncheckedActiveShiftUnits = fleetDailyUnits.filter((u) => !u.shifts[activeShiftKey]);
+  const pendingVehicleCount = uncheckedActiveShiftUnits.length;
+
+  // Real-time Warning List entry for unchecked operational vehicles on active shift
+  // Automatically removed as soon as all vehicles for the active shift are checked!
+  if (uncheckedActiveShiftUnits.length > 0) {
+    const previewPlates = uncheckedActiveShiftUnits
+      .slice(0, 4)
+      .map((u) => u.plateNumber)
+      .join(', ');
+    const extraCount = uncheckedActiveShiftUnits.length - 4;
+    const plateDetail =
+      extraCount > 0 ? `${previewPlates} +${extraCount} unit lainnya` : previewPlates;
+
+    warningList.unshift({
+      id: `warn-fleet-shift-${activeShiftKey}-${today}`,
+      title: `${uncheckedActiveShiftUnits.length} Kendaraan Belum Diceklis — Shift ${activeShiftWindow.label} (${activeShiftWindow.windowText})`,
+      detail: plateDetail,
+      category: 'Operational Checklist',
+      ruleLabel: 'Belum Terlaksana',
+      severity: 'critical',
+      dueDate: today,
+      targetMenu: 'dashboard-operational-checklist',
+    });
+
+    notifications.unshift({
+      id: `notif-fleet-shift-${activeShiftKey}-${today}`,
+      type: 'service',
+      severity: 'critical',
+      title: `${uncheckedActiveShiftUnits.length} Kendaraan Belum Diceklis`,
+      subtitle: `Shift ${activeShiftWindow.label} (${activeShiftWindow.windowText}) · ${plateDetail}`,
+      dueDate: today,
+      targetMenu: 'dashboard-operational-checklist',
+    });
+  }
+
+  const rooms = db.meetingRooms.map((rm) => {
+    const rmBookings = db.meetingBookings.filter(
+      (b) => b.roomId === rm.id && b.bookingDate === selMeetingDate,
+    );
+    const defaultSlots = ['08:00 - 10:00', '10:00 - 12:00', '13:00 - 15:00', '15:00 - 17:00'];
+    const slots = defaultSlots.map((slotLabel) => {
+      const matched = rmBookings.find((b) => b.slotLabel === slotLabel);
+      if (matched) {
+        return {
+          slotLabel,
+          bookingId: matched.id,
+          status: 'Terpakai' as const,
+          title: matched.title,
+          organizer: matched.organizer,
+          divisionScope: matched.divisionScope,
+          notes: matched.notes,
+          targetRoomName: matched.targetRoomName,
+        };
+      }
+      return {
+        slotLabel,
+        bookingId: null,
+        status: 'Tersedia' as const,
+        title: '',
+        organizer: '',
+        divisionScope: '',
+      };
+    });
+    return {
+      ...rm,
+      slots,
+      bookings: rmBookings,
+    };
+  });
+
+  const usedRooms = rooms.filter((r) => isMeetingRoomUsedForDate(r.bookings ?? [], selMeetingDate)).length;
+  const totalSlots = rooms.reduce((sum, r) => sum + r.slots.length, 0);
+  const usedSlots = rooms.reduce((sum, r) => sum + r.slots.filter((s) => s.status === 'Terpakai').length, 0);
+
+  const budgetByDiv = new Map<string, { allocated: number; realized: number }>();
+  for (const b of db.budgets) {
+    const cur = budgetByDiv.get(b.divisionName) ?? { allocated: 0, realized: 0 };
+    cur.allocated += Number(b.allocatedAmount) || 0;
+    cur.realized += Number(b.realizedAmount) || 0;
+    budgetByDiv.set(b.divisionName, cur);
+  }
+  const budgetDivisions = Array.from(budgetByDiv.entries()).map(([divisionName, val]) => ({
+    divisionName,
+    allocatedAmount: val.allocated,
+    realizedAmount: val.realized,
+    remainingAmount: Math.max(0, val.allocated - val.realized),
+    utilizationRate: val.allocated > 0 ? Math.round((val.realized / val.allocated) * 100) : 0,
+  }));
+  const totalBudget = budgetDivisions.reduce((s, d) => s + d.allocatedAmount, 0);
+  const totalActual = budgetDivisions.reduce((s, d) => s + d.realizedAmount, 0);
+
+  const nearestSrv = pendingMaintSchedules[0] ?? null;
+  const nearestKir = pendingKirSchedules[0] ?? null;
+  const nearestTax = pendingTaxSchedules[0] ?? null;
+
+  return {
+    kpis: {
+      totalAssets,
+      totalAssetValue,
+      totalVehicles,
+      availableVehicles,
+      parkingRevenueNet,
+      parkingRevenuePrev: Math.round(parkingRevenueNet * 0.94),
+      auditCompletionRate: auditSum.completionRate,
+      completedAudits: auditSum.completedAudits,
+      totalAudits: auditSum.totalAudits,
+      upcomingServicesCount,
+      overdueServicesCount,
+      upcomingTaxesCount,
+      overdueTaxesCount,
+    },
+    charts: {
+      parkingMonthly: [
+        { label: 'Sep', net: 118_500_000, gross: 124_000_000, transactions: 7420 },
+        { label: 'Okt', net: 126_200_000, gross: 131_800_000, transactions: 7910 },
+        { label: 'Nov', net: 132_400_000, gross: 138_000_000, transactions: 8240 },
+        { label: 'Des', net: Math.max(parkingRevenueNet, 129_800_000), gross: Math.max(parkingRevenueNet + 5_000_000, 135_200_000), transactions: 8100 },
+      ],
+      parkingDaily: db.parkingTransactions.slice(0, 7).map((t) => ({
+        label: t.txDate.slice(5),
+        net: t.netRevenue,
+        cash: t.cashPayment,
+        nonCash: t.nonCashPayment,
+      })),
+      vehicleStatus: [
+        { label: 'Available', count: db.vehicles.filter((v) => v.status === 'Available').length, color: '#10b981' },
+        { label: 'In Use', count: db.vehicles.filter((v) => v.status === 'In Use').length, color: '#3b82f6' },
+        { label: 'Maintenance', count: db.vehicles.filter((v) => v.status === 'Maintenance').length, color: '#f59e0b' },
+      ],
+      parkingCardStatus: [
+        { label: 'Active', count: db.parkingCards.filter((c) => c.status === 'Active').length, color: '#10b981' },
+        { label: 'Inactive', count: db.parkingCards.filter((c) => c.status !== 'Active').length, color: '#94a3b8' },
+      ],
+      accessCardStatus: [
+        { label: 'Active', count: db.accessCards.filter((c) => c.status === 'Active').length, color: '#0ea5e9' },
+        { label: 'Other', count: db.accessCards.filter((c) => c.status !== 'Active').length, color: '#94a3b8' },
+      ],
+      auditOverview: {
+        completed: auditSum.completedAudits,
+        open: auditSum.openAudits,
+        overdue: auditSum.overdueAudits,
+        inProgress: auditSum.inProgressAudits,
+        progressPercentage: auditSum.completionRate,
+      },
+    },
+    vehicles: db.vehicles,
+    upcomingActivities: notifications.map((n) => ({
+      id: n.id,
+      category:
+        n.type === 'service'
+          ? 'Servis Kendaraan'
+          : n.type === 'tax'
+            ? 'Pajak Kendaraan'
+            : n.type === 'facility-tour'
+              ? 'Facility Tour'
+              : 'Batas SLA',
+      title: n.title,
+      subtitle: n.subtitle,
+      dueDate: n.dueDate,
+      severity: n.severity,
+      targetMenu: n.targetMenu,
+    })),
+    recentActivities: db.activityLogs.slice(0, 15),
+    notifications,
+    facilityTours: {
+      activeItems: activeTours,
+      completedItems: completedTours,
+      totalCount: db.facilityTours.length,
+      completedCount: completedTours.length,
+    },
+    operationalChecklistMonitor: {
+      items: db.operationalChecklists,
+      fleetAlerts,
+      fleetComplianceSummary: {
+        servis: {
+          kind: 'Servis',
+          title: 'Servis Kendaraan',
+          vehicleLabel: nearestSrv?.vehicleName ?? '',
+          plateNumber: nearestSrv?.plateNumber ?? '',
+          dueDate: nearestSrv?.dueDate ?? '',
+          daysRemaining: nearestSrv?.daysRemaining ?? 999,
+          scheduledCount: pendingMaintSchedules.length,
+          statusLabel:
+            pendingMaintSchedules.length === 0
+              ? 'Kosong'
+              : nearestSrv && nearestSrv.daysRemaining < 0
+                ? 'Terlambat'
+                : `${pendingMaintSchedules.length} Jadwal`,
+          targetMenu: 'vehicle-maintenance',
+        },
+        kir: {
+          kind: 'KIR',
+          title: 'Uji KIR',
+          vehicleLabel: nearestKir?.vehicleName ?? '',
+          plateNumber: nearestKir?.plateNumber ?? '',
+          dueDate: nearestKir?.dueDate ?? '',
+          daysRemaining: nearestKir?.daysRemaining ?? 999,
+          scheduledCount: pendingKirSchedules.length,
+          statusLabel:
+            pendingKirSchedules.length === 0
+              ? 'Kosong'
+              : nearestKir && nearestKir.daysRemaining < 0
+                ? 'Terlambat'
+                : `${pendingKirSchedules.length} Jadwal`,
+          targetMenu: 'vehicle-tax',
+        },
+        pajak: {
+          kind: 'Pajak',
+          title: 'Pajak Kendaraan',
+          vehicleLabel: nearestTax?.vehicleName ?? '',
+          plateNumber: nearestTax?.plateNumber ?? '',
+          dueDate: nearestTax?.dueDate ?? '',
+          daysRemaining: nearestTax?.daysRemaining ?? 999,
+          scheduledCount: pendingTaxSchedules.length,
+          statusLabel:
+            pendingTaxSchedules.length === 0
+              ? 'Kosong'
+              : nearestTax && nearestTax.daysRemaining < 0
+                ? 'Terlambat'
+                : `${pendingTaxSchedules.length} Jadwal`,
+          targetMenu: 'vehicle-tax',
+        },
+      },
+      fleetDailyStatus: {
+        date: today,
+        pendingVehicleCount,
+        totalVehicles,
+        shifts: {
+          P: { checkedCount: pCount, totalCount: totalVehicles, completed: pCount === totalVehicles && totalVehicles > 0 },
+          S: { checkedCount: sCount, totalCount: totalVehicles, completed: sCount === totalVehicles && totalVehicles > 0 },
+          M: { checkedCount: mCount, totalCount: totalVehicles, completed: mCount === totalVehicles && totalVehicles > 0 },
+        },
+        units: fleetDailyUnits,
+      },
+    },
+    workPrograms: {
+      currentMonth: turnover.currentMonth,
+      nextMonth: turnover.nextMonth,
+      isH7Window: turnover.isH7Window,
+      daysToNextMonth: turnover.daysToNextMonth,
+      activeItems: activeWorkProgramsList,
+      allItems: db.workPrograms,
+      completedCount: db.workPrograms.filter((w) => w.status === 'Selesai' || w.progressPct >= 100).length,
+      nextMonthItems: db.workPrograms.filter((w) => w.monthPeriod === turnover.nextMonth),
+    },
+    riskRegister: db.risks,
+    meetingRooms: {
+      selectedDate: selMeetingDate,
+      totalSlots,
+      usedSlots,
+      availableSlots: Math.max(0, totalSlots - usedSlots),
+      totalRooms: rooms.length,
+      usedRooms,
+      availableRooms: Math.max(0, rooms.length - usedRooms),
+      rooms,
+    },
+    budgetMonitoring: {
+      currentMonth: turnover.currentMonth,
+      totalBudget,
+      totalActual,
+      remainingBudget: Math.max(0, totalBudget - totalActual),
+      utilizationRate: totalBudget > 0 ? Math.round((totalActual / totalBudget) * 100) : 0,
+      divisions: budgetDivisions,
+    },
+    dashboardAccessRules: db.dashboardAccessRules,
+    warningList,
+  };
+}
+
+export function buildPublicPortalSummaryLocal(): PublicPortalSummary {
+  const now = new Date();
+  const dateLabel = now.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  return {
+    hospitalName: 'Mayapada Hospital Kuningan',
+    address: 'Jl. H. R. Rasuna Said Kav. C-18, Karet Kuningan, Jakarta Selatan 12940',
+    dateLabel,
+    weather: {
+      lokasi: 'Karet Kuningan, Jakarta Selatan',
+      kondisi: 'Cerah Berawan',
+      suhuC: 30,
+      kelembapan: 68,
+      angin: '11 km/j',
+      peringatan: 'Kondisi operasional lapangan aman & kondusif.',
+    },
+    divisions: [
+      { code: 'GA', title: 'General Affairs (GA)', subtitle: 'Security, Cleaning, Linen, Driver, Hygiene & Aset', kpiLabel: 'Kepatuhan SLA', kpiValue: '96.4%', requiresLogin: true },
+      { code: 'FMS', title: 'Facility Management (FMS)', subtitle: 'Utilitas gedung, MEP, HVAC & kelistrikan RS', kpiLabel: 'Uptime Utilitas', kpiValue: '99.8%', requiresLogin: false },
+      { code: 'K3L', title: 'K3L & Kesehatan Lingkungan', subtitle: 'Keselamatan kerja, limbah B3 & kesiapan darurat', kpiLabel: 'Zero Incident', kpiValue: '100%', requiresLogin: false },
+    ],
+    jadwalHarian: [
+      { waktu: '07:00 WIB', unit: 'Security & Driver', agenda: 'Serah terima shift pagi, patroli akses darurat & ceklist armada', pic: 'Regu Shift Pagi' },
+      { waktu: '08:00 WIB', unit: 'Cleaning & Linen', agenda: 'Distribusi linen bersih paviliun & damp mopping poliklinik', pic: 'Tim Operasional GA' },
+      { waktu: '14:00 WIB', unit: 'All Bagian GA', agenda: 'Operan shift siang & verifikasi logbook harian', pic: 'Koordinator GA' },
+    ],
+    pengumuman: [
+      { id: 'ann-1', tanggal: getLocalIsoDate(), unit: 'General Affairs', judul: 'Optimalisasi Checklist Digital 3 Shift & Sinkronisasi Google Sheets', ringkasan: 'Seluruh bagian Security, Linen, dan Cleaning Service kini menggunakan formulir digital terintegrasi PDF & Google Sheets.' },
+    ],
+  };
+}
+
+export function getPublicVehicleCatalog(db: LocalErpDatabase) {
+  return db.vehicles.map((v) => ({
+    plateNumber: v.plateNumber,
+    brandModel: v.name,
+    year: String(v.year),
+    category: (v.vehicleType === 'Ambulance' ? 'Ambulance' : v.vehicleType === 'Motor' ? 'Motor' : 'Mobil') as VehicleHygieneCategory,
+    barcodeId: `MHKN-${v.vehicleCode}`,
+  }));
+}
+
+export function createSlaRecordLocal(db: LocalErpDatabase, body: Record<string, unknown>, actor: ErpUser | null): SlaRecord {
+  const deptId = String(body.departmentId || db.departments[0]?.id || 'dept-ga');
+  const deptName =
+    String(body.departmentName || '') ||
+    db.departments.find((d) => d.id === deptId)?.name ||
+    String(body.category || 'General Affairs');
+  const reqDate = String(body.requestDate || getLocalIsoDate());
+  const targetDate = String(body.targetDate || reqDate);
+  const actualDate = body.actualDate ? String(body.actualDate) : null;
+  const status = deriveSlaStatus(reqDate, targetDate, actualDate);
+  const rec: SlaRecord = {
+    id: uid('sla'),
+    slaCode: `SLA-${new Date().getFullYear()}-${String(db.slas.length + 1).padStart(3, '0')}`,
+    category: String(body.category || 'General Affairs'),
+    departmentId: deptId,
+    departmentName: deptName,
+    requestDate: reqDate,
+    targetDate,
+    actualDate,
+    responsiblePerson: String(body.responsiblePerson || actor?.name || 'Petugas GA'),
+    status,
+    notes: String(body.notes || ''),
+  };
+  db.slas.unshift(rec);
+  appendActivityLog(db, actor, 'sla', 'CREATE', 'sla', rec.id, `Tambah SLA ${rec.slaCode} (${rec.category})`);
+  return rec;
+}
