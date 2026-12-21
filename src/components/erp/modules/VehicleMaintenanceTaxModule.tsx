@@ -2313,6 +2313,17 @@ export function VehicleTaxModule({
     load();
   }, [load]);
 
+  const handleDeleteTax = async (id: string) => {
+    setError(null);
+    try {
+      await erpApi.deleteVehicleTax(token, id);
+      await load();
+      await onChecklistChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus data perizinan kendaraan.');
+    }
+  };
+
   const openCreateModal = () => {
     const firstVeh = modalVehicleOptions[0];
     setVehicleId(firstVeh?.id ?? '');
@@ -2837,15 +2848,28 @@ export function VehicleTaxModule({
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            {canEdit && r.paymentStatus !== 'Lunas' && (
-                              <button
-                                type="button"
-                                onClick={() => openPayModal(r)}
-                                className="btn-ocean px-2.5 py-1 rounded-lg text-[11px] font-semibold"
-                              >
-                                Catat Pelunasan
-                              </button>
-                            )}
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canEdit && r.paymentStatus !== 'Lunas' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPayModal(r)}
+                                  className="btn-ocean px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                                >
+                                  Catat Pelunasan
+                                </button>
+                              )}
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTax(r.id)}
+                                  title="Hapus data"
+                                  aria-label={`Hapus ${r.taxType} ${r.plateNumber}`}
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );

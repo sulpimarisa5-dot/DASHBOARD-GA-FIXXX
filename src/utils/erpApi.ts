@@ -1622,6 +1622,16 @@ export const erpApi = {
     return ok({ updated: true });
   },
 
+  deleteVehicleTax: (_token: string, id: string) => {
+    const db = loadLocalErpDb();
+    const before = db.vehicleTax.length;
+    db.vehicleTax = db.vehicleTax.filter((r) => r.id !== id);
+    if (db.vehicleTax.length !== before) {
+      saveLocalErpDb(db, 'vehicle-tax-delete');
+    }
+    return ok({ deleted: true });
+  },
+
   // Parking Revenue
   getParkingRevenue: (_token: string) => ok({ transactions: loadLocalErpDb().parkingTransactions }),
 
