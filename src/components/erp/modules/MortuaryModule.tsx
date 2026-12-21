@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
   FileUp,
   ImagePlus,
+  Lock,
   Save,
   Search,
   ShieldCheck,
@@ -142,6 +143,14 @@ function getCurrentShiftLabel(): 'Pagi' | 'Siang' | 'Malam' {
   if (h >= 7 && h < 14) return 'Pagi';
   if (h >= 14 && h < 21) return 'Siang';
   return 'Malam';
+}
+
+function formatMortuaryDateDdMmYy(iso?: string | null): string {
+  if (!iso) return '-';
+  const clean = iso.trim().slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length !== 3) return clean;
+  return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
 }
 
 export function MortuaryModule({
@@ -410,7 +419,51 @@ export function MortuaryModule({
     securityOfficerSignature,
   ]);
 
+  const slide1MissingFields = useMemo(() => {
+    const missing: string[] = [];
+    if (!patientName.trim()) missing.push('Nama Pasien');
+    if (!noRm.trim()) missing.push('No. RM');
+    if (!birthPlace.trim()) missing.push('Tempat Lahir');
+    if (!birthDate) missing.push('Tanggal Lahir');
+    if (!fromRoom) missing.push('Dari Ruangan');
+    if (!deathTime.trim()) missing.push('Waktu Meninggal');
+    if (!downTime.trim()) missing.push('Jam Turun');
+    if (!ambulanceService) missing.push('Pelayanan Ambulance');
+    if (ambulanceService === 'Ambulance Luar' && !ambulanceNote.trim()) {
+      missing.push('Keterangan Ambulance Luar');
+    }
+    if (!deliveryAddress.trim()) missing.push('Alamat Pengantaran');
+    if (!mortuaryOfficerName.trim()) missing.push('Nama Petugas Mortuary');
+    if (!mortuaryOfficerSignature) missing.push('TTD Petugas Mortuary');
+    if (!familyName.trim()) missing.push('Nama Keluarga Pasien');
+    if (!familySignature) missing.push('TTD Keluarga Pasien');
+    return missing;
+  }, [
+    patientName,
+    noRm,
+    birthPlace,
+    birthDate,
+    fromRoom,
+    deathTime,
+    downTime,
+    ambulanceService,
+    ambulanceNote,
+    deliveryAddress,
+    mortuaryOfficerName,
+    mortuaryOfficerSignature,
+    familyName,
+    familySignature,
+  ]);
+
+  const isSlide1Complete = slide1MissingFields.length === 0;
+
   const handleNextSlide = () => {
+    if (!isSlide1Complete) {
+      setError(
+        `Lengkapi semua kolom wajib di Slide 1 terlebih dahulu sebelum masuk ke Slide 2: ${slide1MissingFields.join(', ')}.`,
+      );
+      return;
+    }
     setError(null);
     setSlide(2);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1098,14 +1151,27 @@ export function MortuaryModule({
                   </button>
                   <button
                     type="button"
+                    disabled={!isSlide1Complete}
                     onClick={() => {
+                      if (!isSlide1Complete) {
+                        setError(
+                          `Lengkapi semua kolom wajib di Slide 1 terlebih dahulu: ${slide1MissingFields.join(', ')}.`,
+                        );
+                        return;
+                      }
                       setError(null);
                       setSlide(2);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    title={
+                      isSlide1Complete
+                        ? 'Buka Slide 2'
+                        : `Lengkapi Slide 1 terlebih dahulu (${slide1MissingFields.length} kolom belum terisi)`
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed ${
                       slide === 2 ? 'bg-white text-[#0B2C5F]' : 'text-white/90 hover:text-white'
                     }`}
                   >
+                    {!isSlide1Complete && <Lock className="w-3 h-3" />}
                     Slide 2
                   </button>
                 </div>
@@ -1125,37 +1191,41 @@ export function MortuaryModule({
           )}
 
           {!editingRecord && (
-            <div className="glass-raised rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-white/85 dark:border-sky-400/20">
-              <div className="inline-flex rounded-xl glass-sunken p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setSlide(1);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    slide === 1
-                      ? 'glass-pill-active text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  Slide 1 · Informasi Pasien
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setSlide(2);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    slide === 2
-                      ? 'glass-pill-active text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  Slide 2 · Informasi Petugas Kamar Jenazah
-                </button>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setSlide(1);
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  slide === 1
+                    ? 'glass-pill-active text-white'
+                    : 'btn-liquid-glass text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                Slide 1 · Informasi Pasien
+              </button>
+              <button
+                type="button"
+                disabled={!isSlide1Complete}
+                onClick={handleNextSlide}
+                title={
+                  isSlide1Complete
+                    ? 'Masuk ke Slide 2 · Informasi Petugas Kamar Jenazah'
+                    : `Lengkapi semua kolom Slide 1 terlebih dahulu (${slide1MissingFields.length} kolom belum terisi)`
+                }
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-55 disabled:cursor-not-allowed ${
+                  slide === 2
+                    ? 'glass-pill-active text-white cursor-pointer'
+                    : isSlide1Complete
+                      ? 'btn-liquid-glass text-slate-700 dark:text-slate-200 cursor-pointer'
+                      : 'glass-sunken text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {!isSlide1Complete && <Lock className="w-3.5 h-3.5 shrink-0" />}
+                <span>Slide 2 · Informasi Petugas Kamar Jenazah</span>
+              </button>
             </div>
           )}
 
@@ -1406,7 +1476,7 @@ export function MortuaryModule({
                     <div className="rounded-2xl bg-white dark:bg-slate-900/70 border border-white/90 dark:border-slate-700/70 p-4 space-y-3 shadow-xs">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                          2. Nama Keluarga Pasien
+                          Nama Keluarga Pasien
                         </label>
                         <input
                           type="text"
@@ -1441,14 +1511,27 @@ export function MortuaryModule({
                   ) : (
                     <span />
                   )}
-                  <button
-                    type="button"
-                    onClick={handleNextSlide}
-                    className="btn-ocean inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md"
-                  >
-                    Lanjut ke Slide 2
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={handleNextSlide}
+                      aria-disabled={!isSlide1Complete}
+                      className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition ${
+                        isSlide1Complete
+                          ? 'btn-ocean cursor-pointer'
+                          : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                      }`}
+                    >
+                      {!isSlide1Complete && <Lock className="w-3.5 h-3.5" />}
+                      Lanjut ke Slide 2
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    {!isSlide1Complete && (
+                      <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                        {slide1MissingFields.length} kolom wajib Slide 1 belum terisi
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -1895,6 +1978,8 @@ export function MortuaryModule({
                         <th className="px-4 py-3.5 font-bold tracking-wide">Nama Pasien</th>
                         <th className="px-4 py-3.5 font-bold tracking-wide">No. RM</th>
                         <th className="px-4 py-3.5 font-bold tracking-wide">Dari Ruangan</th>
+                        <th className="px-4 py-3.5 font-bold tracking-wide">Diagnosa Penyakit</th>
+                        <th className="px-4 py-3.5 font-bold tracking-wide">Jenis Penyakit</th>
                         <th className="px-4 py-3.5 font-bold tracking-wide">Petugas Mortuary</th>
                         <th className="px-4 py-3.5 font-bold tracking-wide">Petugas Security</th>
                         <th className="px-4 py-3.5 font-bold tracking-wide text-right">Aksi</th>
@@ -1903,13 +1988,13 @@ export function MortuaryModule({
                     <tbody className="divide-y divide-[#0E5A8A]/12 dark:divide-sky-400/15">
                       {loading ? (
                         <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-[#0B2C5F]/65 dark:text-sky-200/70">
+                          <td colSpan={9} className="px-4 py-8 text-center text-[#0B2C5F]/65 dark:text-sky-200/70">
                             Memuat catatan...
                           </td>
                         </tr>
                       ) : paged.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-[#0B2C5F]/65 dark:text-sky-200/70">
+                          <td colSpan={9} className="px-4 py-8 text-center text-[#0B2C5F]/65 dark:text-sky-200/70">
                             Tidak ada data yang cocok.
                           </td>
                         </tr>
@@ -1923,7 +2008,7 @@ export function MortuaryModule({
                               className="even:bg-[#00A859]/[0.05] hover:bg-[#0E5A8A]/[0.09] dark:even:bg-emerald-500/[0.06] dark:hover:bg-sky-400/10 transition-colors"
                             >
                               <td className="px-4 py-3 font-mono font-semibold text-[#0B2C5F] dark:text-sky-200 whitespace-nowrap">
-                                {rec.recordDate || '-'}
+                                {formatMortuaryDateDdMmYy(rec.recordDate)}
                               </td>
                               <td className="px-4 py-3 font-semibold text-[#071E42] dark:text-white">
                                 <div>{rec.details?.patientName?.trim() || '-'}</div>
@@ -1942,6 +2027,12 @@ export function MortuaryModule({
                               </td>
                               <td className="px-4 py-3 font-medium text-[#0B2C5F] dark:text-slate-100">
                                 {rec.details?.fromRoom || rec.unit || '-'}
+                              </td>
+                              <td className="px-4 py-3 text-slate-800 dark:text-slate-200 font-medium">
+                                {rec.details?.diseaseDiagnosis?.trim() || '-'}
+                              </td>
+                              <td className="px-4 py-3 text-slate-800 dark:text-slate-200 font-medium whitespace-nowrap">
+                                {rec.details?.diseaseType?.trim() || '-'}
                               </td>
                               <td className="px-4 py-3 text-slate-800 dark:text-slate-200 font-medium">
                                 {rec.details?.mortuaryOfficerName || rec.responsibleStaff || '-'}

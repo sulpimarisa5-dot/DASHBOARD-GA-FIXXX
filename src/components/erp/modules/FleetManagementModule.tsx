@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Calendar,
   Camera,
   CreditCard,
   Download,
@@ -12,6 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type {
   DashboardFleetDailyChecklistSummary,
   DepartmentRecord,
@@ -26,14 +36,16 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import {
   formatIdr,
+  formatShortIdr,
   getCurrentTransportationShift,
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
+import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
-import { HorizontalBarBreakdown } from '../ErpCharts';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
+import { VehicleLogPanel } from '../VehicleLogPanel';
 
 interface FleetManagementModuleProps {
   token: string;
@@ -44,7 +56,7 @@ interface FleetManagementModuleProps {
   fleetDailyStatus?: DashboardFleetDailyChecklistSummary;
   selectedShift?: 'P' | 'S' | 'M';
   onSelectShift?: (shift: 'P' | 'S' | 'M') => void;
-  sectionMode?: 'checklist' | 'usage';
+  sectionMode?: 'checklist' | 'usage' | 'log';
   onSelectVehicle?: (vehicle: SelectedChecklistVehicle) => void;
   onNavigate?: (menu: ErpMenuId) => void;
   onChecklistChanged?: () => void | Promise<void>;
@@ -64,7 +76,26 @@ const PRESET_VEHICLE_CARDS: PresetVehicleCard[] = [
   { plateNumber: 'B 4374 SKW', electronicCard: '0145014700028258', rfidCard: 'D2B6D482', vehicleName: 'YAMAHA MIO' },
   { plateNumber: 'B 2898 SRA', electronicCard: '0145014700010538', rfidCard: 'D2E8C262', vehicleName: 'AVANZA' },
   { plateNumber: 'B 4368 SPT', electronicCard: '0145014700010512', rfidCard: 'D2D96502', vehicleName: 'HONDA BEAT' },
+  { plateNumber: 'B 1792 SIX', electronicCard: '0145014700028233', rfidCard: 'D2D08F82', vehicleName: 'AMBULANCE LUXIO' },
+  { plateNumber: 'B 1794 SIX', electronicCard: '0145014700035519', rfidCard: 'D2D5C212', vehicleName: 'AMBULANCE HIACE' },
 ];
+
+const RFID_FUEL_TYPE_OPTIONS = [
+  'Pertamax',
+  'Pertalite',
+  'Pertamina Dex',
+  'Pertamax Turbo',
+] as const;
+
+function formatCurrencyInputValue(rawNumericString: string): string {
+  const num = Number(rawNumericString) || 0;
+  return num > 0 ? formatIdr(num) : '';
+}
+
+function parseCurrencyInputDigits(input: string): string {
+  const digits = input.replace(/\D/g, '');
+  return digits.replace(/^0+(?=\d)/, '');
+}
 
 function normalizePlate(plate: string): string {
   return (plate || '').replace(/\s+/g, '').toUpperCase();
@@ -84,6 +115,13 @@ function getTodayIso(): string {
 }
 
 function getUsageSpendAmount(r: VehicleCardUsageRecord): number {
+  if (r.tollEntries && r.tollEntries.length > 0) {
+    const tollSum = r.tollEntries.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+    if (tollSum > 0) return tollSum;
+  }
+  if (typeof r.fuelCost === 'number' && r.fuelCost > 0) {
+    return r.fuelCost;
+  }
   const initial = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
   if (initial > r.balanceAfter) return initial - r.balanceAfter;
   return r.amount;
@@ -121,13 +159,18 @@ export function FleetManagementModule({
   const [cUser, setCUser] = useState('');
   const [cDate, setCDate] = useState(() => getTodayIso());
   const [cLocation, setCLocation] = useState('');
-  const [cLocations, setCLocations] = useState<string[]>(['']);
+  const [cTollEntries, setCTollEntries] = useState<Array<{ location: string; amount: string }>>([
+    { location: '', amount: '' },
+  ]);
   const [cPurpose, setCPurpose] = useState('');
   const [cFuelLiters, setCFuelLiters] = useState('0');
+  const [cFuelCost, setCFuelCost] = useState('0');
+  const [cFuelType, setCFuelType] = useState<string>(RFID_FUEL_TYPE_OPTIONS[0]);
   const [cInitialBalance, setCInitialBalance] = useState('0');
   const [cBalanceAfter, setCBalanceAfter] = useState('0');
   const [cPortal, setCPortal] = useState('');
   const [cNotes, setCNotes] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
   const [cEvidencePhotos, setCEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   const [compressingGallery, setCompressingGallery] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -139,6 +182,17 @@ export function FleetManagementModule({
   const [fltVeh, setFltVeh] = useState('ALL');
   const [fltDriver, setFltDriver] = useState('ALL');
   const [fltCardType, setFltCardType] = useState<'ALL' | 'RFID' | 'Elektronik'>('ALL');
+  const [fltDateFrom, setFltDateFrom] = useState('');
+  const [fltDateTo, setFltDateTo] = useState('');
+  const [costPeriodMode, setCostPeriodMode] = useState<
+    'Perkendaraan' | 'Perhari' | 'Perminggu' | 'Perbulan' | 'Pertahun'
+  >('Perkendaraan');
+
+  // Periode Export Excel Rekap Pemakaian Kartu (RFID & Elektronik)
+  const [usageExportScope, setUsageExportScope] = useState<'ALL' | 'WEEK' | 'MONTH' | 'YEAR'>('ALL');
+  const [usageExportDate, setUsageExportDate] = useState(() => getTodayIso());
+  const [usageExportMonth, setUsageExportMonth] = useState(() => getTodayIso().slice(0, 7));
+  const [usageExportYear, setUsageExportYear] = useState(() => getTodayIso().slice(0, 4));
 
   const canCreate = hasModulePermission(roleCode, permissions, 'fleet', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'fleet', 'edit');
@@ -218,7 +272,7 @@ export function FleetManagementModule({
     const defaultOpt = cardVehicleOptions[0];
     if (defaultOpt) {
       setCVehicleId(defaultOpt.id);
-      setCDriver(defaultOpt.driver || '');
+      setCDriver(cardTab === 'RFID' ? defaultOpt.driver || '' : '');
       setCCardNumber(resolveCardNumberForOption(defaultOpt, cardTab));
     } else {
       setCVehicleId('');
@@ -228,9 +282,11 @@ export function FleetManagementModule({
     setCUser('');
     setCDate(getTodayIso());
     setCLocation('');
-    setCLocations(['']);
+    setCTollEntries([{ location: '', amount: '' }]);
     setCPurpose('');
     setCFuelLiters('0');
+    setCFuelCost('0');
+    setCFuelType(RFID_FUEL_TYPE_OPTIONS[0]);
     setCInitialBalance('0');
     setCBalanceAfter('0');
     setCPortal('');
@@ -242,7 +298,9 @@ export function FleetManagementModule({
   const handleCardVehicleChange = (vid: string) => {
     setCVehicleId(vid);
     const opt = cardVehicleOptions.find((x) => x.id === vid);
-    if (opt?.driver) setCDriver(opt.driver);
+    if (cardTab === 'RFID' && opt?.driver) {
+      setCDriver(opt.driver);
+    }
     if (opt?.preset) {
       setCCardNumber(resolveCardNumberForOption(opt, cardTab));
     } else {
@@ -250,16 +308,51 @@ export function FleetManagementModule({
     }
   };
 
-  const handleAddLocationRow = () => {
-    setCLocations((prev) => [...prev, '']);
+  const electronicTotalUsed = useMemo(
+    () => cTollEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [cTollEntries],
+  );
+
+  const rfidEndBalance = useMemo(() => {
+    const initVal = Number(cInitialBalance) || 0;
+    const fuelCostVal = Number(cFuelCost) || 0;
+    return Math.max(0, initVal - fuelCostVal);
+  }, [cInitialBalance, cFuelCost]);
+
+  const electronicEndBalance = useMemo(() => {
+    const initVal = Number(cInitialBalance) || 0;
+    return Math.max(0, initVal - electronicTotalUsed);
+  }, [cInitialBalance, electronicTotalUsed]);
+
+  useEffect(() => {
+    if (!cardModalOpen) return;
+    if (cardTab === 'RFID') {
+      setCBalanceAfter(String(rfidEndBalance));
+    } else {
+      setCBalanceAfter(String(electronicEndBalance));
+    }
+  }, [cardModalOpen, cardTab, rfidEndBalance, electronicEndBalance]);
+
+  const handleAddTollRow = () => {
+    setCTollEntries((prev) => [...prev, { location: '', amount: '' }]);
   };
 
-  const handleChangeLocationRow = (index: number, value: string) => {
-    setCLocations((prev) => prev.map((item, i) => (i === index ? value : item)));
+  const handleChangeTollLocation = (index: number, value: string) => {
+    setCTollEntries((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, location: value } : item)),
+    );
   };
 
-  const handleRemoveLocationRow = (index: number) => {
-    setCLocations((prev) => (prev.length <= 1 ? [''] : prev.filter((_, i) => i !== index)));
+  const handleChangeTollAmount = (index: number, value: string) => {
+    setCTollEntries((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, amount: value } : item)),
+    );
+  };
+
+  const handleRemoveTollRow = (index: number) => {
+    setCTollEntries((prev) =>
+      prev.length <= 1 ? [{ location: '', amount: '' }] : prev.filter((_, i) => i !== index),
+    );
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
@@ -303,13 +396,35 @@ export function FleetManagementModule({
     setError(null);
     const initialBal = Number(cInitialBalance) || 0;
     const endBal = Number(cBalanceAfter) || 0;
-    const usedCost = initialBal > endBal ? initialBal - endBal : initialBal;
+    const fuelCostNum = cardTab === 'RFID' ? Number(cFuelCost) || 0 : 0;
+    const normalizedTollEntries =
+      cardTab === 'Elektronik'
+        ? cTollEntries
+            .map((x) => ({
+              location: x.location.trim(),
+              amount: Number(x.amount) || 0,
+            }))
+            .filter((x) => x.location || x.amount > 0)
+        : [];
+    const usedCost =
+      cardTab === 'Elektronik'
+        ? electronicTotalUsed > 0
+          ? electronicTotalUsed
+          : initialBal > endBal
+            ? initialBal - endBal
+            : initialBal
+        : fuelCostNum > 0
+          ? fuelCostNum
+          : initialBal > endBal
+            ? initialBal - endBal
+            : initialBal;
+
     const cleanLocations =
       cardTab === 'Elektronik'
-        ? cLocations.map((x) => x.trim()).filter(Boolean)
+        ? normalizedTollEntries.map((x) => x.location).filter(Boolean)
         : cLocation.trim()
-        ? [cLocation.trim()]
-        : [];
+          ? [cLocation.trim()]
+          : [];
     const locationString = cleanLocations.join(' • ');
 
     try {
@@ -325,10 +440,16 @@ export function FleetManagementModule({
         location: locationString,
         locations: cleanLocations,
         purpose: cPurpose.trim(),
-        fuelLiters: cardTab === 'RFID' ? Number(cFuelLiters) || 0 : 0,
+        fuelLiters:
+          cardTab === 'RFID'
+            ? Math.max(0, Number(cFuelLiters.trim().replace(',', '.')) || 0)
+            : 0,
+        fuelCost: fuelCostNum,
+        fuelType: cardTab === 'RFID' ? cFuelType : undefined,
         amount: usedCost,
         initialBalance: initialBal,
         balanceAfter: endBal,
+        tollEntries: normalizedTollEntries,
         portal: cPortal.trim(),
         status: 'Selesai',
         notes: cNotes.trim(),
@@ -357,13 +478,22 @@ export function FleetManagementModule({
   const electronicRecords = useMemo(() => cardRecords.filter((r) => r.cardType === 'Elektronik'), [cardRecords]);
   const activeCardRecords = cardTab === 'RFID' ? rfidRecords : electronicRecords;
 
-  const activeTabInitialTotal = activeCardRecords.reduce(
-    (s, r) => s + (typeof r.initialBalance === 'number' ? r.initialBalance : r.amount),
+  const activeTabSpendTotal = activeCardRecords.reduce(
+    (s, r) => s + getUsageSpendAmount(r),
     0,
   );
   const activeTabBalanceAfterTotal = activeCardRecords.reduce((s, r) => s + r.balanceAfter, 0);
   const activeTabFuel = activeCardRecords.reduce((s, r) => s + r.fuelLiters, 0);
   const activeTabPhotosCount = activeCardRecords.reduce((s, r) => s + (r.evidencePhotos?.length ?? 0), 0);
+
+  const availableUsageYears = useMemo(() => {
+    const years = new Set<string>([getTodayIso().slice(0, 4)]);
+    for (const r of cardRecords) {
+      const y = (r.usageDate || '').slice(0, 4);
+      if (/^\d{4}$/.test(y)) years.add(y);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [cardRecords]);
 
   // Analitik Penggunaan Kendaraan (dari seluruh rekap Kartu RFID & Elektronik)
   const filteredAnalyticsRecords = useMemo(() => {
@@ -371,18 +501,114 @@ export function FleetManagementModule({
       if (fltVeh !== 'ALL' && r.vehicleId !== fltVeh) return false;
       if (fltDriver !== 'ALL' && r.driver !== fltDriver) return false;
       if (fltCardType !== 'ALL' && r.cardType !== fltCardType) return false;
+      const d = (r.usageDate || '').slice(0, 10);
+      if (fltDateFrom && d && d < fltDateFrom) return false;
+      if (fltDateTo && d && d > fltDateTo) return false;
       return true;
     });
-  }, [cardRecords, fltVeh, fltDriver, fltCardType]);
+  }, [cardRecords, fltVeh, fltDriver, fltCardType, fltDateFrom, fltDateTo]);
 
-  const analyticsByVehicle = useMemo(() => {
-    const map = new Map<string, number>();
+  const getWeekBucket = (isoDate: string): { key: string; label: string } => {
+    const clean = (isoDate || '').slice(0, 10);
+    const parsed = new Date(`${clean}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return { key: clean || 'unknown', label: clean || '-' };
+    const day = parsed.getDay();
+    const diffToMon = (day + 6) % 7;
+    const monday = new Date(parsed);
+    monday.setDate(parsed.getDate() - diffToMon);
+    const key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    const label = `Mg ${String(monday.getDate()).padStart(2, '0')}/${String(monday.getMonth() + 1).padStart(2, '0')}`;
+    return { key, label };
+  };
+
+  const formatShortDayLabel = (isoDate: string): string => {
+    const m = (isoDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return isoDate || '-';
+    return `${m[3]}/${m[2]}`;
+  };
+
+  const formatMonthShortLabel = (ym: string): string => {
+    const m = (ym || '').match(/^(\d{4})-(\d{2})$/);
+    if (!m) return ym || '-';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${months[Math.max(0, Math.min(11, Number(m[2]) - 1))]} ${m[1].slice(2)}`;
+  };
+
+  const costChartData = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        sortKey: string;
+        label: string;
+        fullLabel: string;
+        elektronik: number;
+        rfid: number;
+        txCount: number;
+      }
+    >();
+
     for (const r of filteredAnalyticsRecords) {
-      const label = `${r.plateNumber} — ${r.vehicleName}`;
-      map.set(label, (map.get(label) ?? 0) + getUsageSpendAmount(r));
+      const spend = getUsageSpendAmount(r);
+      const iso = (r.usageDate || getTodayIso()).slice(0, 10);
+
+      let sortKey = '';
+      let label = '';
+      let fullLabel = '';
+
+      if (costPeriodMode === 'Perkendaraan') {
+        sortKey = r.plateNumber || r.vehicleName || r.vehicleId;
+        label = r.plateNumber || r.vehicleName;
+        fullLabel = `${r.plateNumber} — ${r.vehicleName}`;
+      } else if (costPeriodMode === 'Perhari') {
+        sortKey = iso;
+        label = formatShortDayLabel(iso);
+        fullLabel = iso;
+      } else if (costPeriodMode === 'Perminggu') {
+        const wk = getWeekBucket(iso);
+        sortKey = wk.key;
+        label = wk.label;
+        fullLabel = `Minggu ${wk.key}`;
+      } else if (costPeriodMode === 'Perbulan') {
+        const ym = iso.slice(0, 7);
+        sortKey = ym;
+        label = formatMonthShortLabel(ym);
+        fullLabel = formatMonthShortLabel(ym);
+      } else {
+        const yr = iso.slice(0, 4);
+        sortKey = yr;
+        label = yr;
+        fullLabel = `Tahun ${yr}`;
+      }
+
+      const isRfid = r.cardType === 'RFID';
+      const prev = map.get(sortKey);
+      if (prev) {
+        if (isRfid) {
+          prev.rfid += spend;
+        } else {
+          prev.elektronik += spend;
+        }
+        prev.txCount += 1;
+      } else {
+        map.set(sortKey, {
+          sortKey,
+          label,
+          fullLabel,
+          elektronik: isRfid ? 0 : spend,
+          rfid: isRfid ? spend : 0,
+          txCount: 1,
+        });
+      }
     }
-    return Array.from(map.entries()).map(([label, value]) => ({ label, value }));
-  }, [filteredAnalyticsRecords]);
+
+    const list = Array.from(map.values());
+    if (costPeriodMode === 'Perkendaraan') {
+      list.sort((a, b) => b.elektronik + b.rfid - (a.elektronik + a.rfid));
+    } else {
+      list.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    }
+    return list;
+  }, [filteredAnalyticsRecords, costPeriodMode]);
 
   const analyticsTotalCost = filteredAnalyticsRecords.reduce((s, r) => s + getUsageSpendAmount(r), 0);
   const analyticsTotalFuel = filteredAnalyticsRecords.reduce((s, r) => s + r.fuelLiters, 0);
@@ -398,12 +624,16 @@ export function FleetManagementModule({
           <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">
             {sectionMode === 'usage'
               ? 'Rekap Pemakaian Kendaraan'
-              : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
+              : sectionMode === 'log'
+                ? 'Log Kendaraan'
+                : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {sectionMode === 'usage'
               ? 'Rekapitulasi pemakaian Kartu RFID, Kartu Elektronik (E-Toll / Parkir), serta analitik penggunaan kendaraan operasional.'
-              : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
+              : sectionMode === 'log'
+                ? 'Pencatatan keluar-masuk kendaraan operasional, pengisian bahan bakar, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
+                : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
           </p>
         </div>
       </div>
@@ -436,100 +666,126 @@ export function FleetManagementModule({
         />
       )}
 
+      {/* ==================== MODE 3: LOG KENDARAAN ==================== */}
+      {sectionMode === 'log' && (
+        <VehicleLogPanel vehicles={cardVehicleOptions} userName={userName} />
+      )}
+
       {/* ==================== MODE 2: REKAP PEMAKAIAN KENDARAAN ==================== */}
       {sectionMode === 'usage' && (
         <div className="space-y-6">
-          {/* Toolbar: Export Excel + Catat Pemakaian (di bawah Export Excel) & Sub-sub-menu Kartu RFID / Elektronik di samping Export Excel */}
+          {/* Toolbar: Export Excel + Periode Dropdown + Catat Pemakaian & Sub-sub-menu Kartu RFID / Elektronik */}
           <div className="flex flex-wrap items-start gap-3">
             <div className="flex flex-col items-start gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  exportRowsToExcel(
-                    cardTab === 'RFID' ? 'Rekap-Kartu-RFID-Kendaraan' : 'Rekap-Kartu-Elektronik-Kendaraan',
-                    cardTab === 'RFID'
-                      ? 'Rekap Pemakaian Kartu RFID Kendaraan Operasional'
-                      : 'Rekap Pemakaian Kartu Elektronik Kendaraan Operasional',
-                    cardTab === 'RFID'
-                      ? [
-                          'Kode',
-                          'Plat Nomor',
-                          'Kendaraan',
-                          'Nomor Kartu',
-                          'Driver',
-                          'User',
-                          'Tanggal',
-                          'Lokasi / SPBU',
-                          'Keperluan',
-                          'Liter BBM',
-                          'Saldo Awal (Rp)',
-                          'Saldo Akhir (Rp)',
-                          'Portal',
-                          'Catatan / Bukti Dokumentasi',
-                        ]
-                      : [
-                          'Kode',
-                          'Plat Nomor',
-                          'Kendaraan',
-                          'Nomor Kartu',
-                          'Driver',
-                          'User',
-                          'Tanggal',
-                          'Lokasi Gerbang Tol / Parkir',
-                          'Keperluan',
-                          'Saldo Awal (Rp)',
-                          'Saldo Akhir (Rp)',
-                          'Portal',
-                          'Catatan / Bukti Dokumentasi',
-                        ],
-                    activeCardRecords.map((r): Record<string, string | number> => {
-                      const saldoAwal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
-                      const lokasiDisplay = r.locations?.length ? r.locations.join(', ') : r.location;
-                      const fotoInfo =
-                        r.evidencePhotos && r.evidencePhotos.length > 0
-                          ? ` (${r.evidencePhotos.length} foto)`
-                          : '';
-                      return cardTab === 'RFID'
-                        ? {
-                            Kode: r.recordCode,
-                            'Plat Nomor': r.plateNumber,
-                            Kendaraan: r.vehicleName,
-                            'Nomor Kartu': r.cardNumber,
-                            Driver: r.driver,
-                            User: r.user || '-',
-                            Tanggal: r.usageDate,
-                            'Lokasi / SPBU': lokasiDisplay,
-                            Keperluan: r.purpose,
-                            'Liter BBM': r.fuelLiters,
-                            'Saldo Awal (Rp)': saldoAwal,
-                            'Saldo Akhir (Rp)': r.balanceAfter,
-                            Portal: r.portal || '-',
-                            'Catatan / Bukti Dokumentasi': `${r.notes || '-'}${fotoInfo}`,
-                          }
-                        : {
-                            Kode: r.recordCode,
-                            'Plat Nomor': r.plateNumber,
-                            Kendaraan: r.vehicleName,
-                            'Nomor Kartu': r.cardNumber,
-                            Driver: r.driver,
-                            User: r.user || '-',
-                            Tanggal: r.usageDate,
-                            'Lokasi Gerbang Tol / Parkir': lokasiDisplay,
-                            Keperluan: r.purpose,
-                            'Saldo Awal (Rp)': saldoAwal,
-                            'Saldo Akhir (Rp)': r.balanceAfter,
-                            Portal: r.portal || '-',
-                            'Catatan / Bukti Dokumentasi': `${r.notes || '-'}${fotoInfo}`,
-                          };
-                    }),
-                    { generatedBy: userName },
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03]"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Periode export pemakaian kartu"
+                  value={usageExportScope}
+                  onChange={(e) =>
+                    setUsageExportScope(e.target.value as 'ALL' | 'WEEK' | 'MONTH' | 'YEAR')
+                  }
+                  className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
+                >
+                  <option value="ALL">Export: Semua</option>
+                  <option value="WEEK">Export: Perminggu</option>
+                  <option value="MONTH">Export: Bulan</option>
+                  <option value="YEAR">Export: Tahun</option>
+                </select>
+                {usageExportScope === 'WEEK' && (
+                  <input
+                    type="date"
+                    aria-label="Pilih tanggal minggu export"
+                    value={usageExportDate}
+                    onChange={(e) => setUsageExportDate(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                  />
+                )}
+                {usageExportScope === 'MONTH' && (
+                  <input
+                    type="month"
+                    aria-label="Pilih bulan export"
+                    value={usageExportMonth}
+                    onChange={(e) => setUsageExportMonth(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                  />
+                )}
+                {usageExportScope === 'YEAR' && (
+                  <select
+                    aria-label="Pilih tahun export"
+                    value={usageExportYear}
+                    onChange={(e) => setUsageExportYear(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold"
+                  >
+                    {availableUsageYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={exportingExcel}
+                  onClick={async () => {
+                    const targetWeekKey = getWeekBucket(usageExportDate).key;
+                    const matchPeriod = (r: VehicleCardUsageRecord) => {
+                      const d = (r.usageDate || '').slice(0, 10);
+                      if (usageExportScope === 'WEEK') {
+                        return getWeekBucket(d).key === targetWeekKey;
+                      }
+                      if (usageExportScope === 'MONTH') {
+                        return d.slice(0, 7) === usageExportMonth;
+                      }
+                      if (usageExportScope === 'YEAR') {
+                        return d.slice(0, 4) === usageExportYear;
+                      }
+                      return true;
+                    };
+
+                    const filteredRfid = rfidRecords.filter(matchPeriod);
+                    const filteredElec = electronicRecords.filter(matchPeriod);
+
+                    const periodLabel =
+                      usageExportScope === 'WEEK'
+                        ? `Mingguan (${getWeekBucket(usageExportDate).label})`
+                        : usageExportScope === 'MONTH'
+                          ? `Bulan ${formatMonthShortLabel(usageExportMonth)}`
+                          : usageExportScope === 'YEAR'
+                            ? `Tahun ${usageExportYear}`
+                            : 'Semua Periode';
+
+                    const periodFileToken =
+                      usageExportScope === 'WEEK'
+                        ? `Minggu_${targetWeekKey}`
+                        : usageExportScope === 'MONTH'
+                          ? `Bulan_${usageExportMonth}`
+                          : usageExportScope === 'YEAR'
+                            ? `Tahun_${usageExportYear}`
+                            : 'Semua_Periode';
+
+                    setExportingExcel(true);
+                    setError(null);
+                    try {
+                      await exportVehicleCardUsageExcel({
+                        rfidRecords: filteredRfid,
+                        electronicRecords: filteredElec,
+                        periodLabel,
+                        periodFileToken,
+                      });
+                    } catch (err) {
+                      setError(
+                        err instanceof Error ? err.message : 'Gagal membuat file Excel rekap pemakaian kendaraan.',
+                      );
+                    } finally {
+                      setExportingExcel(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {exportingExcel ? 'Membuat Excel...' : 'Export Excel'}
+                </button>
+              </div>
 
               {canCreate && (
                 <button
@@ -598,10 +854,10 @@ export function FleetManagementModule({
             )}
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Total Saldo Awal Kartu {cardTab}
+                {cardTab === 'RFID' ? 'Total Pemakaian BBM (Rp)' : 'Total Pemakaian Kartu Elektronik'}
               </div>
               <div className="text-xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
-                {formatIdr(activeTabInitialTotal)}
+                {formatIdr(activeTabSpendTotal)}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
@@ -665,7 +921,21 @@ export function FleetManagementModule({
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-mono text-slate-800 dark:text-slate-100">{r.usageDate}</div>
-                          {locList.length === 0 ? (
+                          {cardTab === 'Elektronik' && r.tollEntries && r.tollEntries.length > 0 ? (
+                            <div className="mt-0.5 space-y-0.5">
+                              {r.tollEntries.map((entry, idx) => (
+                                <div key={idx} className="text-[11px] text-slate-600 dark:text-slate-300">
+                                  {r.tollEntries!.length > 1 ? `${idx + 1}. ` : ''}
+                                  {entry.location || '-'}
+                                  {entry.amount > 0 ? (
+                                    <span className="font-mono font-semibold text-[#0077B6] dark:text-sky-300 ml-1">
+                                      ({formatIdr(entry.amount)})
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          ) : locList.length === 0 ? (
                             <div className="text-[11px] text-slate-500">-</div>
                           ) : (
                             <div className="mt-0.5 space-y-0.5">
@@ -692,15 +962,29 @@ export function FleetManagementModule({
                           )}
                         </td>
                         <td className="px-4 py-3 font-mono">
-                          {cardTab === 'RFID' && (
-                            <div className="text-[#0077B6] dark:text-sky-400 font-semibold">
-                              {r.fuelLiters} L
+                          {cardTab === 'RFID' ? (
+                            <div className="space-y-0.5">
+                              {r.fuelType && (
+                                <div className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-[#16803C] dark:text-emerald-300 text-[10px] font-sans font-bold">
+                                  {r.fuelType}
+                                </div>
+                              )}
+                              <div className="text-[#0077B6] dark:text-sky-400 font-semibold">
+                                {r.fuelLiters} L
+                                {(r.fuelCost ?? 0) > 0 ? ` · ${formatIdr(r.fuelCost!)}` : ''}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              Terpakai: {formatIdr(getUsageSpendAmount(r))}
                             </div>
                           )}
-                          <div className="font-semibold text-slate-900 dark:text-white">
+                          <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
                             Awal: {formatIdr(saldoAwal)}
                           </div>
-                          <div className="text-[11px] text-slate-500">Akhir: {formatIdr(r.balanceAfter)}</div>
+                          <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
+                            Akhir: {formatIdr(r.balanceAfter)}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
@@ -731,13 +1015,13 @@ export function FleetManagementModule({
 
           {/* ==================== ANALITIK PENGGUNAAN KENDARAAN ==================== */}
           <section className="space-y-4 pt-2">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl glass-ocean-header flex items-center justify-center text-white shadow-sm">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0D3B7A] to-[#1D63B8] flex items-center justify-center text-white shadow-sm">
                   <BarChart3 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                  <h2 className="text-base font-bold text-[#0D3B7A] dark:text-white">
                     Analitik Penggunaan Kendaraan
                   </h2>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -746,12 +1030,13 @@ export function FleetManagementModule({
                 </div>
               </div>
 
+              {/* Filter Dropdowns + Kontrol Tanggal & Unduh Laporan */}
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="Filter kendaraan"
                   value={fltVeh}
                   onChange={(e) => setFltVeh(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs font-medium"
+                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
                 >
                   <option value="ALL">Semua Kendaraan</option>
                   {cardVehicleOptions.map((v) => (
@@ -764,7 +1049,7 @@ export function FleetManagementModule({
                   aria-label="Filter driver"
                   value={fltDriver}
                   onChange={(e) => setFltDriver(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs font-medium"
+                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
                 >
                   <option value="ALL">Semua Pengemudi</option>
                   {driverFilterOptions.map((d) => (
@@ -777,46 +1062,244 @@ export function FleetManagementModule({
                   aria-label="Filter jenis kartu"
                   value={fltCardType}
                   onChange={(e) => setFltCardType(e.target.value as 'ALL' | 'RFID' | 'Elektronik')}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs font-medium"
+                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
                 >
                   <option value="ALL">Semua Jenis Kartu</option>
                   <option value="RFID">Kartu RFID</option>
                   <option value="Elektronik">Kartu Elektronik</option>
                 </select>
+
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md shadow-xs">
+                  <Calendar className="w-3.5 h-3.5 text-[#1D63B8] dark:text-sky-400 shrink-0" />
+                  <input
+                    type="date"
+                    aria-label="Tanggal mulai analitik"
+                    value={fltDateFrom}
+                    onChange={(e) => setFltDateFrom(e.target.value)}
+                    className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
+                  />
+                  <span className="text-[10px] text-slate-400">–</span>
+                  <input
+                    type="date"
+                    aria-label="Tanggal akhir analitik"
+                    value={fltDateTo}
+                    onChange={(e) => setFltDateTo(e.target.value)}
+                    className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
+                  />
+                  {(fltDateFrom || fltDateTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFltDateFrom('');
+                        setFltDateTo('');
+                      }}
+                      title="Reset rentang tanggal"
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportRowsToExcel(
+                      'Analitik-Penggunaan-Kendaraan',
+                      'Laporan Analitik Penggunaan Kendaraan Operasional MHKN',
+                      [
+                        'Tanggal',
+                        'Jenis Kartu',
+                        'Plat Nomor',
+                        'Kendaraan',
+                        'Pengemudi',
+                        'Volume BBM (L)',
+                        'Biaya Pemakaian (Rp)',
+                        'Lokasi / Gerbang',
+                      ],
+                      filteredAnalyticsRecords.map((r) => ({
+                        Tanggal: r.usageDate,
+                        'Jenis Kartu': r.cardType,
+                        'Plat Nomor': r.plateNumber,
+                        Kendaraan: r.vehicleName,
+                        Pengemudi: r.driver || '-',
+                        'Volume BBM (L)': r.fuelLiters,
+                        'Biaya Pemakaian (Rp)': getUsageSpendAmount(r),
+                        'Lokasi / Gerbang': r.location || '-',
+                      })),
+                      {
+                        periodLabel:
+                          fltDateFrom || fltDateTo
+                            ? `${fltDateFrom || 'Awal'} s/d ${fltDateTo || 'Sekarang'}`
+                            : 'Semua Periode',
+                        generatedBy: userName,
+                      },
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-110 text-white text-xs font-semibold shadow-sm transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh Laporan
+                </button>
               </div>
             </div>
 
+            {/* 3 Kartu Ringkasan KPI */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="glass-raised rounded-2xl p-4">
+              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
                 <div className="text-xs text-slate-500 dark:text-slate-400">Total Transaksi Pemakaian</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                <div className="text-2xl font-bold font-mono tabular-nums text-[#0D3B7A] dark:text-white mt-1">
                   {filteredAnalyticsRecords.length} Transaksi
                 </div>
               </div>
-              <div className="glass-raised rounded-2xl p-4">
+              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
                 <div className="text-xs text-slate-500 dark:text-slate-400">Total Volume BBM (RFID)</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
+                <div className="text-2xl font-bold font-mono tabular-nums text-[#1D63B8] dark:text-sky-400 mt-1">
                   {analyticsTotalFuel.toLocaleString('id-ID')} Liter
                 </div>
               </div>
-              <div className="glass-raised rounded-2xl p-4">
+              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
                 <div className="text-xs text-slate-500 dark:text-slate-400">Total Biaya Pemakaian Kartu</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
+                <div className="text-2xl font-bold font-mono tabular-nums text-[#16803C] dark:text-emerald-400 mt-1">
                   {formatIdr(analyticsTotalCost)}
                 </div>
               </div>
             </div>
 
-            <div className="glass-raised rounded-2xl p-5">
-              <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white mb-3">
-                Biaya Pemakaian per Kendaraan
-              </h3>
-              {analyticsByVehicle.length === 0 ? (
-                <p className="text-xs text-slate-400 dark:text-slate-500 py-6 text-center">
-                  Belum ada data pemakaian kendaraan pada filter aktif.
-                </p>
+            {/* 1 Tab Grafik Batang Gabungan: Pemakaian Kartu Elektronik (Biru) vs Kartu RFID (Hijau) */}
+            <div className="glass-raised rounded-2xl p-5 border border-white/80 dark:border-slate-800 flex flex-col justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#0D3B7A] dark:text-white">
+                    Pemakaian Kartu Elektronik vs Kartu RFID
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Perbandingan akumulasi pemakaian (Rp) berdasarkan tampilan{' '}
+                    <span className="font-semibold text-[#1D63B8] dark:text-sky-400">
+                      {costPeriodMode}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl glass-sunken text-[11px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#1D63B8]" />
+                      Kartu Elektronik
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#16803C]" />
+                      Kartu RFID
+                    </span>
+                  </div>
+
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl glass-sunken">
+                    {(
+                      ['Perkendaraan', 'Perhari', 'Perminggu', 'Perbulan', 'Pertahun'] as const
+                    ).map((mode) => {
+                      const active = costPeriodMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setCostPeriodMode(mode)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                            active
+                              ? 'bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {costChartData.length === 0 ? (
+                <div className="h-[300px] flex flex-col items-center justify-center text-center rounded-xl bg-white/50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800 px-4">
+                  <BarChart3 className="w-7 h-7 text-slate-300 dark:text-slate-600 mb-2" />
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Belum ada data pemakaian kartu pada filter aktif.
+                  </p>
+                  <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+                    Catat transaksi Kartu Elektronik atau Kartu RFID untuk melihat perbandingan grafik.
+                  </p>
+                </div>
               ) : (
-                <HorizontalBarBreakdown rows={analyticsByVehicle} valueFormatter={formatIdr} />
+                <div className="h-[300px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={costChartData}
+                      margin={{ top: 16, right: 16, left: 6, bottom: 8 }}
+                      barGap={6}
+                    >
+                      <defs>
+                        <linearGradient id="mhknElektronikBarGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#2563EB" stopOpacity={0.98} />
+                          <stop offset="100%" stopColor="#1D63B8" stopOpacity={0.95} />
+                        </linearGradient>
+                        <linearGradient id="mhknRfidBarGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#22C55E" stopOpacity={0.98} />
+                          <stop offset="100%" stopColor="#16803C" stopOpacity={0.95} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        vertical={false}
+                        stroke="rgba(148, 163, 184, 0.25)"
+                      />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={{ stroke: 'rgba(148, 163, 184, 0.35)' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tickFormatter={(v: number) => formatShortIdr(v)}
+                        tick={{ fontSize: 10, fill: '#64748B' }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={76}
+                      />
+                      <Tooltip
+                        cursor={{ fill: 'rgba(29, 99, 184, 0.07)' }}
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid rgba(203, 213, 225, 0.7)',
+                          backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                          fontSize: '12px',
+                          boxShadow: '0 10px 25px -8px rgba(13, 59, 122, 0.2)',
+                        }}
+                        formatter={(value: unknown, name: unknown) => [
+                          formatIdr(Number(value) || 0),
+                          String(name ?? ''),
+                        ]}
+                        labelFormatter={(_label, payload) => {
+                          const item = payload?.[0]?.payload as { fullLabel?: string; txCount?: number } | undefined;
+                          return item?.fullLabel
+                            ? `${item.fullLabel} (${item.txCount ?? 0} transaksi)`
+                            : String(_label ?? '');
+                        }}
+                      />
+                      <Bar
+                        dataKey="elektronik"
+                        name="Pemakaian Kartu Elektronik"
+                        fill="url(#mhknElektronikBarGrad)"
+                        radius={[8, 8, 0, 0]}
+                        maxBarSize={38}
+                      />
+                      <Bar
+                        dataKey="rfid"
+                        name="Pemakaian Kartu RFID"
+                        fill="url(#mhknRfidBarGrad)"
+                        radius={[8, 8, 0, 0]}
+                        maxBarSize={38}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
               )}
             </div>
           </section>
@@ -955,135 +1438,291 @@ export function FleetManagementModule({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {cardTab === 'RFID' ? 'Lokasi SPBU / Pengisian' : 'Lokasi Gerbang Tol / Parkir'}
-                  </label>
-                  {cardTab === 'Elektronik' && (
-                    <button
-                      type="button"
-                      onClick={handleAddLocationRow}
-                      title="Tambah Lokasi Gerbang Tol / Parkir"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#0B2C5F] text-white text-[11px] font-bold hover:bg-[#14438A]"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Tambah
-                    </button>
-                  )}
+            {cardTab === 'RFID' ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Lokasi SPBU / Pengisian
+                    </label>
+                    <input
+                      type="text"
+                      value={cLocation}
+                      onChange={(e) => setCLocation(e.target.value)}
+                      placeholder="SPBU Pertamina Kuningan"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Keperluan / Tujuan
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={cPurpose}
+                      onChange={(e) => setCPurpose(e.target.value)}
+                      placeholder="Operasional pengantaran / rujukan pasien"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
                 </div>
 
-                {cardTab === 'RFID' ? (
-                  <input
-                    type="text"
-                    value={cLocation}
-                    onChange={(e) => setCLocation(e.target.value)}
-                    placeholder="SPBU Pertamina Kuningan"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  />
-                ) : (
-                  <div className="space-y-1.5">
-                    {cLocations.map((loc, idx) => (
-                      <div key={idx} className="flex items-center gap-1.5">
+                {/* Baris BBM (L) di kiri & BBM (Rp) di kanan */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      BBM (L)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={cFuelLiters}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.,]/g, '');
+                        const parts = raw.split(/[.,]/);
+                        const sep = raw.match(/[.,]/)?.[0] ?? '.';
+                        const normalized =
+                          parts.length > 2
+                            ? `${parts[0]}${sep}${parts.slice(1).join('')}`
+                            : raw;
+                        setCFuelLiters(normalized);
+                      }}
+                      placeholder="0"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      BBM (Rp)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatCurrencyInputValue(cFuelCost)}
+                      onChange={(e) => setCFuelCost(parseCurrencyInputDigits(e.target.value))}
+                      placeholder="Rp 0"
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                    />
+                  </div>
+                </div>
+
+                {/* Saldo Awal & Saldo Akhir (otomatis: Saldo Awal - BBM = Saldo Akhir) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Saldo Awal (Rp)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatCurrencyInputValue(cInitialBalance)}
+                      onChange={(e) => setCInitialBalance(parseCurrencyInputDigits(e.target.value))}
+                      placeholder="Rp 0"
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Saldo Akhir (Rp)
+                      </label>
+                      <span className="text-[10px] font-bold text-[#0077B6] dark:text-sky-300">
+                        Otomatis
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      value={formatIdr(rfidEndBalance)}
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Kartu Elektronik: Keperluan / Tujuan (Kiri) & Saldo Awal (Rp) (Kanan) di atas Lokasi Gerbang Tol / Parkir */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Keperluan / Tujuan
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={cPurpose}
+                      onChange={(e) => setCPurpose(e.target.value)}
+                      placeholder="Operasional pengantaran / rujukan pasien"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Saldo Awal (Rp)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatCurrencyInputValue(cInitialBalance)}
+                      onChange={(e) => setCInitialBalance(parseCurrencyInputDigits(e.target.value))}
+                      placeholder="Rp 0"
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                    />
+                  </div>
+                </div>
+
+                {/* Lokasi Gerbang Tol / Parkir (tanpa tombol +Tambah di sub-judul, fitur + di samping input) + Terpakai (Rp) di kanan */}
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-12 gap-2.5">
+                    <div className="col-span-7">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Lokasi Gerbang Tol / Parkir
+                      </label>
+                    </div>
+                    <div className="col-span-5">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Terpakai (Rp)
+                      </label>
+                    </div>
+                  </div>
+
+                  {cTollEntries.map((entry, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2.5 items-center">
+                      <div className="col-span-7 flex items-center gap-1.5">
                         <input
                           type="text"
-                          value={loc}
-                          onChange={(e) => handleChangeLocationRow(idx, e.target.value)}
+                          value={entry.location}
+                          onChange={(e) => handleChangeTollLocation(idx, e.target.value)}
                           placeholder={`Lokasi ${idx + 1}: Gerbang Tol / Parkir`}
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                         />
-                        {idx === cLocations.length - 1 && (
+                        {idx === cTollEntries.length - 1 && (
                           <button
                             type="button"
-                            onClick={handleAddLocationRow}
+                            onClick={handleAddTollRow}
                             title="Tambah lokasi gerbang tol / parkir"
-                            className="shrink-0 p-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-[#0B2C5F] dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100"
+                            className="shrink-0 p-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-[#0B2C5F] dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {cLocations.length > 1 && (
+                        {cTollEntries.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => handleRemoveLocationRow(idx)}
+                            onClick={() => handleRemoveTollRow(idx)}
                             title="Hapus baris lokasi"
-                            className="shrink-0 p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            className="shrink-0 p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Keperluan / Tujuan
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={cPurpose}
-                  onChange={(e) => setCPurpose(e.target.value)}
-                  placeholder="Operasional pengantaran / rujukan pasien"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className={`grid gap-2.5 ${cardTab === 'RFID' ? 'grid-cols-3' : 'grid-cols-2'}`}>
-              {cardTab === 'RFID' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    BBM (Liter)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={cFuelLiters}
-                    onChange={(e) => setCFuelLiters(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                  />
+                      <div className="col-span-5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatCurrencyInputValue(entry.amount)}
+                          onChange={(e) => handleChangeTollAmount(idx, parseCurrencyInputDigits(e.target.value))}
+                          placeholder="Rp 0"
+                          className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Saldo Awal (Rp)
-                </label>
-                <input
-                  type="number"
-                  value={cInitialBalance}
-                  onChange={(e) => setCInitialBalance(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Saldo Akhir (Rp)
-                </label>
-                <input
-                  type="number"
-                  value={cBalanceAfter}
-                  onChange={(e) => setCBalanceAfter(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
-              </div>
-            </div>
+
+                {/* Total Saldo Terpakai (otomatis terjumlah, Kiri) & Saldo Akhir (otomatis, Kanan) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Total Saldo Terpakai (Rp)
+                      </label>
+                      <span className="text-[10px] font-bold text-[#0077B6] dark:text-sky-300">
+                        Otomatis
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      value={formatIdr(electronicTotalUsed)}
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Saldo Akhir (Rp)
+                      </label>
+                      <span className="text-[10px] font-bold text-[#0077B6] dark:text-sky-300">
+                        Otomatis
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      value={formatIdr(electronicEndBalance)}
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Catatan/Bukti Dokumentasi
-              </label>
-              <textarea
-                rows={2}
-                value={cNotes}
-                onChange={(e) => setCNotes(e.target.value)}
-                placeholder="Catatan Tambahan"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
-              />
+              {cardTab === 'RFID' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                  <div className="sm:col-span-8">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Catatan/Bukti Dokumentasi
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={cNotes}
+                      onChange={(e) => setCNotes(e.target.value)}
+                      placeholder="Catatan Tambahan"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor="rfid-fuel-type-select"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      Jenis BBM
+                    </label>
+                    <select
+                      id="rfid-fuel-type-select"
+                      value={cFuelType}
+                      onChange={(e) => setCFuelType(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#0D3B7A] dark:text-slate-100"
+                    >
+                      {RFID_FUEL_TYPE_OPTIONS.map((fuel) => (
+                        <option key={fuel} value={fuel}>
+                          {fuel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Catatan/Bukti Dokumentasi
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={cNotes}
+                    onChange={(e) => setCNotes(e.target.value)}
+                    placeholder="Catatan Tambahan"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+                  />
+                </>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 mt-2">
                 <button

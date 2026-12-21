@@ -53,6 +53,7 @@ import {
   type SecurityCctvComplianceRecord,
   type SecurityCctvOpeningRecord,
   type SecuritySlaEvaluationRecord,
+  type SimRenewalAlertItem,
   type SlaRecord,
   type VehicleCardUsageRecord,
   type VehicleHygieneCategory,
@@ -76,6 +77,9 @@ import {
   getLocalIsoDate,
   getMonthTurnoverInfo,
   getMortuaryMissingFields,
+  getServiceOdometerIntervalKm,
+  isMaintenanceCompletedStatus,
+  isMaintenanceDueActiveStatus,
   isMeetingRoomUsedForDate,
   syncDerivedModulePermissions,
   TRANSPORTATION_SHIFT_WINDOWS,
@@ -351,14 +355,14 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
   ];
 
   const vehicles: VehicleRecord[] = [
-    { id: 'veh-1', vehicleCode: 'VH-001', name: 'Fortuner', plateNumber: 'B 1362 CJC', brand: 'Toyota', model: 'Fortuner VRZ', vehicleType: 'Mobil', year: 2023, driver: 'Dedi Kurniawan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 28450, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Unit operasional direksi & manajemen' },
-    { id: 'veh-3', vehicleCode: 'VH-003', name: 'Shuttle Hiace', plateNumber: 'B 7119 IE', brand: 'Toyota', model: 'Hiace Commuter', vehicleType: 'Mobil', year: 2023, driver: 'Agus Santoso', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 36100, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Shuttle pasien & staf MHKN' },
-    { id: 'veh-5', vehicleCode: 'AMB-001', name: 'Ambulance Hiace', plateNumber: 'B 1794 SIX', brand: 'Hyundai', model: 'H-1 Ambulance', vehicleType: 'Ambulance', year: 2023, driver: 'Surya Pratama', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 22600, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Siaga IGD 24 jam · Tabung O2 penuh' },
-    { id: 'veh-7', vehicleCode: 'MTR-001', name: 'Motor Beat', plateNumber: 'B 4368 SPT', brand: 'Honda', model: 'Beat', vehicleType: 'Motor', year: 2023, driver: 'Rizky Ramadhan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 14200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Kurir dokumen & farmasi cepat' },
-    { id: 'veh-2', vehicleCode: 'VH-002', name: 'Avanza', plateNumber: 'B 2898 SRA', brand: 'Toyota', model: 'Avanza Veloz', vehicleType: 'Mobil', year: 2022, driver: 'Rahmat Hidayat', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 41200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional logistik & antar dokumen' },
-    { id: 'veh-4', vehicleCode: 'VH-004', name: 'Avanza', plateNumber: 'B 2683 SRB', brand: 'Toyota', model: 'Avanza G', vehicleType: 'Mobil', year: 2022, driver: 'Bambang Tri', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 38900, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional harian GA' },
-    { id: 'veh-6', vehicleCode: 'AMB-002', name: 'Ambulance Luxio', plateNumber: 'B 1792 SIX', brand: 'Daihatsu', model: 'Luxio Ambulance', vehicleType: 'Ambulance', year: 2024, driver: 'Fajar Nugroho', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 15800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Unit rujukan ICU & evakuasi' },
-    { id: 'veh-8', vehicleCode: 'MTR-002', name: 'Motor Mio', plateNumber: 'B 4374 SKW', brand: 'Yamaha', model: 'Mio', vehicleType: 'Motor', year: 2022, driver: 'Yusuf Maulana', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 19800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Operasional lapangan perizinan' },
+    { id: 'veh-1', vehicleCode: 'VH-001', name: 'Fortuner', plateNumber: 'B 1362 CJC', brand: 'Toyota', model: 'Fortuner VRZ', vehicleType: 'Mobil', year: 2023, driver: 'Dedi Kurniawan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 28450, lastServiceOdometer: 28450, targetServiceOdometer: 38450, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Unit operasional direksi & manajemen' },
+    { id: 'veh-3', vehicleCode: 'VH-003', name: 'Shuttle Hiace', plateNumber: 'B 7119 IE', brand: 'Toyota', model: 'Hiace Commuter', vehicleType: 'Mobil', year: 2023, driver: 'Agus Santoso', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 36100, lastServiceOdometer: 36100, targetServiceOdometer: 46100, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Shuttle pasien & staf MHKN' },
+    { id: 'veh-5', vehicleCode: 'AMB-001', name: 'Ambulance Hiace', plateNumber: 'B 1794 SIX', brand: 'Hyundai', model: 'H-1 Ambulance', vehicleType: 'Ambulance', year: 2023, driver: 'Surya Pratama', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 22600, lastServiceOdometer: 22600, targetServiceOdometer: 32600, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Siaga IGD 24 jam · Tabung O2 penuh' },
+    { id: 'veh-7', vehicleCode: 'MTR-001', name: 'Motor Beat', plateNumber: 'B 4368 SPT', brand: 'Honda', model: 'Beat', vehicleType: 'Motor', year: 2023, driver: 'Rizky Ramadhan', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 14200, lastServiceOdometer: 14200, targetServiceOdometer: 16200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Kurir dokumen & farmasi cepat' },
+    { id: 'veh-2', vehicleCode: 'VH-002', name: 'Avanza', plateNumber: 'B 2898 SRA', brand: 'Toyota', model: 'Avanza Veloz', vehicleType: 'Mobil', year: 2022, driver: 'Rahmat Hidayat', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 41200, lastServiceOdometer: 41200, targetServiceOdometer: 51200, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional logistik & antar dokumen' },
+    { id: 'veh-4', vehicleCode: 'VH-004', name: 'Avanza', plateNumber: 'B 2683 SRB', brand: 'Toyota', model: 'Avanza G', vehicleType: 'Mobil', year: 2022, driver: 'Bambang Tri', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 38900, lastServiceOdometer: 38900, targetServiceOdometer: 48900, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk 2026', notes: 'Operasional harian GA' },
+    { id: 'veh-6', vehicleCode: 'AMB-002', name: 'Ambulance Luxio', plateNumber: 'B 1792 SIX', brand: 'Daihatsu', model: 'Luxio Ambulance', vehicleType: 'Ambulance', year: 2024, driver: 'Fajar Nugroho', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Solar Dex', currentOdometer: 15800, lastServiceOdometer: 15800, targetServiceOdometer: 25800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'All Risk Medis', notes: 'Unit rujukan ICU & evakuasi' },
+    { id: 'veh-8', vehicleCode: 'MTR-002', name: 'Motor Mio', plateNumber: 'B 4374 SKW', brand: 'Yamaha', model: 'Mio', vehicleType: 'Motor', year: 2022, driver: 'Yusuf Maulana', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 19800, lastServiceOdometer: 19800, targetServiceOdometer: 21800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Operasional lapangan perizinan' },
   ];
 
   const divisionOps: DivisionOpsRecord[] = [
@@ -908,6 +912,21 @@ export function loadLocalErpDb(): LocalErpDatabase {
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
     }
 
+    // Ensure every vehicle has odometer service cycle baseline fields
+    merged.vehicles = merged.vehicles.map((v) => {
+      const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
+      const lastSvc = typeof v.lastServiceOdometer === 'number' ? v.lastServiceOdometer : v.currentOdometer || 0;
+      const targetSvc =
+        typeof v.targetServiceOdometer === 'number' && v.targetServiceOdometer > lastSvc
+          ? v.targetServiceOdometer
+          : lastSvc + intervalKm;
+      return {
+        ...v,
+        lastServiceOdometer: lastSvc,
+        targetServiceOdometer: targetSvc,
+      };
+    });
+
     inMemoryDbCache = merged;
     return merged;
   } catch {
@@ -1138,16 +1157,22 @@ export function buildDashboardSummaryFromLocalDb(
 
   // 1. Scheduled Servis, Uji KIR, and Pajak Kendaraan (derived strictly from recorded schedules)
   const pendingMaintSchedules = db.vehicleMaintenance
-    .filter((m) => m.status !== 'Completed' && Boolean(m.nextServiceDate || m.serviceDate))
+    .filter((m) => !isMaintenanceCompletedStatus(m.status) && Boolean(m.nextServiceDate || m.serviceDate))
     .map((m) => {
       const dueDate = m.nextServiceDate || m.serviceDate;
+      const isDueActive = isMaintenanceDueActiveStatus(m.status);
       return {
         id: m.id,
+        vehicleId: m.vehicleId,
         vehicleCode: m.vehicleCode,
         vehicleName: m.vehicleName,
         plateNumber: m.plateNumber,
+        odometer: m.odometer,
+        nextServiceOdometer: m.nextServiceOdometer,
+        lastChecklistDate: m.lastChecklistDate || m.serviceDate,
         dueDate,
-        daysRemaining: diffDaysFromDate(dueDate),
+        isDueActive,
+        daysRemaining: isDueActive ? -1 : diffDaysFromDate(dueDate),
       };
     })
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -1164,8 +1189,8 @@ export function buildDashboardSummaryFromLocalDb(
     }))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-  const pendingTaxSchedules = db.vehicleTax
-    .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && !/kir/i.test(t.taxType))
+  const pendingTaxOnlySchedules = db.vehicleTax
+    .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && !/kir/i.test(t.taxType) && !/gps/i.test(t.taxType))
     .map((t) => ({
       id: t.id,
       vehicleCode: t.vehicleCode,
@@ -1173,31 +1198,111 @@ export function buildDashboardSummaryFromLocalDb(
       plateNumber: t.plateNumber,
       dueDate: t.dueDate,
       daysRemaining: diffDaysFromDate(t.dueDate),
-      isGps: /gps/i.test(t.taxType),
+      isGps: false,
     }))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
+  const pendingGpsSchedules = db.vehicleTax
+    .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && /gps/i.test(t.taxType))
+    .map((t) => ({
+      id: t.id,
+      vehicleCode: t.vehicleCode,
+      vehicleName: t.vehicleName,
+      plateNumber: t.plateNumber,
+      dueDate: t.dueDate,
+      daysRemaining: diffDaysFromDate(t.dueDate),
+      isGps: true,
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const notifiedDueServiceIds = new Set<string>();
+  const seenDueVehicleKeys = new Set<string>();
+
   for (const srv of pendingMaintSchedules) {
-    if (srv.daysRemaining < 0) overdueServicesCount += 1;
+    if (srv.daysRemaining < 0 || srv.isDueActive) overdueServicesCount += 1;
     else if (srv.daysRemaining <= 30) upcomingServicesCount += 1;
 
-    if (srv.daysRemaining <= 30) {
+    if (srv.isDueActive) {
+      const vehKey = srv.vehicleId || srv.plateNumber || srv.id;
+      if (!seenDueVehicleKeys.has(vehKey)) {
+        seenDueVehicleKeys.add(vehKey);
+        notifiedDueServiceIds.add(`srv-${srv.id}`);
+        const odoText = srv.odometer > 0 ? `${srv.odometer.toLocaleString('id-ID')} km` : '-';
+        const targetText =
+          srv.nextServiceOdometer > 0 ? `${srv.nextServiceOdometer.toLocaleString('id-ID')} km` : '-';
+        const notifId = `srv-due-${vehKey}`;
+        const notifTitle = `Jatuh Tempo / Perlu Servis — ${srv.plateNumber} (${srv.vehicleName})`;
+        const notifSubtitle = `KM Saat Ini: ${odoText} · Target Odo: ${targetText} · Ceklist: ${srv.lastChecklistDate}`;
+        notifications.push({
+          id: notifId,
+          type: 'service',
+          severity: 'critical',
+          title: notifTitle,
+          subtitle: notifSubtitle,
+          dueDate: srv.lastChecklistDate || srv.dueDate,
+          targetMenu: 'vehicle-maintenance',
+        });
+        warningList.push({
+          id: `warn-${notifId}`,
+          title: notifTitle,
+          detail: `${notifSubtitle} — Status: Jatuh Tempo / Perlu Servis.`,
+          category: 'Servis',
+          ruleLabel: 'Jatuh Tempo / Perlu Servis',
+          severity: 'critical',
+          dueDate: srv.lastChecklistDate || srv.dueDate,
+          plateNumber: srv.plateNumber,
+          targetMenu: 'vehicle-maintenance',
+        });
+      }
+    }
+
+    if (srv.daysRemaining <= 30 || srv.isDueActive) {
       fleetAlerts.push({
         id: `srv-${srv.id}`,
         kind: 'Servis',
         vehicleCode: srv.vehicleCode,
         vehicleName: srv.vehicleName,
         plateNumber: srv.plateNumber,
-        title: `Jadwal Servis ${srv.vehicleName} (${srv.plateNumber})`,
+        title: srv.isDueActive
+          ? `Jatuh Tempo Servis ${srv.vehicleName} (${srv.plateNumber}) · ${srv.odometer.toLocaleString('id-ID')} km`
+          : `Jadwal Servis ${srv.vehicleName} (${srv.plateNumber})`,
         dueDate: srv.dueDate,
         daysRemaining: srv.daysRemaining,
-        tier: srv.daysRemaining < 0 ? 'Overdue' : srv.daysRemaining <= 7 ? '7 Hari' : srv.daysRemaining <= 14 ? '14 Hari' : '30 Hari',
+        tier: srv.isDueActive || srv.daysRemaining < 0 ? 'Overdue' : srv.daysRemaining <= 7 ? '7 Hari' : srv.daysRemaining <= 14 ? '14 Hari' : '30 Hari',
         targetMenu: 'vehicle-maintenance',
       });
     }
   }
 
-  for (const tax of [...pendingKirSchedules, ...pendingTaxSchedules]) {
+  const pendingWashSchedules = (db.vehicleWash ?? [])
+    .filter((w) => w.status !== 'Selesai' && Boolean(w.washDate))
+    .map((w) => ({
+      id: w.id,
+      vehicleCode: w.vehicleCode,
+      vehicleName: w.vehicleName,
+      plateNumber: w.plateNumber,
+      washType: w.washType,
+      dueDate: w.washDate,
+      daysRemaining: diffDaysFromDate(w.washDate),
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  for (const w of pendingWashSchedules) {
+    fleetAlerts.push({
+      id: `wash-${w.id}`,
+      kind: 'Pencucian',
+      vehicleCode: w.vehicleCode,
+      vehicleName: w.vehicleName,
+      plateNumber: w.plateNumber,
+      title: `Pencucian ${w.vehicleName || w.plateNumber} — ${w.washType}`,
+      dueDate: w.dueDate,
+      daysRemaining: w.daysRemaining,
+      tier: w.daysRemaining < 0 ? 'Overdue' : w.daysRemaining <= 7 ? '7 Hari' : w.daysRemaining <= 14 ? '14 Hari' : '30 Hari',
+      targetMenu: 'vehicle-maintenance',
+    });
+  }
+
+  for (const tax of [...pendingKirSchedules, ...pendingTaxOnlySchedules, ...pendingGpsSchedules]) {
     if (tax.daysRemaining < 0) overdueTaxesCount += 1;
     else if (tax.daysRemaining <= 30) upcomingTaxesCount += 1;
 
@@ -1206,7 +1311,7 @@ export function buildDashboardSummaryFromLocalDb(
       const isGps = 'isGps' in tax && Boolean(tax.isGps);
       fleetAlerts.push({
         id: `tax-${tax.id}`,
-        kind: isKir ? 'KIR' : 'Pajak',
+        kind: isKir ? 'KIR' : isGps ? 'GPS' : 'Pajak',
         vehicleCode: tax.vehicleCode,
         vehicleName: tax.vehicleName,
         plateNumber: tax.plateNumber,
@@ -1219,26 +1324,57 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
+  const simRenewalAlerts: SimRenewalAlertItem[] = [];
   for (const sim of db.driverSims ?? []) {
     if (!sim.expiryDate) continue;
     const days = diffDaysFromDate(sim.expiryDate);
-    if (days <= 30) {
+    if (days <= 90) {
+      const statusLabel: 'Perpanjangan' | 'Tidak Aktif' = days < 0 ? 'Tidak Aktif' : 'Perpanjangan';
+      simRenewalAlerts.push({
+        id: sim.id,
+        driverName: sim.driverName,
+        simType: sim.simType,
+        simNumber: sim.simNumber,
+        expiryDate: sim.expiryDate,
+        daysRemaining: days,
+        statusLabel,
+      });
+      const sev = days < 0 ? 'critical' : days <= 30 ? 'warning' : 'info';
+      const titleText =
+        days < 0
+          ? `SIM Driver Tidak Aktif (${sim.simType}) — ${sim.driverName}`
+          : `Perpanjangan ${sim.simType} — ${sim.driverName}`;
+      const subtitleText =
+        days < 0
+          ? `SIM ${sim.simNumber} habis masa berlaku ${Math.abs(days)} hari lalu (${sim.expiryDate})`
+          : `SIM ${sim.simNumber} masa berlaku berakhir dalam ${days} hari (${sim.expiryDate})`;
       notifications.push({
         id: `sim-${sim.id}`,
         type: 'tax',
-        severity: days < 0 ? 'critical' : days <= 14 ? 'warning' : 'info',
-        title: `Masa Berlaku ${sim.simType} — ${sim.driverName}`,
-        subtitle:
-          days < 0
-            ? `SIM ${sim.simNumber} kadaluarsa ${Math.abs(days)} hari lalu`
-            : `SIM ${sim.simNumber} berakhir dalam ${days} hari`,
+        severity: sev,
+        title: titleText,
+        subtitle: subtitleText,
         dueDate: sim.expiryDate,
         targetMenu: 'driver-sim',
       });
+      if (days <= 90) {
+        warningList.push({
+          id: `warn-sim-${sim.id}`,
+          title: titleText,
+          detail: subtitleText,
+          category: 'SIM Driver',
+          ruleLabel: statusLabel,
+          severity: days < 0 ? 'critical' : 'warning',
+          dueDate: sim.expiryDate,
+          targetMenu: 'driver-sim',
+        });
+      }
     }
   }
+  simRenewalAlerts.sort((a, b) => a.daysRemaining - b.daysRemaining);
 
   for (const a of fleetAlerts.slice(0, 6)) {
+    if (notifiedDueServiceIds.has(a.id)) continue;
     const sev = a.daysRemaining < 0 ? 'critical' : a.daysRemaining <= 14 ? 'warning' : 'info';
     notifications.push({
       id: a.id,
@@ -1462,7 +1598,16 @@ export function buildDashboardSummaryFromLocalDb(
     });
   }
 
-  const rooms = db.meetingRooms.map((rm) => {
+  const physicalRoomDefs = db.meetingRooms.filter((rm) => rm.id !== 'mr-waiting');
+  const waitingRoomDef: MeetingRoomDef = db.meetingRooms.find((rm) => rm.id === 'mr-waiting') ?? {
+    id: 'mr-waiting',
+    roomCode: 'MR-WAIT',
+    name: 'Waiting Meeting Room',
+    floor: 'List Waiting Meeting Room',
+    capacity: 0,
+  };
+
+  const buildRoomWithSchedule = (rm: MeetingRoomDef) => {
     const rmBookings = db.meetingBookings.filter(
       (b) => b.roomId === rm.id && b.bookingDate === selMeetingDate,
     );
@@ -1495,11 +1640,15 @@ export function buildDashboardSummaryFromLocalDb(
       slots,
       bookings: rmBookings,
     };
-  });
+  };
 
-  const usedRooms = rooms.filter((r) => isMeetingRoomUsedForDate(r.bookings ?? [], selMeetingDate)).length;
-  const totalSlots = rooms.reduce((sum, r) => sum + r.slots.length, 0);
-  const usedSlots = rooms.reduce((sum, r) => sum + r.slots.filter((s) => s.status === 'Terpakai').length, 0);
+  const physicalRooms = physicalRoomDefs.map(buildRoomWithSchedule);
+  const waitingRoomEntry = buildRoomWithSchedule(waitingRoomDef);
+  const rooms = [...physicalRooms, waitingRoomEntry];
+
+  const usedRooms = physicalRooms.filter((r) => isMeetingRoomUsedForDate(r.bookings ?? [], selMeetingDate)).length;
+  const totalSlots = physicalRooms.reduce((sum, r) => sum + r.slots.length, 0);
+  const usedSlots = physicalRooms.reduce((sum, r) => sum + r.slots.filter((s) => s.status === 'Terpakai').length, 0);
 
   const budgetByDiv = new Map<string, { allocated: number; realized: number }>();
   for (const b of db.budgets) {
@@ -1519,8 +1668,10 @@ export function buildDashboardSummaryFromLocalDb(
   const totalActual = budgetDivisions.reduce((s, d) => s + d.realizedAmount, 0);
 
   const nearestSrv = pendingMaintSchedules[0] ?? null;
+  const nearestWash = pendingWashSchedules[0] ?? null;
   const nearestKir = pendingKirSchedules[0] ?? null;
-  const nearestTax = pendingTaxSchedules[0] ?? null;
+  const nearestTax = pendingTaxOnlySchedules[0] ?? null;
+  const nearestGps = pendingGpsSchedules[0] ?? null;
 
   return {
     kpis: {
@@ -1617,6 +1768,22 @@ export function buildDashboardSummaryFromLocalDb(
                 : `${pendingMaintSchedules.length} Jadwal`,
           targetMenu: 'vehicle-maintenance',
         },
+        pencucian: {
+          kind: 'Pencucian',
+          title: 'Pencucian Kendaraan',
+          vehicleLabel: nearestWash?.vehicleName ?? '',
+          plateNumber: nearestWash?.plateNumber ?? '',
+          dueDate: nearestWash?.dueDate ?? '',
+          daysRemaining: nearestWash?.daysRemaining ?? 999,
+          scheduledCount: pendingWashSchedules.length,
+          statusLabel:
+            pendingWashSchedules.length === 0
+              ? 'Kosong'
+              : nearestWash && nearestWash.daysRemaining < 0
+                ? 'Terlambat'
+                : `${pendingWashSchedules.length} Jadwal`,
+          targetMenu: 'vehicle-maintenance',
+        },
         kir: {
           kind: 'KIR',
           title: 'Uji KIR',
@@ -1635,20 +1802,37 @@ export function buildDashboardSummaryFromLocalDb(
         },
         pajak: {
           kind: 'Pajak',
-          title: 'Pajak Kendaraan',
+          title: 'Pajak',
           vehicleLabel: nearestTax?.vehicleName ?? '',
           plateNumber: nearestTax?.plateNumber ?? '',
           dueDate: nearestTax?.dueDate ?? '',
           daysRemaining: nearestTax?.daysRemaining ?? 999,
-          scheduledCount: pendingTaxSchedules.length,
+          scheduledCount: pendingTaxOnlySchedules.length,
           statusLabel:
-            pendingTaxSchedules.length === 0
+            pendingTaxOnlySchedules.length === 0
               ? 'Kosong'
               : nearestTax && nearestTax.daysRemaining < 0
                 ? 'Terlambat'
-                : `${pendingTaxSchedules.length} Jadwal`,
+                : `${pendingTaxOnlySchedules.length} Jadwal`,
           targetMenu: 'vehicle-tax',
         },
+        gps: {
+          kind: 'GPS',
+          title: 'GPS',
+          vehicleLabel: nearestGps?.vehicleName ?? '',
+          plateNumber: nearestGps?.plateNumber ?? '',
+          dueDate: nearestGps?.dueDate ?? '',
+          daysRemaining: nearestGps?.daysRemaining ?? 999,
+          scheduledCount: pendingGpsSchedules.length,
+          statusLabel:
+            pendingGpsSchedules.length === 0
+              ? 'Aktif'
+              : nearestGps && nearestGps.daysRemaining < 0
+                ? 'Terlambat'
+                : `${pendingGpsSchedules.length} Jadwal`,
+          targetMenu: 'vehicle-tax',
+        },
+        simRenewalAlerts,
       },
       fleetDailyStatus: {
         date: today,

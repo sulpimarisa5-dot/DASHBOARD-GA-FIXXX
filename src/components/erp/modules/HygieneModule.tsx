@@ -43,9 +43,6 @@ const HYGIENE_TABS: Array<{ id: ErpMenuId; label: string; categoryKey?: HygieneC
   { id: 'div-hygiene-kendaraan', label: 'Kebersihan Kendaraan Operasional' },
   { id: 'div-hygiene-periodik', label: 'Kebersihan Periodik', categoryKey: 'kebersihan-periodik' },
   { id: 'div-hygiene-coating', label: 'Coating & Kristal Periodik', categoryKey: 'coating-kristal' },
-  { id: 'div-hygiene-kulkas', label: 'Ceklist Pembersihan Kulkas' },
-  { id: 'div-hygiene-sputum', label: 'Ceklist Pembersihan Wastafel Sputum' },
-  { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
   { id: 'div-hygiene-logistik', label: 'Laporan Logistik' },
   { id: 'div-hygiene-sabun', label: 'Sabun & Sanitizer', categoryKey: 'sabun-sanitizer' },
   { id: 'div-hygiene-tisu', label: 'Tisu', categoryKey: 'tisu' },
@@ -319,13 +316,11 @@ export function HygieneModule({
           <p className="text-xs text-sky-100/90">
             {menuId === 'div-hygiene-kendaraan'
               ? 'Ceklis harian kebersihan armada operasional (Mobil, Motor, Ambulance) 3 shift tersinkronisasi dengan Operational Checklist & Barcode.'
-              : menuId === 'div-hygiene-kulkas' || menuId === 'div-hygiene-sputum' || menuId === 'div-hygiene-dispenser'
-                ? 'Form bulanan digital Hygiene tersinkronisasi dengan tab Monthly pada Operational Checklist Monitoring beserta QR Code / Barcode.'
-                : menuId === 'div-hygiene-logistik'
-                  ? 'Laporan permintaan, pengiriman & pemakaian logistik Gudang Umum, Gudang Farmasi, dan Vendor.'
-                  : menuId === 'div-hygiene-periodik' || menuId === 'div-hygiene-coating'
-                    ? 'Pemantauan jadwal pengerjaan kebersihan periodik & perawatan lantai gedung.'
-                    : 'Monitoring real-time kondisi dispenser, pencatatan pengisian ulang, dan kontrol stok unit area RS.'}
+              : menuId === 'div-hygiene-logistik'
+                ? 'Laporan permintaan, pengiriman & pemakaian logistik Gudang Umum, Gudang Farmasi, dan Vendor.'
+                : menuId === 'div-hygiene-periodik' || menuId === 'div-hygiene-coating'
+                  ? 'Pemantauan jadwal pengerjaan kebersihan periodik & perawatan lantai gedung.'
+                  : 'Monitoring real-time kondisi dispenser, pencatatan pengisian ulang, dan kontrol stok unit area RS.'}
           </p>
         </div>
 
@@ -368,32 +363,6 @@ export function HygieneModule({
           userName={userName}
           initialCategory={selectedVehCategory}
           onSaved={onChecklistChanged}
-        />
-      )}
-
-      {/* VIEW 1B: Monthly Hygiene Cleaning Forms */}
-      {menuId === 'div-hygiene-kulkas' && (
-        <MonthlyHygieneFormPanel
-          token={token}
-          userName={userName}
-          formType="kulkas"
-          canDelete={canDelete}
-        />
-      )}
-      {menuId === 'div-hygiene-sputum' && (
-        <MonthlyHygieneFormPanel
-          token={token}
-          userName={userName}
-          formType="wastafel-sputum"
-          canDelete={canDelete}
-        />
-      )}
-      {menuId === 'div-hygiene-dispenser' && (
-        <MonthlyHygieneFormPanel
-          token={token}
-          userName={userName}
-          formType="dispenser"
-          canDelete={canDelete}
         />
       )}
 

@@ -45,25 +45,26 @@ interface DeviceCoords {
 
 type GeoAccessState = 'unknown' | 'prompt' | 'granted' | 'denied';
 
-function WeatherGlyph({ icon }: { icon: WeatherIconKey }) {
+function WeatherGlyph({ icon, className }: { icon: WeatherIconKey; className?: string }) {
+  const cls = className ?? 'w-5 h-5';
   switch (icon) {
     case 'clear-day':
-      return <Sun className="w-5 h-5 text-amber-500 dark:text-amber-400" />;
+      return <Sun className={`${cls} ${className ? 'text-amber-300' : 'text-amber-500 dark:text-amber-400'}`} />;
     case 'clear-night':
-      return <Moon className="w-5 h-5 text-[#1D63B8] dark:text-sky-300" />;
+      return <Moon className={`${cls} ${className ? 'text-sky-200' : 'text-[#1D63B8] dark:text-sky-300'}`} />;
     case 'partly-cloudy':
-      return <CloudSun className="w-5 h-5 text-amber-500 dark:text-amber-300" />;
+      return <CloudSun className={`${cls} ${className ? 'text-amber-200' : 'text-amber-500 dark:text-amber-300'}`} />;
     case 'fog':
-      return <CloudFog className="w-5 h-5 text-slate-500 dark:text-slate-300" />;
+      return <CloudFog className={`${cls} ${className ? 'text-slate-200' : 'text-slate-500 dark:text-slate-300'}`} />;
     case 'drizzle':
-      return <CloudDrizzle className="w-5 h-5 text-[#1D63B8] dark:text-sky-400" />;
+      return <CloudDrizzle className={`${cls} ${className ? 'text-cyan-200' : 'text-[#1D63B8] dark:text-sky-400'}`} />;
     case 'rain':
-      return <CloudRain className="w-5 h-5 text-[#0D3B7A] dark:text-sky-400" />;
+      return <CloudRain className={`${cls} ${className ? 'text-sky-100' : 'text-[#0D3B7A] dark:text-sky-400'}`} />;
     case 'storm':
-      return <CloudLightning className="w-5 h-5 text-amber-500 dark:text-amber-400" />;
+      return <CloudLightning className={`${cls} ${className ? 'text-amber-300' : 'text-amber-500 dark:text-amber-400'}`} />;
     case 'cloudy':
     default:
-      return <Cloud className="w-5 h-5 text-[#1D63B8] dark:text-sky-300" />;
+      return <Cloud className={`${cls} ${className ? 'text-white/90' : 'text-[#1D63B8] dark:text-sky-300'}`} />;
   }
 }
 
@@ -97,7 +98,11 @@ function requestDeviceCoords(): Promise<{ coords: DeviceCoords | null; denied: b
   });
 }
 
-export function DashboardWeatherWidget() {
+export interface DashboardWeatherWidgetProps {
+  variant?: 'card' | 'header-capsule';
+}
+
+export function DashboardWeatherWidget({ variant = 'card' }: DashboardWeatherWidgetProps = {}) {
   const [weather, setWeather] = useState<WeatherPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -231,6 +236,82 @@ export function DashboardWeatherWidget() {
       clearInterval(timer);
     };
   }, [loadWeather]);
+
+  if (variant === 'header-capsule') {
+    if (loading && !weather) {
+      return (
+        <div
+          aria-label="Memuat informasi cuaca lokasi perangkat"
+          className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full header-emboss-sunken text-white/80 text-[10px] sm:text-[11px] shrink-0"
+        >
+          <Cloud className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-pulse shrink-0" />
+          <span className="hidden sm:inline">Cuaca...</span>
+        </div>
+      );
+    }
+
+    if (failed && !weather) {
+      return (
+        <button
+          type="button"
+          onClick={() => loadWeather(true, true, true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full header-emboss-sunken hover:bg-white/15 text-white text-[10px] sm:text-[11px] font-medium transition cursor-pointer shrink-0"
+        >
+          <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">Cuaca</span>
+        </button>
+      );
+    }
+
+    if (!weather) return null;
+
+    return (
+      <button
+        type="button"
+        onClick={() => loadWeather(true, true, true)}
+        disabled={refreshing}
+        title={`${locationHint ? `${locationHint} • ` : ''}Klik untuk perbarui cuaca sesuai GPS perangkat`}
+        aria-label={`Cuaca ${weather.location}: ${Math.round(weather.temperatureC)} derajat Celsius, ${weather.condition}`}
+        className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full header-emboss-sunken hover:bg-white/15 text-white text-[10px] sm:text-[11px] font-medium transition max-w-full cursor-pointer shrink-0 disabled:opacity-75"
+      >
+        <span className="inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0">
+          <WeatherGlyph icon={weather.icon} className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+          <span className="font-mono font-bold tabular-nums">
+            {Math.round(weather.temperatureC)}°C
+          </span>
+          <span className="hidden md:inline text-sky-50 font-semibold">{weather.condition}</span>
+        </span>
+
+        <span className="hidden xl:inline text-white/30">|</span>
+
+        <span className="hidden xl:inline-flex items-center gap-1 font-mono tabular-nums text-sky-50/95 whitespace-nowrap shrink-0">
+          <Droplets className="w-3 h-3 text-cyan-200 shrink-0" />
+          {Math.round(weather.humidityPct)}%
+        </span>
+
+        <span className="hidden xl:inline text-white/30">|</span>
+
+        <span className="hidden xl:inline-flex items-center gap-1 font-mono tabular-nums text-sky-50/95 whitespace-nowrap shrink-0">
+          <Wind className="w-3 h-3 text-emerald-200 shrink-0" />
+          {Math.round(weather.windKmh)} km/j
+        </span>
+
+        <span className="hidden 2xl:inline text-white/30">|</span>
+
+        <span className="hidden 2xl:inline-flex items-center gap-1 text-sky-50/95 whitespace-nowrap max-w-[160px]">
+          {weather.source === 'device' ? (
+            <LocateFixed className="w-3 h-3 text-emerald-200 shrink-0" />
+          ) : (
+            <MapPin className="w-3 h-3 text-cyan-200 shrink-0" />
+          )}
+          <span className="truncate">{weather.location}</span>
+        </span>
+
+        {refreshing && <RefreshCw className="w-3 h-3 animate-spin text-white/80 shrink-0" />}
+      </button>
+    );
+  }
 
   if (loading && !weather) {
     return (

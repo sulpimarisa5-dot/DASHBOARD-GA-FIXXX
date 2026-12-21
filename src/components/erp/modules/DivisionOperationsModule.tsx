@@ -25,6 +25,7 @@ import { exportRowsToExcel } from '../../../utils/exportUtils';
 import type { ChecklistDivisionId } from '../../../utils/divisionChecklistTemplates';
 import { DivisionChecklistWorkspace } from '../DivisionChecklistWorkspace';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
+import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
 import { OperationalChecklistPanel } from '../OperationalChecklistPanel';
 
 interface DivisionOperationsModuleProps {
@@ -97,6 +98,54 @@ const MENU_CONFIG: Record<string, DivisionConfig> = {
     subtitle: 'Area klinis & publik, sanitasi toilet umum/pasien, pengelolaan limbah awal, dan kesiapan petugas.',
     tabs: [
       { id: 'div-cleaning-sweeping', label: 'Checklist & Pelaporan CS' },
+      { id: 'div-hygiene-kulkas', label: 'Ceklist Pembersihan Kulkas' },
+      { id: 'div-hygiene-sputum', label: 'Ceklist Pembersihan Wastafel Sputum' },
+      { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
+      { id: 'inspection-daily', label: 'Inspeksi CS (Daily/Weekly/Monthly)' },
+      { id: 'sla', label: 'SLA Cleaning Service' },
+    ],
+  },
+  'div-hygiene-kulkas': {
+    mode: 'ops',
+    division: 'cleaning',
+    subModule: 'Ceklist Pembersihan Kulkas',
+    title: 'Cleaning Service — Ceklist Pembersihan Kulkas',
+    subtitle: 'Kartu pembersihan bulanan kulkas unit/pantry lengkap dengan rekap 12 bulan, dokumentasi foto, dan paraf digital CS & HK.',
+    tabs: [
+      { id: 'div-cleaning-sweeping', label: 'Checklist & Pelaporan CS' },
+      { id: 'div-hygiene-kulkas', label: 'Ceklist Pembersihan Kulkas' },
+      { id: 'div-hygiene-sputum', label: 'Ceklist Pembersihan Wastafel Sputum' },
+      { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
+      { id: 'inspection-daily', label: 'Inspeksi CS (Daily/Weekly/Monthly)' },
+      { id: 'sla', label: 'SLA Cleaning Service' },
+    ],
+  },
+  'div-hygiene-sputum': {
+    mode: 'ops',
+    division: 'cleaning',
+    subModule: 'Ceklist Pembersihan Wastafel Sputum',
+    title: 'Cleaning Service — Ceklist Pembersihan Wastafel Sputum',
+    subtitle: 'Kartu pembersihan bulanan wastafel sputum lengkap dengan rekap 12 bulan, dokumentasi foto, dan paraf digital CS & HK.',
+    tabs: [
+      { id: 'div-cleaning-sweeping', label: 'Checklist & Pelaporan CS' },
+      { id: 'div-hygiene-kulkas', label: 'Ceklist Pembersihan Kulkas' },
+      { id: 'div-hygiene-sputum', label: 'Ceklist Pembersihan Wastafel Sputum' },
+      { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
+      { id: 'inspection-daily', label: 'Inspeksi CS (Daily/Weekly/Monthly)' },
+      { id: 'sla', label: 'SLA Cleaning Service' },
+    ],
+  },
+  'div-hygiene-dispenser': {
+    mode: 'ops',
+    division: 'cleaning',
+    subModule: 'Ceklist Pembersihan Dispenser',
+    title: 'Cleaning Service — Ceklist Pembersihan Dispenser',
+    subtitle: 'Kartu pembersihan bulanan dispenser air lengkap dengan rekap 12 bulan, dokumentasi foto, dan paraf digital CS & HK.',
+    tabs: [
+      { id: 'div-cleaning-sweeping', label: 'Checklist & Pelaporan CS' },
+      { id: 'div-hygiene-kulkas', label: 'Ceklist Pembersihan Kulkas' },
+      { id: 'div-hygiene-sputum', label: 'Ceklist Pembersihan Wastafel Sputum' },
+      { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
       { id: 'inspection-daily', label: 'Inspeksi CS (Daily/Weekly/Monthly)' },
       { id: 'sla', label: 'SLA Cleaning Service' },
     ],
@@ -552,7 +601,23 @@ export function DivisionOperationsModule({
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-4"
         >
-      {hasRichChecklist && cfg.checklistDivision && viewMode === 'checklist' ? (
+      {menuId === 'div-hygiene-kulkas' ||
+      menuId === 'div-hygiene-sputum' ||
+      menuId === 'div-hygiene-dispenser' ? (
+        <MonthlyHygieneFormPanel
+          key={menuId}
+          token={token}
+          userName={userName}
+          formType={
+            menuId === 'div-hygiene-kulkas'
+              ? 'kulkas'
+              : menuId === 'div-hygiene-sputum'
+                ? 'wastafel-sputum'
+                : 'dispenser'
+          }
+          canDelete={canDelete}
+        />
+      ) : hasRichChecklist && cfg.checklistDivision && viewMode === 'checklist' ? (
         <DivisionChecklistWorkspace
           divisionId={cfg.checklistDivision}
           activeGroupId={cfg.checklistGroupId}

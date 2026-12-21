@@ -73,11 +73,18 @@ import type {
   VehicleWashScheduleRecord,
 } from '../types/erp';
 import {
+  addYearsToIsoDate,
+  applyChecklistOdometerServiceAutomation,
   calculateDistance,
   calculateNetRevenue,
+  completeVehicleServiceCycle,
+  computeDriverSimAutoStatus,
   deriveSlaStatus,
   getLocalIsoDate,
   getMortuaryMissingFields,
+  getServiceOdometerIntervalKm,
+  isMaintenanceCompletedStatus,
+  isMaintenanceDueActiveStatus,
   normalizeDashboardAccessRules,
   normalizeFacilityTourDivisionScope,
 } from './erpLogic';
@@ -599,6 +606,44 @@ export const erpApi = {
     return ok({ deleted: true });
   },
 
+  getPublicMeetingRoomSchedule: (date?: string) => {
+    const db = loadLocalErpDb();
+    const selectedDate = (date || getLocalIsoDate()).slice(0, 10);
+    const summary = buildDashboardSummaryFromLocalDb(db, selectedDate);
+    return ok({
+      selectedDate,
+      rooms: summary.meetingRooms.rooms,
+      allBookings: db.meetingBookings,
+    });
+  },
+
+  createPublicMeetingBooking: (body: {
+    roomId: string;
+    bookingDate: string;
+    slotLabel: string;
+    title: string;
+    organizer: string;
+    divisionScope: string;
+    notes?: string;
+    targetRoomName?: string;
+  }) => {
+    const db = loadLocalErpDb();
+    const id = uid('mb');
+    db.meetingBookings.push({
+      id,
+      roomId: body.roomId,
+      bookingDate: body.bookingDate || getLocalIsoDate(),
+      slotLabel: body.slotLabel,
+      title: body.title.trim() || 'Pemesanan Ruang Meeting',
+      organizer: body.organizer.trim() || 'Tamu / Unit MHKN',
+      divisionScope: body.divisionScope.trim() || 'Unit MHKN',
+      notes: body.notes?.trim() || '',
+      targetRoomName: body.targetRoomName,
+    });
+    saveLocalErpDb(db, 'meeting-booking-public-create');
+    return ok({ id });
+  },
+
   uploadAttachment: (
     _token: string,
     body: { entityType: string; entityId?: string; fileName: string; mimeType: string; dataBase64: string },
@@ -1051,23 +1096,76 @@ export const erpApi = {
     const db = loadLocalErpDb();
     const id = uid('vm');
     const maintenanceCode = `SRV-${new Date().getFullYear()}-${String(db.vehicleMaintenance.length + 1).padStart(3, '0')}`;
-    const veh = db.vehicles.find((v) => v.id === body.vehicleId);
+    const vehIdx = db.vehicles.findIndex((v) => v.id === body.vehicleId);
+    const veh = vehIdx >= 0 ? db.vehicles[vehIdx] : undefined;
+    const serviceCategory: 'Jadwal' | 'Dahis' =
+      body.serviceCategory === 'Dahis' ? 'Dahis' : 'Jadwal';
+    const rawStatus = (body.status as VehicleMaintenanceRecord['status']) || 'Planned';
+    const isCompleted = isMaintenanceCompletedStatus(rawStatus);
+    const finalStatus: VehicleMaintenanceRecord['status'] = isCompleted ? 'Sudah Servis' : rawStatus;
+    const odoVal = Number(body.odometer) || 0;
+    const intervalKm = getServiceOdometerIntervalKm(veh?.vehicleType || String(body.vehicleName || ''));
+    const nextServiceOdo =
+      Number(body.nextServiceOdometer) || (odoVal > 0 ? odoVal + intervalKm : 0);
+
+    // If Admin saves a completed service realization (e.g. Dahis Servis), resolve any active "Jatuh Tempo / Perlu Servis" row for this vehicle and reset its cycle
+    if (isCompleted && vehIdx >= 0 && veh) {
+      const settledOdo = odoVal > 0 ? odoVal : veh.currentOdometer || 0;
+      const nextTargetOdo = settledOdo + intervalKm;
+      db.vehicles[vehIdx] = {
+        ...veh,
+        currentOdometer: Math.max(veh.currentOdometer || 0, settledOdo),
+        lastServiceOdometer: settledOdo,
+        targetServiceOdometer: nextTargetOdo,
+      };
+      const normalizedPlate = (veh.plateNumber || '').trim().toUpperCase();
+      db.vehicleMaintenance = db.vehicleMaintenance.map((rec) => {
+        if (
+          isMaintenanceDueActiveStatus(rec.status) &&
+          (rec.vehicleId === veh.id ||
+            (normalizedPlate && rec.plateNumber.trim().toUpperCase() === normalizedPlate))
+        ) {
+          return {
+            ...rec,
+            status: 'Sudah Servis',
+            odometer: settledOdo,
+            nextServiceOdometer: nextTargetOdo,
+          };
+        }
+        return rec;
+      });
+    }
+
     db.vehicleMaintenance.unshift({
       id,
       maintenanceCode,
+      serviceCategory,
       vehicleId: String(body.vehicleId || veh?.id || ''),
       vehicleCode: veh?.vehicleCode || '',
       vehicleName: veh?.name || String(body.vehicleName || ''),
       plateNumber: veh?.plateNumber || String(body.plateNumber || ''),
-      serviceType: String(body.serviceType || 'Servis Berkala'),
+      serviceType: String(body.serviceType || 'Service Rutin'),
       serviceDate: String(body.serviceDate || getLocalIsoDate()),
-      odometer: Number(body.odometer) || 0,
+      odometer: odoVal,
       workshop: String(body.workshop || ''),
       serviceCost: Number(body.serviceCost) || 0,
-      nextServiceDate: String(body.nextServiceDate || getLocalIsoDate()),
-      nextServiceOdometer: Number(body.nextServiceOdometer) || 0,
-      status: (body.status as VehicleMaintenanceRecord['status']) || 'Planned',
+      nextServiceDate: String(body.nextServiceDate || ''),
+      nextServiceOdometer: nextServiceOdo,
+      status: finalStatus,
       invoiceRef: String(body.invoiceRef || ''),
+      evidenceFileName: body.evidenceFileName ? String(body.evidenceFileName) : undefined,
+      evidenceMimeType: body.evidenceMimeType ? String(body.evidenceMimeType) : undefined,
+      evidenceDataUrl: body.evidenceDataUrl ? String(body.evidenceDataUrl) : undefined,
+      evidenceCompression:
+        body.evidenceCompression === 'gzip' ||
+        body.evidenceCompression === 'jpeg' ||
+        body.evidenceCompression === 'raw'
+          ? body.evidenceCompression
+          : undefined,
+      evidenceOriginalBytes:
+        typeof body.evidenceOriginalBytes === 'number' ? body.evidenceOriginalBytes : undefined,
+      evidenceCompressedBytes:
+        typeof body.evidenceCompressedBytes === 'number' ? body.evidenceCompressedBytes : undefined,
       notes: String(body.notes || ''),
     });
     saveLocalErpDb(db, 'vehicle-maintenance-create');
@@ -1078,7 +1176,28 @@ export const erpApi = {
     const db = loadLocalErpDb();
     const idx = db.vehicleMaintenance.findIndex((r) => r.id === id);
     if (idx >= 0) {
-      db.vehicleMaintenance[idx] = { ...db.vehicleMaintenance[idx], ...body } as VehicleMaintenanceRecord;
+      const existing = db.vehicleMaintenance[idx];
+      const nextStatus = (body.status as VehicleMaintenanceRecord['status']) ?? existing.status;
+      if (isMaintenanceCompletedStatus(nextStatus)) {
+        const vehIdx = db.vehicles.findIndex(
+          (v) =>
+            v.id === existing.vehicleId ||
+            (existing.plateNumber &&
+              v.plateNumber.trim().toUpperCase() === existing.plateNumber.trim().toUpperCase()),
+        );
+        const veh = vehIdx >= 0 ? db.vehicles[vehIdx] : undefined;
+        const { updatedVehicle, updatedRecord } = completeVehicleServiceCycle({
+          vehicle: veh,
+          record: { ...existing, ...body } as VehicleMaintenanceRecord,
+          realizedOdometer: typeof body.odometer === 'number' ? body.odometer : undefined,
+        });
+        db.vehicleMaintenance[idx] = updatedRecord;
+        if (updatedVehicle && vehIdx >= 0) {
+          db.vehicles[vehIdx] = updatedVehicle;
+        }
+      } else {
+        db.vehicleMaintenance[idx] = { ...existing, ...body } as VehicleMaintenanceRecord;
+      }
       saveLocalErpDb(db, 'vehicle-maintenance-update');
     }
     return ok({ updated: true });
@@ -1158,6 +1277,15 @@ export const erpApi = {
         : initialBalance > balanceAfter
         ? initialBalance - balanceAfter
         : initialBalance;
+    const tollEntries = Array.isArray(body.tollEntries)
+      ? (body.tollEntries as Array<{ location?: unknown; amount?: unknown }>)
+          .map((e) => ({
+            location: String(e?.location || '').trim(),
+            amount: Number(e?.amount) || 0,
+          }))
+          .filter((e) => e.location || e.amount > 0)
+      : [];
+    const fuelCost = Number(body.fuelCost) || 0;
     const evidencePhotos = Array.isArray(body.evidencePhotos)
       ? (body.evidencePhotos as MortuaryDocumentationPhoto[])
       : [];
@@ -1177,9 +1305,13 @@ export const erpApi = {
       locations: locations.length > 0 ? locations : locationStr ? [locationStr] : [],
       purpose: String(body.purpose || ''),
       fuelLiters: Number(body.fuelLiters) || 0,
+      fuelCost: fuelCost > 0 ? fuelCost : undefined,
+      fuelType: typeof body.fuelType === 'string' && body.fuelType.trim() ? body.fuelType.trim() : undefined,
       amount: computedAmount,
       initialBalance,
+      topUp: Number(body.topUp) > 0 ? Number(body.topUp) : undefined,
       balanceAfter,
+      tollEntries: tollEntries.length > 0 ? tollEntries : undefined,
       portal: String(body.portal || ''),
       status: (body.status as VehicleCardUsageRecord['status']) || 'Selesai',
       notes: String(body.notes || ''),
@@ -1209,7 +1341,15 @@ export const erpApi = {
   // Driver SIM
   getDriverSims: (_token: string) => {
     const db = loadLocalErpDb();
-    return ok({ records: db.driverSims ?? [] });
+    const records = (db.driverSims ?? []).map((r) => {
+      const effectiveExpiry = r.expiryDate || (r.issueDate ? addYearsToIsoDate(r.issueDate, 5) : '');
+      return {
+        ...r,
+        expiryDate: effectiveExpiry,
+        status: computeDriverSimAutoStatus(effectiveExpiry),
+      };
+    });
+    return ok({ records });
   },
 
   createDriverSim: (_token: string, body: Record<string, unknown>) => {
@@ -1218,17 +1358,21 @@ export const erpApi = {
     const id = uid('sim');
     const simCode = `SIM-${new Date().getFullYear()}-${String(db.driverSims.length + 1).padStart(3, '0')}`;
     const photos = Array.isArray(body.photos) ? (body.photos as MortuaryDocumentationPhoto[]) : [];
+    const issueDate = String(body.issueDate || '');
+    const rawExpiry = String(body.expiryDate || '');
+    const expiryDate = issueDate ? addYearsToIsoDate(issueDate, 5) : rawExpiry;
+    const autoStatus = computeDriverSimAutoStatus(expiryDate);
     const record: DriverSimRecord = {
       id,
       simCode,
       driverName: String(body.driverName || '').trim(),
       simNumber: String(body.simNumber || '').trim(),
       simType: ((body.simType as DriverSimType) || 'SIM A'),
-      issueDate: String(body.issueDate || ''),
-      expiryDate: String(body.expiryDate || ''),
+      issueDate,
+      expiryDate,
       phone: String(body.phone || '').trim(),
       assignedVehicle: String(body.assignedVehicle || '').trim(),
-      status: (body.status as DriverSimRecord['status']) || 'Aktif',
+      status: autoStatus,
       notes: String(body.notes || '').trim(),
       photos,
       createdAt: new Date().toISOString(),
@@ -1243,7 +1387,13 @@ export const erpApi = {
     if (!Array.isArray(db.driverSims)) db.driverSims = [];
     const idx = db.driverSims.findIndex((r) => r.id === id);
     if (idx >= 0) {
-      db.driverSims[idx] = { ...db.driverSims[idx], ...body } as DriverSimRecord;
+      const merged = { ...db.driverSims[idx], ...body } as DriverSimRecord;
+      const effectiveExpiry = merged.issueDate
+        ? addYearsToIsoDate(merged.issueDate, 5)
+        : merged.expiryDate;
+      merged.expiryDate = effectiveExpiry;
+      merged.status = computeDriverSimAutoStatus(effectiveExpiry);
+      db.driverSims[idx] = merged;
       saveLocalErpDb(db, 'driver-sim-update');
     }
     return ok({ updated: true });
@@ -2302,6 +2452,7 @@ export const erpApi = {
       igdParaf?: string;
       picName?: string;
       signatureData?: string;
+      odometer?: number;
       notes?: string;
       photoAttachments?: Array<{ attachmentId: string; fileName: string }>;
     },
@@ -2311,6 +2462,10 @@ export const erpApi = {
       (l) => l.logDate === body.logDate && l.plateNumber === body.plateNumber && l.shift === body.shift,
     );
     const id = existingIdx >= 0 ? db.fleetOperationalLogs[existingIdx].id : uid('fol');
+    const cleanOdo =
+      typeof body.odometer === 'number' && Number.isFinite(body.odometer) && body.odometer > 0
+        ? Math.round(body.odometer)
+        : undefined;
     const rec: FleetOperationalLogRecord = {
       id,
       logDate: body.logDate,
@@ -2327,14 +2482,46 @@ export const erpApi = {
       igdParaf: body.igdParaf ?? '',
       picName: body.picName ?? '',
       signatureData: body.signatureData ?? '',
+      odometer: cleanOdo,
       notes: body.notes ?? '',
       photoAttachments: body.photoAttachments,
       updatedAt: new Date().toISOString(),
     };
     if (existingIdx >= 0) db.fleetOperationalLogs[existingIdx] = rec;
     else db.fleetOperationalLogs.unshift(rec);
+
+    let serviceAutomationAction: 'created' | 'updated' | 'none' = 'none';
+    let serviceTargetOdo = 0;
+
+    if (cleanOdo && cleanOdo > 0) {
+      const normalizedPlate = (body.plateNumber || '').trim().toUpperCase();
+      const vehIdx = db.vehicles.findIndex(
+        (v) => v.plateNumber.trim().toUpperCase() === normalizedPlate,
+      );
+      if (vehIdx >= 0) {
+        const autoRes = applyChecklistOdometerServiceAutomation({
+          vehicle: db.vehicles[vehIdx],
+          maintenanceRecords: db.vehicleMaintenance,
+          odometerTerbaru: cleanOdo,
+          checklistDate: body.logDate,
+          generateId: () => uid('vm'),
+        });
+        db.vehicles[vehIdx] = autoRes.updatedVehicle;
+        db.vehicleMaintenance = autoRes.updatedRecords;
+        serviceAutomationAction = autoRes.action;
+        serviceTargetOdo = autoRes.targetOdo;
+      }
+    }
+
     saveLocalErpDb(db, 'fleet-op-log-save');
-    return ok({ id, saved: true });
+    return ok({
+      id,
+      saved: true,
+      serviceAutomation: {
+        action: serviceAutomationAction,
+        targetOdo: serviceTargetOdo,
+      },
+    });
   },
 
   // Hygiene Monthly Cleaning
@@ -2346,7 +2533,22 @@ export const erpApi = {
 
   createHygieneMonthlyLog: (
     _token: string,
-    body: { formType: HygieneMonthlyFormType; location: string; cleanDate: string; officerName: string; signatureData?: string; notes?: string },
+    body: {
+      formType: HygieneMonthlyFormType;
+      location: string;
+      cleanDate: string;
+      officerName: string;
+      signatureData?: string;
+      csOfficerName?: string;
+      csSignatureData?: string;
+      hkOfficerName?: string;
+      hkSignatureData?: string;
+      photoDataUrl?: string;
+      photoFileName?: string;
+      monthIndex?: number;
+      recordYear?: string;
+      notes?: string;
+    },
   ) => {
     const db = loadLocalErpDb();
     const id = uid('hml');
@@ -2356,7 +2558,15 @@ export const erpApi = {
       location: body.location,
       cleanDate: body.cleanDate,
       officerName: body.officerName,
-      signatureData: body.signatureData ?? '',
+      signatureData: body.signatureData ?? body.csSignatureData ?? '',
+      csOfficerName: body.csOfficerName,
+      csSignatureData: body.csSignatureData,
+      hkOfficerName: body.hkOfficerName,
+      hkSignatureData: body.hkSignatureData,
+      photoDataUrl: body.photoDataUrl,
+      photoFileName: body.photoFileName,
+      monthIndex: body.monthIndex,
+      recordYear: body.recordYear,
       notes: body.notes ?? '',
       createdAt: new Date().toISOString(),
     });

@@ -11,10 +11,13 @@ import {
   ChevronUp,
   ClipboardCheck,
   ChevronRight,
+  CreditCard,
   DoorOpen,
+  Droplets,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Navigation,
   PenTool,
   Plus,
   Receipt,
@@ -69,9 +72,12 @@ import {
   resolveChecklistInteractionMode,
   resolveEffectiveUserDivision,
 } from '../../../utils/erpLogic';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   exportChecklistDailyPdf,
   exportChecklistMonthlyExcel,
+  exportRowsToExcel,
 } from '../../../utils/exportUtils';
 import {
   compressImageFileToJpeg,
@@ -79,9 +85,9 @@ import {
 } from '../../../utils/imageCompress';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { BudgetVsActualChart } from '../ErpCharts';
-import { DashboardWeatherWidget } from '../DashboardWeatherWidget';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { FleetOperationalChecklistPanel } from '../FleetOperationalChecklistPanel';
+import { MeetingRoomQrDropdown } from '../MeetingRoomQrDropdown';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
 import { VehicleHygieneChecklistPanel } from '../VehicleHygieneChecklistPanel';
@@ -105,6 +111,7 @@ interface DashboardModuleProps {
   onNavigate: (menu: ErpMenuId) => void;
   onBack?: () => void;
   onOpenPdfSettings?: () => void;
+  onOpenPublicMeetingBooking?: (roomId: string) => void;
   onRefreshDashboard: (meetingDate?: string) => Promise<void>;
 }
 
@@ -200,6 +207,7 @@ export function DashboardModule({
   onSelectChecklistVehicle,
   onNavigate,
   onBack,
+  onOpenPublicMeetingBooking,
   onRefreshDashboard,
 }: DashboardModuleProps) {
   const activeRules = dashboardAccessRules ?? data?.dashboardAccessRules ?? getDefaultDashboardAccessRules();
@@ -399,6 +407,7 @@ export function DashboardModule({
   const [bookingTitle, setBookingTitle] = useState('');
   const [bookingOrganizer, setBookingOrganizer] = useState(userName ?? '');
   const [bookingDivision, setBookingDivision] = useState(fixedDivision || 'General Affairs');
+  const [meetingViewMode, setMeetingViewMode] = useState<'Harian' | 'Bulanan'>('Harian');
   const WAITING_MEETING_ROOM_OPTIONS = [
     'ROOM MEETING MHKN - LANTAI 9',
     'ROOM MEETING MEDIUM BINAKARSA - LANTAI 6',
@@ -924,7 +933,7 @@ export function DashboardModule({
 
   const serviceAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'Servis');
   const kirAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'KIR');
-  const taxAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'Pajak');
+  const taxAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'Pajak' || a.kind === 'GPS');
 
   const highRiskCount = riskRegister.filter(
     (r) => r.riskLevel === 'Kritis' || r.riskLevel === 'Tinggi',
@@ -1109,56 +1118,29 @@ export function DashboardModule({
 
   return (
     <div className="space-y-6">
-      {/* Header + Scope Info (Hidden for full-page Checklist Operasional GA which renders its own integrated header & breadcrumb) */}
-      {subMenu !== 'dashboard-operational-checklist' && (
-        <div
-          className={
-            subMenu === 'dashboard'
-              ? 'relative overflow-hidden rounded-2xl px-5 py-4 bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#16803C] dark:from-[#081F3E] dark:via-[#124A8F] dark:to-[#136932] border border-white/30 dark:border-white/15 shadow-[0_14px_34px_-12px_rgba(13,59,122,0.42),inset_0_1px_0_rgba(255,255,255,0.28)] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5'
-              : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'
-          }
-        >
-          {subMenu === 'dashboard' && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(31,163,75,0.38),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(255,255,255,0.12),transparent_50%)]"
-            />
-          )}
+      {/* Header + Scope Info (Hidden for overview dashboard which uses Unified Corporate Header, and Checklist Operasional GA) */}
+      {subMenu !== 'dashboard-operational-checklist' && subMenu !== 'dashboard' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative z-10 space-y-1 min-w-0">
-            {subMenu !== 'dashboard' && (
-              <button
-                type="button"
-                onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D63B8] dark:text-sky-400 hover:text-[#0D3B7A] hover:underline"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </button>
-            )}
-            <h1
-              className={
-                subMenu === 'dashboard'
-                  ? 'text-xl sm:text-2xl font-bold text-white tracking-tight drop-shadow-[0_1px_2px_rgba(7,26,51,0.28)]'
-                  : 'text-xl font-bold text-slate-900 dark:text-white tracking-tight'
-              }
+            <button
+              type="button"
+              onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D63B8] dark:text-sky-400 hover:text-[#0D3B7A] hover:underline"
             >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               {headerInfo.title}
             </h1>
-            {subMenu === 'dashboard' ? (
-              <p className="text-xs font-medium text-sky-100/90">
-                Mayapada Hospital Kuningan · Pusat Monitoring Operasional General Affairs
-              </p>
-            ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {subMenu === 'dashboard-facility-tour' || subMenu === 'dashboard-rapor-kendaraan'
-                  ? headerInfo.subtitle
-                  : `${headerInfo.subtitle} · ${roleScopeSummary}`}
-              </p>
-            )}
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {subMenu === 'dashboard-facility-tour' || subMenu === 'dashboard-rapor-kendaraan'
+                ? headerInfo.subtitle
+                : `${headerInfo.subtitle} · ${roleScopeSummary}`}
+            </p>
           </div>
 
           <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-          {subMenu === 'dashboard' && <DashboardWeatherWidget />}
           {subMenu === 'dashboard-facility-tour' && canCreateTour && (
             <button
               type="button"
@@ -1194,6 +1176,117 @@ export function DashboardModule({
               <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
               Tambah Risiko
             </button>
+          )}
+          {subMenu === 'dashboard-meeting-room' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex p-1 rounded-xl glass-sunken gap-1">
+                {(['Harian', 'Bulanan'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setMeetingViewMode(mode)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                      meetingViewMode === mode
+                        ? 'bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const selDate = meetingRooms.selectedDate || getLocalIsoDate(nowTick);
+                  const monthPrefix = selDate.slice(0, 7);
+                  const pub = await erpApi.getPublicMeetingRoomSchedule(selDate);
+                  const roomMap = new Map(pub.rooms.map((r) => [r.id, `${r.name} (${r.floor})`]));
+                  const rows = pub.allBookings
+                    .filter((b) =>
+                      meetingViewMode === 'Bulanan'
+                        ? (b.bookingDate || '').startsWith(monthPrefix)
+                        : b.bookingDate === selDate,
+                    )
+                    .map((b) => ({
+                      Tanggal: b.bookingDate,
+                      Ruangan:
+                        b.roomId === 'mr-waiting'
+                          ? `Waiting List (${b.targetRoomName || '-'})`
+                          : roomMap.get(b.roomId) || b.roomId,
+                      Jam: b.slotLabel,
+                      Agenda: b.title,
+                      Penyelenggara: b.organizer,
+                      Bagian: b.divisionScope,
+                      Catatan: b.notes || '-',
+                    }));
+                  exportRowsToExcel(
+                    `Meeting-Room-${meetingViewMode}-${meetingViewMode === 'Bulanan' ? monthPrefix : selDate}`,
+                    `Laporan Meeting Room Utilization (${meetingViewMode})`,
+                    ['Tanggal', 'Ruangan', 'Jam', 'Agenda', 'Penyelenggara', 'Bagian', 'Catatan'],
+                    rows,
+                    {
+                      periodLabel: meetingViewMode === 'Bulanan' ? monthPrefix : selDate,
+                      generatedBy: userName,
+                    },
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#16803C]/30 bg-white/90 dark:bg-slate-900 text-[#16803C] dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Export to Excel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const selDate = meetingRooms.selectedDate || getLocalIsoDate(nowTick);
+                  const monthPrefix = selDate.slice(0, 7);
+                  const pub = await erpApi.getPublicMeetingRoomSchedule(selDate);
+                  const roomMap = new Map(pub.rooms.map((r) => [r.id, `${r.name} (${r.floor})`]));
+                  const filtered = pub.allBookings.filter((b) =>
+                    meetingViewMode === 'Bulanan'
+                      ? (b.bookingDate || '').startsWith(monthPrefix)
+                      : b.bookingDate === selDate,
+                  );
+                  const doc = new jsPDF({ orientation: 'landscape' });
+                  doc.setFontSize(13);
+                  doc.text('Mayapada Hospital Kuningan — Meeting Room Utilization', 14, 15);
+                  doc.setFontSize(9);
+                  doc.text(
+                    `Mode: ${meetingViewMode} | Periode: ${meetingViewMode === 'Bulanan' ? monthPrefix : selDate} | Dicetak oleh: ${userName}`,
+                    14,
+                    21,
+                  );
+                  autoTable(doc, {
+                    startY: 26,
+                    head: [['Tanggal', 'Ruangan', 'Jam', 'Agenda', 'Penyelenggara', 'Bagian', 'Catatan']],
+                    body:
+                      filtered.length > 0
+                        ? filtered.map((b) => [
+                            b.bookingDate,
+                            b.roomId === 'mr-waiting'
+                              ? `Waiting List (${b.targetRoomName || '-'})`
+                              : roomMap.get(b.roomId) || b.roomId,
+                            b.slotLabel,
+                            b.title,
+                            b.organizer,
+                            b.divisionScope,
+                            b.notes || '-',
+                          ])
+                        : [['-', 'Belum ada jadwal pemesanan pada periode ini', '-', '-', '-', '-', '-']],
+                    styles: { fontSize: 8 },
+                    headStyles: { fillColor: [13, 59, 122] },
+                  });
+                  doc.save(
+                    `Meeting-Room-${meetingViewMode}-${meetingViewMode === 'Bulanan' ? monthPrefix : selDate}.pdf`,
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#1D63B8]/30 bg-white/90 dark:bg-slate-900 text-[#0D3B7A] dark:text-sky-300 text-xs font-semibold hover:bg-sky-50 dark:hover:bg-sky-950/30 transition"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Export to PDF
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -1429,6 +1522,212 @@ export function DashboardModule({
               </button>
             </div>
           </div>
+
+          {(() => {
+            const comp = operationalChecklistMonitor.fleetComplianceSummary;
+            const formatDdMmYy = (iso: string | null | undefined): string => {
+              if (!iso) return '-';
+              const parts = iso.slice(0, 10).split('-');
+              return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
+            };
+            const cards = [
+              {
+                key: 'servis',
+                title: 'Servis',
+                tile: comp?.servis,
+                targetMenu: 'vehicle-maintenance' as const,
+                icon: Wrench,
+                iconCls: 'bg-[#0077B6]/15 text-[#0077B6] dark:text-sky-300',
+              },
+              {
+                key: 'pencucian',
+                title: 'Pencucian',
+                tile: comp?.pencucian,
+                targetMenu: 'vehicle-maintenance' as const,
+                icon: Droplets,
+                iconCls: 'bg-[#0EA5E9]/15 text-[#0284C7] dark:text-sky-300',
+              },
+              {
+                key: 'kir',
+                title: 'Uji KIR',
+                tile: comp?.kir,
+                targetMenu: 'vehicle-tax' as const,
+                icon: ClipboardCheck,
+                iconCls: 'bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300',
+              },
+              {
+                key: 'pajak',
+                title: 'Pajak',
+                tile: comp?.pajak,
+                targetMenu: 'vehicle-tax' as const,
+                icon: Receipt,
+                iconCls: 'bg-[#0077B6]/12 text-[#0077B6] dark:text-sky-300',
+              },
+              {
+                key: 'gps',
+                title: 'GPS',
+                tile: comp?.gps,
+                targetMenu: 'vehicle-tax' as const,
+                icon: Navigation,
+                iconCls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
+              },
+              {
+                key: 'sim',
+                title: 'SIM',
+                tile: undefined,
+                targetMenu: 'driver-sim' as const,
+                icon: CreditCard,
+                iconCls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+              },
+            ].map((item) => {
+              const t = item.tile;
+              const scheduledCount = t?.scheduledCount ?? (t && (t.plateNumber || t.dueDate) ? 1 : 0);
+              const hasSchedule = Boolean(t && scheduledCount > 0 && (t.plateNumber || t.dueDate));
+              const isOverdue = Boolean(
+                hasSchedule && t && (t.daysRemaining < 0 || t.statusLabel === 'Overdue' || t.statusLabel === 'Terlambat'),
+              );
+              let badgeLabel = 'Kosong';
+              let badgeCls = 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300';
+              let line1 = 'Belum ada jadwal';
+              let line2 = 'Semua unit aman';
+              let hasActiveData = hasSchedule;
+
+              if (item.key === 'pencucian') {
+                badgeLabel = !hasSchedule ? 'Rutin' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
+                line1 = hasSchedule
+                  ? [t?.vehicleLabel, t?.plateNumber].filter(Boolean).join(' ') || 'Jadwal pencucian mingguan'
+                  : 'Jadwal pencucian mingguan';
+                line2 = hasSchedule && t?.dueDate ? formatIdShortDate(t.dueDate) : 'Jadwal pencucian rutin';
+                hasActiveData = true;
+              } else if (item.key === 'gps') {
+                badgeLabel = !hasSchedule ? 'Aktif' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
+                line1 = hasSchedule
+                  ? [t?.vehicleLabel, t?.plateNumber].filter(Boolean).join(' ') || 'Perpanjangan Aktif'
+                  : 'Perpanjangan Aktif';
+                line2 = formatDdMmYy(t?.dueDate || getLocalIsoDate(nowTick));
+                hasActiveData = true;
+              } else if (item.key === 'sim') {
+                const simList = comp?.simRenewalAlerts ?? [];
+                const nearestSim = simList[0];
+                const hasExpiredSim = simList.some((s) => s.daysRemaining < 0 || s.statusLabel === 'Tidak Aktif');
+                badgeLabel = simList.length === 0 ? 'Aktif' : hasExpiredSim ? 'Expired' : `${simList.length} Perlu`;
+                badgeCls = simList.length === 0
+                  ? 'bg-[#00A859]/15 text-[#00A859]'
+                  : hasExpiredSim
+                    ? 'bg-[#FF0000]/15 text-[#FF0000]'
+                    : 'bg-amber-500/20 text-amber-700 dark:text-amber-300';
+                line1 = nearestSim
+                  ? `${nearestSim.driverName} · ${nearestSim.simType}`
+                  : 'Semua SIM aktif';
+                line2 = nearestSim
+                  ? `s/d ${formatDdMmYy(nearestSim.expiryDate)}`
+                  : 'Monitoring H-90';
+                hasActiveData = true;
+              } else {
+                badgeLabel = !hasSchedule ? 'Kosong' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                badgeCls = !hasSchedule
+                  ? 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300'
+                  : isOverdue
+                    ? 'bg-[#FF0000]/15 text-[#FF0000]'
+                    : 'bg-[#00A859]/15 text-[#00A859]';
+                line1 = hasSchedule
+                  ? [t?.vehicleLabel, t?.plateNumber].filter(Boolean).join(' ') || 'Terjadwal'
+                  : 'Belum ada jadwal';
+                line2 = hasSchedule && t?.dueDate ? formatIdShortDate(t.dueDate) : 'Semua unit aman';
+              }
+
+              const IconComp = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onNavigate(item.targetMenu)}
+                  className="text-left rounded-[12px] glass-sunken p-3 border border-white/80 dark:border-slate-700/60 hover:brightness-[1.03] transition-all flex items-start gap-2.5 h-full min-w-0 cursor-pointer"
+                >
+                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${item.iconCls}`}>
+                    <IconComp className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 min-w-0">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {item.title}
+                      </span>
+                      <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${badgeCls}`}>
+                        {badgeLabel}
+                      </span>
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div
+                        className={`text-xs font-semibold truncate line-clamp-1 ${
+                          hasActiveData ? 'text-[#0077B6] dark:text-sky-300' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                        title={line1}
+                      >
+                        {line1}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate line-clamp-1"
+                        title={line2}
+                      >
+                        {line2}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            });
+
+            const simAlerts = comp?.simRenewalAlerts ?? [];
+            return (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 items-stretch">{cards}</div>
+                {simAlerts.length > 0 && (
+                  <div className="rounded-[12px] glass-sunken p-3 border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/25 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                        <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                        <span>Notifikasi Perpanjangan SIM Driver (≤ 90 Hari)</span>
+                      </div>
+                      <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300">
+                        {simAlerts.length} Driver
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                      {simAlerts.slice(0, 6).map((sim) => {
+                        const isExpired = sim.daysRemaining < 0 || sim.statusLabel === 'Tidak Aktif';
+                        return (
+                          <button
+                            key={sim.id}
+                            type="button"
+                            onClick={() => onNavigate('driver-sim')}
+                            className="text-left rounded-xl bg-white/85 dark:bg-slate-900/70 border border-amber-200/80 dark:border-amber-800/50 px-3 py-2 hover:brightness-[0.98] transition-all flex items-center justify-between gap-2 min-w-0 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {sim.driverName} · {sim.simType}
+                              </div>
+                              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                                s/d {formatDdMmYy(sim.expiryDate)}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
+                                isExpired ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {isExpired ? 'Tidak Aktif' : `Perpanjangan · H-${sim.daysRemaining}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="glass-raised rounded-2xl p-4 space-y-2.5">
@@ -2452,14 +2751,24 @@ export function DashboardModule({
                   <span className="text-[#00A859] dark:text-emerald-400">{availableRoomCount} Ruangan</span>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <CalendarClock className="w-4 h-4 text-[#0077B6] dark:text-[#00A859]" />
-                <input
-                  type="date"
-                  aria-label="Tanggal jadwal ruang meeting"
-                  value={activeMeetingDate}
-                  onChange={(e) => onRefreshDashboard(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl glass-sunken text-xs font-mono"
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#0077B6] dark:text-[#00A859]" />
+                  <input
+                    type="date"
+                    aria-label="Tanggal jadwal ruang meeting"
+                    value={activeMeetingDate}
+                    onChange={(e) => onRefreshDashboard(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl glass-sunken text-xs font-mono"
+                  />
+                </div>
+                <MeetingRoomQrDropdown
+                  rooms={regularRooms.map((r) => ({ id: r.id, name: r.name, floor: r.floor }))}
+                  onOpenPublicBooking={(roomId) => {
+                    if (onOpenPublicMeetingBooking) {
+                      onOpenPublicMeetingBooking(roomId);
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -3010,16 +3319,55 @@ export function DashboardModule({
         ).length;
         const availableRoomCount = Math.max(0, totalRoomCount - usedRoomCount);
 
+        const pencucianTile = compliance.pencucian ?? {
+          kind: 'Pencucian' as const,
+          title: 'Pencucian',
+          vehicleLabel: '',
+          plateNumber: '',
+          dueDate: '',
+          daysRemaining: 999,
+          scheduledCount: 0,
+          statusLabel: 'Rutin',
+          targetMenu: 'vehicle-maintenance' as const,
+        };
+        const gpsTile = compliance.gps ?? {
+          kind: 'GPS' as const,
+          title: 'GPS',
+          vehicleLabel: '',
+          plateNumber: '',
+          dueDate: '',
+          daysRemaining: 999,
+          scheduledCount: 0,
+          statusLabel: 'Aktif',
+          targetMenu: 'vehicle-tax' as const,
+        };
+
+        const formatDdMmYy = (iso: string | null | undefined): string => {
+          if (!iso) return '-';
+          const parts = iso.slice(0, 10).split('-');
+          return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
+        };
+
         const complianceTiles = [
           {
             key: 'servis',
+            title: 'Servis',
             tile: compliance.servis,
             targetMenu: 'vehicle-maintenance' as const,
             icon: Wrench,
             iconCls: 'bg-[#0077B6]/15 text-[#0077B6] dark:text-sky-300',
           },
           {
+            key: 'pencucian',
+            title: 'Pencucian',
+            tile: pencucianTile,
+            targetMenu: 'vehicle-maintenance' as const,
+            icon: Droplets,
+            iconCls: 'bg-[#0EA5E9]/15 text-[#0284C7] dark:text-sky-300',
+          },
+          {
             key: 'kir',
+            title: 'Uji KIR',
             tile: compliance.kir,
             targetMenu: 'vehicle-tax' as const,
             icon: ClipboardCheck,
@@ -3027,10 +3375,27 @@ export function DashboardModule({
           },
           {
             key: 'pajak',
+            title: 'Pajak',
             tile: compliance.pajak,
             targetMenu: 'vehicle-tax' as const,
             icon: Receipt,
             iconCls: 'bg-[#0077B6]/12 text-[#0077B6] dark:text-sky-300',
+          },
+          {
+            key: 'gps',
+            title: 'GPS',
+            tile: gpsTile,
+            targetMenu: 'vehicle-tax' as const,
+            icon: Navigation,
+            iconCls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
+          },
+          {
+            key: 'sim',
+            title: 'SIM',
+            tile: gpsTile,
+            targetMenu: 'driver-sim' as const,
+            icon: CreditCard,
+            iconCls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
           },
         ] as const;
 
@@ -3038,78 +3403,160 @@ export function DashboardModule({
 
         return (
           <div className="space-y-5">
-            {/* ==================== TOP FULL-WIDTH: KARTU RAPOR KENDARAAN ==================== */}
-            <section className="glass-raised rounded-2xl p-5 space-y-4 border border-white/90 dark:border-sky-400/20">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl glass-ocean-header flex items-center justify-center shrink-0 text-white shadow-md">
-                    <Car className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-0.5">
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Rapor Kendaraan
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Pantauan jadwal pemeliharaan servis kendaraan, Uji KIR, dan jatuh tempo pajak armada operasional Mayapada Hospital Kuningan.
-                    </p>
-                  </div>
+            {/* ==================== TOP FULL-WIDTH: KARTU RAPOR KENDARAAN (6 KOLOM KOMPAK) ==================== */}
+            <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3.5 border border-white/90 dark:border-sky-400/20">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl glass-ocean-header flex items-center justify-center shrink-0 text-white shadow-sm">
+                  <Car className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    Rapor Kendaraan
+                  </h2>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {complianceTiles.map(({ key, tile, targetMenu, icon: TileIcon, iconCls }) => {
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 items-stretch">
+                {complianceTiles.map(({ key, title, tile, targetMenu, icon: TileIcon, iconCls }) => {
                   const scheduledCount = tile.scheduledCount ?? (tile.plateNumber || tile.dueDate ? 1 : 0);
                   const hasSchedule = scheduledCount > 0 && Boolean(tile.plateNumber || tile.dueDate);
                   const isOverdue = hasSchedule && (tile.daysRemaining < 0 || tile.statusLabel === 'Overdue' || tile.statusLabel === 'Terlambat');
-                  const badgeLabel = !hasSchedule
-                    ? 'Kosong'
-                    : isOverdue
-                      ? 'Terlambat'
-                      : scheduledCount > 0
-                        ? `${scheduledCount} Jadwal`
-                        : tile.statusLabel;
+
+                  let badgeLabel = 'Kosong';
+                  let badgeCls = 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300';
+                  let line1 = 'Belum ada jadwal';
+                  let line2 = 'Semua unit aman';
+                  let hasActiveData = hasSchedule;
+
+                  if (key === 'pencucian') {
+                    badgeLabel = !hasSchedule ? 'Rutin' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                    badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
+                    line1 = hasSchedule
+                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Jadwal pencucian mingguan'
+                      : 'Jadwal pencucian mingguan';
+                    line2 = hasSchedule && tile.dueDate ? formatIdShortDate(tile.dueDate) : 'Jadwal pencucian rutin';
+                    hasActiveData = true;
+                  } else if (key === 'gps') {
+                    badgeLabel = !hasSchedule ? 'Aktif' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                    badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
+                    line1 = hasSchedule
+                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Perpanjangan Aktif'
+                      : 'Perpanjangan Aktif';
+                    line2 = formatDdMmYy(tile.dueDate || getLocalIsoDate(nowTick));
+                    hasActiveData = true;
+                  } else if (key === 'sim') {
+                    const simList = compliance.simRenewalAlerts ?? [];
+                    const nearestSim = simList[0];
+                    const hasExpiredSim = simList.some((s) => s.daysRemaining < 0 || s.statusLabel === 'Tidak Aktif');
+                    badgeLabel = simList.length === 0 ? 'Aktif' : hasExpiredSim ? 'Expired' : `${simList.length} Perlu`;
+                    badgeCls = simList.length === 0
+                      ? 'bg-[#00A859]/15 text-[#00A859]'
+                      : hasExpiredSim
+                        ? 'bg-[#FF0000]/15 text-[#FF0000]'
+                        : 'bg-amber-500/20 text-amber-700 dark:text-amber-300';
+                    line1 = nearestSim
+                      ? `${nearestSim.driverName} · ${nearestSim.simType}`
+                      : 'Semua SIM aktif';
+                    line2 = nearestSim
+                      ? `s/d ${formatDdMmYy(nearestSim.expiryDate)}`
+                      : 'Monitoring H-90';
+                    hasActiveData = true;
+                  } else {
+                    badgeLabel = !hasSchedule ? 'Kosong' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
+                    badgeCls = !hasSchedule
+                      ? 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300'
+                      : isOverdue
+                        ? 'bg-[#FF0000]/15 text-[#FF0000]'
+                        : 'bg-[#00A859]/15 text-[#00A859]';
+                    line1 = hasSchedule
+                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Terjadwal'
+                      : 'Belum ada jadwal';
+                    line2 = hasSchedule && tile.dueDate ? formatIdShortDate(tile.dueDate) : 'Semua unit aman';
+                  }
+
                   return (
                     <button
                       key={key}
                       type="button"
                       onClick={() => onNavigate(targetMenu)}
-                      className="text-left rounded-[22px] glass-sunken p-3.5 border border-white/80 dark:border-slate-700/60 hover:brightness-[1.03] transition-all flex items-start gap-3 cursor-pointer"
+                      className="text-left rounded-[12px] glass-sunken p-3 border border-white/80 dark:border-slate-700/60 hover:brightness-[1.03] transition-all flex items-start gap-2.5 h-full min-w-0 cursor-pointer"
                     >
-                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCls}`}>
-                        <TileIcon className="w-4 h-4" />
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${iconCls}`}>
+                        <TileIcon className="w-3.5 h-3.5" />
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                            {tile.title}
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {title}
                           </span>
-                          <span
-                            className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap ${
-                              !hasSchedule
-                                ? 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300'
-                                : isOverdue
-                                  ? 'bg-[#FF0000]/15 text-[#FF0000]'
-                                  : 'bg-[#00A859]/15 text-[#00A859]'
-                            }`}
-                          >
+                          <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${badgeCls}`}>
                             {badgeLabel}
                           </span>
                         </div>
-                        {hasSchedule ? (
-                          <div className="text-xs font-semibold text-[#0077B6] dark:text-sky-300 truncate">
-                            {tile.vehicleLabel} {tile.plateNumber} -{' '}
-                            <span className="font-mono">{formatIdShortDate(tile.dueDate)}</span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div
+                            className={`text-xs font-semibold truncate line-clamp-1 ${
+                              hasActiveData ? 'text-[#0077B6] dark:text-sky-300' : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                            title={line1}
+                          >
+                            {line1}
                           </div>
-                        ) : (
-                          <div className="text-xs text-slate-400 dark:text-slate-500 truncate">
-                            Belum ada jadwal tercatat
+                          <div
+                            className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate line-clamp-1"
+                            title={line2}
+                          >
+                            {line2}
                           </div>
-                        )}
+                        </div>
                       </div>
                     </button>
                   );
                 })}
               </div>
+
+              {(compliance.simRenewalAlerts ?? []).length > 0 && (
+                <div className="rounded-[12px] glass-sunken p-3 border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/25 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                      <span>Notifikasi Perpanjangan SIM Driver (≤ 90 Hari)</span>
+                    </div>
+                    <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300">
+                      {compliance.simRenewalAlerts!.length} Driver
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                    {compliance.simRenewalAlerts!.slice(0, 6).map((sim) => {
+                      const isExpired = sim.daysRemaining < 0 || sim.statusLabel === 'Tidak Aktif';
+                      return (
+                        <button
+                          key={sim.id}
+                          type="button"
+                          onClick={() => onNavigate('driver-sim')}
+                          className="text-left rounded-xl bg-white/85 dark:bg-slate-900/70 border border-amber-200/80 dark:border-amber-800/50 px-3 py-2 hover:brightness-[0.98] transition-all flex items-center justify-between gap-2 min-w-0 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {sim.driverName} · {sim.simType}
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                              s/d {formatDdMmYy(sim.expiryDate)}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
+                              isExpired ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {isExpired ? 'Tidak Aktif' : `Perpanjangan · H-${sim.daysRemaining}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* ==================== BARIS 1: OPERATIONAL CHECKLIST MONITORING (3 Pill Status Shift Sejajar di Bawah) ==================== */}

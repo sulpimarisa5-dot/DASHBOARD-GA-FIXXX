@@ -11,6 +11,8 @@ interface CameraCaptureModalProps {
   title?: string;
   subtitle?: string;
   filePrefix?: string;
+  maxDimension?: number;
+  maxBytes?: number;
   onClose: () => void;
   onCapture: (photo: CompressedCameraPhoto) => void | Promise<void>;
 }
@@ -20,6 +22,8 @@ export function CameraCaptureModal({
   title = 'Ambil Foto Bukti Temuan (Kamera)',
   subtitle = 'Pengambilan bukti hanya melalui kamera langsung dengan kompresi otomatis.',
   filePrefix = 'temuan',
+  maxDimension = 1280,
+  maxBytes = 320_000,
   onClose,
   onCapture,
 }: CameraCaptureModalProps) {
@@ -107,7 +111,7 @@ export function CameraCaptureModal({
   const handleSnap = () => {
     if (!videoRef.current || !cameraReady) return;
     try {
-      const photo = compressVideoFrameToJpeg(videoRef.current, filePrefix, 1280);
+      const photo = compressVideoFrameToJpeg(videoRef.current, filePrefix, maxDimension, maxBytes);
       stopStream();
       setCaptured(photo);
     } catch (err) {
@@ -119,7 +123,7 @@ export function CameraCaptureModal({
     if (!file) return;
     setCameraError(null);
     try {
-      const photo = await compressImageFileToJpeg(file, filePrefix, 1280);
+      const photo = await compressImageFileToJpeg(file, filePrefix, maxDimension, maxBytes);
       stopStream();
       setCaptured(photo);
     } catch (err) {

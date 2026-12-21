@@ -13,6 +13,8 @@ import {
   type PermissionFlagKey,
   type RolePermissionEntry,
   type SlaRecord,
+  type VehicleMaintenanceRecord,
+  type VehicleRecord,
 } from '../types/erp';
 
 export function calculateDistance(initialOdometer: number, finalOdometer: number): number {
@@ -39,22 +41,61 @@ export function diffDaysFromDate(targetIsoDate: string, referenceDate: Date = ne
   return Math.round((target.getTime() - ref.getTime()) / (1000 * 60 * 60 * 24));
 }
 
+export function addYearsToIsoDate(isoDate: string, yearsToAdd: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((isoDate || '').trim());
+  if (!match) return '';
+  const targetYear = Number(match[1]) + yearsToAdd;
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const maxDayInMonth = new Date(targetYear, monthIndex + 1, 0).getDate();
+  const clampedDay = Math.min(day, maxDayInMonth);
+  return `${targetYear}-${String(monthIndex + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function computeDriverSimAutoStatus(
+  expiryDate: string,
+  referenceDate: Date = new Date(),
+): 'Aktif' | 'Perpanjangan' | 'Tidak Aktif' {
+  if (!expiryDate || expiryDate.trim().length < 10) return 'Aktif';
+  const days = diffDaysFromDate(expiryDate, referenceDate);
+  if (days < 0) return 'Tidak Aktif';
+  if (days <= 90) return 'Perpanjangan';
+  return 'Aktif';
+}
+
 export type MaintenanceReminderTier = 'Selesai' | 'Overdue' | '7 Hari' | '14 Hari' | '30 Hari' | 'Normal';
+
+export function isMaintenanceCompletedStatus(status: VehicleMaintenanceRecord['status']): boolean {
+  return status === 'Completed' || status === 'Sudah Servis';
+}
+
+export function isMaintenanceDueActiveStatus(status: VehicleMaintenanceRecord['status']): boolean {
+  return status === 'Jatuh Tempo / Perlu Servis';
+}
+
+export function getServiceOdometerIntervalKm(vehicleCategoryOrType: string): number {
+  return /motor/i.test(vehicleCategoryOrType || '') ? 2000 : 10000;
+}
 
 export function classifyMaintenanceReminder(
   nextServiceDate: string,
   currentOdometer: number,
   nextServiceOdometer: number,
-  status: 'Planned' | 'In Progress' | 'Completed' | 'Overdue',
+  status: VehicleMaintenanceRecord['status'],
   referenceDate: Date = new Date(),
 ): { tier: MaintenanceReminderTier; daysRemaining: number; kmRemaining: number } {
-  const daysRemaining = diffDaysFromDate(nextServiceDate, referenceDate);
+  const daysRemaining = nextServiceDate ? diffDaysFromDate(nextServiceDate, referenceDate) : 999;
   const kmRemaining = Math.round((nextServiceOdometer || 0) - (currentOdometer || 0));
 
-  if (status === 'Completed') {
+  if (isMaintenanceCompletedStatus(status)) {
     return { tier: 'Selesai', daysRemaining, kmRemaining };
   }
-  if (status === 'Overdue' || daysRemaining < 0 || (nextServiceOdometer > 0 && kmRemaining <= 0)) {
+  if (
+    status === 'Overdue' ||
+    isMaintenanceDueActiveStatus(status) ||
+    daysRemaining < 0 ||
+    (nextServiceOdometer > 0 && kmRemaining <= 0)
+  ) {
     return { tier: 'Overdue', daysRemaining, kmRemaining };
   }
   if (daysRemaining <= 7 || (nextServiceOdometer > 0 && kmRemaining <= 500)) {
@@ -67,6 +108,164 @@ export function classifyMaintenanceReminder(
     return { tier: '30 Hari', daysRemaining, kmRemaining };
   }
   return { tier: 'Normal', daysRemaining, kmRemaining };
+}
+
+export interface ChecklistOdometerAutomationResult {
+  action: 'created' | 'updated' | 'none';
+  updatedVehicle: VehicleRecord;
+  updatedRecords: VehicleMaintenanceRecord[];
+  activeRecord: VehicleMaintenanceRecord | null;
+  intervalKm: number;
+  targetOdo: number;
+}
+
+export function applyChecklistOdometerServiceAutomation(params: {
+  vehicle: VehicleRecord;
+  maintenanceRecords: VehicleMaintenanceRecord[];
+  odometerTerbaru: number;
+  checklistDate: string;
+  generateId: () => string;
+}): ChecklistOdometerAutomationResult {
+  const { vehicle, maintenanceRecords, odometerTerbaru, checklistDate, generateId } = params;
+  const cleanOdo = Number.isFinite(odometerTerbaru) && odometerTerbaru > 0 ? Math.round(odometerTerbaru) : 0;
+  const intervalKm = getServiceOdometerIntervalKm(vehicle.vehicleType);
+  const baselineOdo =
+    typeof vehicle.lastServiceOdometer === 'number'
+      ? vehicle.lastServiceOdometer
+      : vehicle.currentOdometer || 0;
+  const targetOdo =
+    typeof vehicle.targetServiceOdometer === 'number' && vehicle.targetServiceOdometer > baselineOdo
+      ? vehicle.targetServiceOdometer
+      : baselineOdo + intervalKm;
+
+  const updatedVehicle: VehicleRecord = {
+    ...vehicle,
+    currentOdometer: cleanOdo > 0 ? Math.max(vehicle.currentOdometer || 0, cleanOdo) : vehicle.currentOdometer,
+    lastServiceOdometer: baselineOdo,
+    targetServiceOdometer: targetOdo,
+    lastChecklistDate: checklistDate,
+  };
+
+  if (cleanOdo <= 0) {
+    return {
+      action: 'none',
+      updatedVehicle,
+      updatedRecords: maintenanceRecords,
+      activeRecord: null,
+      intervalKm,
+      targetOdo,
+    };
+  }
+
+  const normalizedPlate = (vehicle.plateNumber || '').trim().toUpperCase();
+  const activeIdx = maintenanceRecords.findIndex(
+    (r) =>
+      isMaintenanceDueActiveStatus(r.status) &&
+      (r.vehicleId === vehicle.id || (normalizedPlate && r.plateNumber.trim().toUpperCase() === normalizedPlate)),
+  );
+
+  const reachedTarget = cleanOdo >= targetOdo || cleanOdo - baselineOdo >= intervalKm;
+
+  // 3. JIKA SUDAH ADA record aktif "Jatuh Tempo / Perlu Servis":
+  // Jangan buat baris baru; update KM Saat Ini & tanggal ceklist terakhir, pertahankan status & target siklus sampai Admin reset "Sudah Servis".
+  if (activeIdx >= 0) {
+    const existing = maintenanceRecords[activeIdx];
+    const updatedRow: VehicleMaintenanceRecord = {
+      ...existing,
+      odometer: cleanOdo,
+      lastChecklistDate: checklistDate,
+      status: 'Jatuh Tempo / Perlu Servis',
+    };
+    const nextRecords = [...maintenanceRecords];
+    nextRecords[activeIdx] = updatedRow;
+    return {
+      action: 'updated',
+      updatedVehicle,
+      updatedRecords: nextRecords,
+      activeRecord: updatedRow,
+      intervalKm,
+      targetOdo: existing.nextServiceOdometer || targetOdo,
+    };
+  }
+
+  // 2. JIKA BELUM ADA record aktif "Jatuh Tempo / Perlu Servis" DAN odometerTerbaru >= targetOdo:
+  // Buat 1 baris baru dengan status "Jatuh Tempo / Perlu Servis", KM Saat Ini = odometerTerbaru,
+  // Tgl Terdeteksi = checklistDate, dan Target Odo Berikutnya = odometerTerbaru + intervalKm.
+  if (reachedTarget) {
+    const nextTargetOdo = cleanOdo + intervalKm;
+    const year = (checklistDate || '').slice(0, 4) || String(new Date().getFullYear());
+    const maintenanceCode = `SRV-${year}-${String(maintenanceRecords.length + 1).padStart(3, '0')}`;
+    const newRow: VehicleMaintenanceRecord = {
+      id: generateId(),
+      maintenanceCode,
+      serviceCategory: 'Jadwal',
+      vehicleId: vehicle.id,
+      vehicleCode: vehicle.vehicleCode,
+      vehicleName: vehicle.name,
+      plateNumber: vehicle.plateNumber,
+      serviceType: `Service Rutin Otomatis (+${intervalKm.toLocaleString('id-ID')} KM)`,
+      serviceDate: checklistDate,
+      lastChecklistDate: checklistDate,
+      odometer: cleanOdo,
+      workshop: '',
+      serviceCost: 0,
+      nextServiceDate: checklistDate,
+      nextServiceOdometer: nextTargetOdo,
+      status: 'Jatuh Tempo / Perlu Servis',
+      autoTriggeredByChecklist: true,
+      invoiceRef: '',
+      notes: `Terdeteksi otomatis dari ceklist odometer ${cleanOdo.toLocaleString('id-ID')} km (Target: ${targetOdo.toLocaleString('id-ID')} km).`,
+    };
+    return {
+      action: 'created',
+      updatedVehicle,
+      updatedRecords: [newRow, ...maintenanceRecords],
+      activeRecord: newRow,
+      intervalKm,
+      targetOdo: nextTargetOdo,
+    };
+  }
+
+  return {
+    action: 'none',
+    updatedVehicle,
+    updatedRecords: maintenanceRecords,
+    activeRecord: null,
+    intervalKm,
+    targetOdo,
+  };
+}
+
+export function completeVehicleServiceCycle(params: {
+  vehicle?: VehicleRecord;
+  record: VehicleMaintenanceRecord;
+  realizedOdometer?: number;
+}): { updatedVehicle?: VehicleRecord; updatedRecord: VehicleMaintenanceRecord } {
+  const { vehicle, record, realizedOdometer } = params;
+  const intervalKm = getServiceOdometerIntervalKm(vehicle?.vehicleType || record.vehicleName || '');
+  const settledOdo =
+    typeof realizedOdometer === 'number' && realizedOdometer > 0
+      ? Math.round(realizedOdometer)
+      : Math.max(record.odometer || 0, vehicle?.currentOdometer || 0);
+  const nextTargetOdo = settledOdo + intervalKm;
+
+  const updatedRecord: VehicleMaintenanceRecord = {
+    ...record,
+    odometer: settledOdo,
+    nextServiceOdometer: nextTargetOdo,
+    status: 'Sudah Servis',
+  };
+
+  const updatedVehicle: VehicleRecord | undefined = vehicle
+    ? {
+        ...vehicle,
+        currentOdometer: Math.max(vehicle.currentOdometer || 0, settledOdo),
+        lastServiceOdometer: settledOdo,
+        targetServiceOdometer: nextTargetOdo,
+      }
+    : undefined;
+
+  return { updatedVehicle, updatedRecord };
 }
 
 export type TaxReminderTier =
@@ -349,6 +548,7 @@ export function getDefaultPermissionForRoleModule(
     'parking-revenue',
     'fleet',
     'fleet-usage',
+    'fleet-log',
     'driver-sim',
     'vehicle-maintenance',
     'vehicle-tax',
@@ -410,7 +610,7 @@ export function syncDerivedModulePermissions(
   };
 
   map.set('dashboard', combineOr('dashboard', DASHBOARD_MATRIX_KEYS));
-  map.set('perizinan', combineOr('perizinan', ['vehicle-tax', 'perizinan-outsource', 'perizinan-tenant']));
+  map.set('perizinan', combineOr('perizinan', ['vehicle-tax', 'driver-sim', 'perizinan-outsource', 'perizinan-tenant']));
   const slaEntry = map.get('sla');
   if (slaEntry) {
     map.set(
@@ -421,7 +621,7 @@ export function syncDerivedModulePermissions(
       }),
     );
   }
-  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'driver-sim']));
+  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log']));
 
   return Array.from(map.values());
 }

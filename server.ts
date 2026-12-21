@@ -29,6 +29,7 @@ import {
 import { getDb } from './server/db';
 import { erpCoreRouter } from './server/routes/erpCoreRoutes';
 import { erpOpsRouter } from './server/routes/erpOpsRoutes';
+import { gaAiRouter } from './server/routes/gaAiRoutes';
 
 dotenv.config();
 
@@ -116,6 +117,7 @@ async function startServer() {
   // GA Operations Center ERP API (Relational SQLite + RBAC)
   app.use('/api/erp', erpCoreRouter);
   app.use('/api/erp', erpOpsRouter);
+  app.use('/api/ga-ai', gaAiRouter);
 
   // Public summary for Portal FMSGA landing screen
   app.get('/api/portal/public-summary', (_req, res) => {

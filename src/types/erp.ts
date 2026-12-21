@@ -65,7 +65,7 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
       { key: 'fleet', label: 'Ceklist Kendaraan Operasional' },
       { key: 'vehicle-maintenance', label: 'Perawatan Kendaraan' },
       { key: 'fleet-usage', label: 'Rekap Pemakaian Kendaraan' },
-      { key: 'driver-sim', label: 'SIM' },
+      { key: 'fleet-log', label: 'Log Kendaraan' },
     ],
   },
   {
@@ -104,6 +104,7 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
     label: 'Perizinan',
     children: [
       { key: 'vehicle-tax', label: 'Perizinan Kendaraan' },
+      { key: 'driver-sim', label: 'SIM Driver' },
       { key: 'perizinan-outsource', label: 'Perizinan Outsource' },
       { key: 'perizinan-tenant', label: 'Perizinan Tenant' },
     ],
@@ -191,6 +192,7 @@ export type ErpMenuId =
   | 'access-cards'
   | 'fleet'
   | 'fleet-usage'
+  | 'fleet-log'
   | 'driver-sim'
   | 'parking-revenue'
   | 'vehicle-maintenance'
@@ -317,7 +319,12 @@ export const GA_DIVISION_CATALOG: Array<{
   },
   {
     division: 'Cleaning Service',
-    subDivisions: ['Kebersihan & Sweeping'],
+    subDivisions: [
+      'Kebersihan & Sweeping',
+      'Ceklist Pembersihan Kulkas',
+      'Ceklist Pembersihan Wastafel Sputum',
+      'Ceklist Pembersihan Dispenser',
+    ],
   },
   {
     division: 'Linen & Laundry',
@@ -333,9 +340,6 @@ export const GA_DIVISION_CATALOG: Array<{
       'Kebersihan Kendaraan Operasional',
       'Kebersihan Periodik',
       'Coating & Kristal Periodik',
-      'Ceklist Pembersihan Kulkas',
-      'Ceklist Pembersihan Wastafel Sputum',
-      'Ceklist Pembersihan Dispenser',
       'Laporan Logistik',
       'Sabun & Sanitizer',
       'Tisu',
@@ -583,6 +587,9 @@ export interface VehicleRecord {
   departmentName: string;
   fuelType: string;
   currentOdometer: number;
+  lastServiceOdometer?: number;
+  targetServiceOdometer?: number;
+  lastChecklistDate?: string;
   status: 'Available' | 'In Use' | 'Maintenance' | 'Unavailable';
   taxDueDate: string;
   serviceDueDate: string;
@@ -618,19 +625,34 @@ export interface VehicleUsageRecord {
 export interface VehicleMaintenanceRecord {
   id: string;
   maintenanceCode: string;
+  serviceCategory?: 'Jadwal' | 'Dahis';
   vehicleId: string;
   vehicleCode: string;
   vehicleName: string;
   plateNumber: string;
   serviceType: string;
   serviceDate: string;
+  lastChecklistDate?: string;
   odometer: number;
   workshop: string;
   serviceCost: number;
   nextServiceDate: string;
   nextServiceOdometer: number;
-  status: 'Planned' | 'In Progress' | 'Completed' | 'Overdue';
+  status:
+    | 'Planned'
+    | 'In Progress'
+    | 'Completed'
+    | 'Overdue'
+    | 'Jatuh Tempo / Perlu Servis'
+    | 'Sudah Servis';
+  autoTriggeredByChecklist?: boolean;
   invoiceRef: string;
+  evidenceFileName?: string;
+  evidenceMimeType?: string;
+  evidenceDataUrl?: string;
+  evidenceCompression?: 'gzip' | 'jpeg' | 'raw';
+  evidenceOriginalBytes?: number;
+  evidenceCompressedBytes?: number;
   notes: string;
 }
 
@@ -648,8 +670,30 @@ export interface VehicleTaxRecord {
   paymentStatus: 'Belum Bayar' | 'Diproses' | 'Lunas';
   paymentDate: string | null;
   paymentEvidence: string;
+  paymentEvidenceAttachments?: Array<{
+    fileName: string;
+    mimeType: string;
+    dataUrl: string;
+    compression?: 'gzip' | 'jpeg' | 'raw';
+    originalBytes?: number;
+    compressedBytes?: number;
+  }>;
   pic: string;
   notes: string;
+}
+
+export interface VehicleWashRealizationPhoto {
+  dataUrl: string;
+  fileName: string;
+  sizeBytes?: number;
+}
+
+export interface VehicleWashRealizationData {
+  driverName: string;
+  photos: Record<string, VehicleWashRealizationPhoto>;
+  officerName: string;
+  officerSignatureData: string;
+  updatedAt: string;
 }
 
 export interface VehicleWashScheduleRecord {
@@ -665,6 +709,7 @@ export interface VehicleWashScheduleRecord {
   pic: string;
   status: 'Terjadwal' | 'Selesai' | 'Belum Terlaksana' | 'Tidak Sesuai';
   notes: string;
+  realization?: VehicleWashRealizationData;
 }
 
 export interface VehicleCardUsageRecord {
@@ -683,9 +728,13 @@ export interface VehicleCardUsageRecord {
   locations?: string[];
   purpose: string;
   fuelLiters: number;
+  fuelCost?: number;
+  fuelType?: string;
   amount: number;
   initialBalance?: number;
+  topUp?: number;
   balanceAfter: number;
+  tollEntries?: Array<{ location: string; amount: number }>;
   portal?: string;
   status: 'Selesai' | 'Belum Terlaksana' | 'Tidak Sesuai';
   notes: string;
@@ -711,7 +760,7 @@ export interface DriverSimRecord {
   expiryDate: string;
   phone: string;
   assignedVehicle: string;
-  status: 'Aktif' | 'Proses Perpanjangan' | 'Kadaluarsa';
+  status: 'Aktif' | 'Perpanjangan' | 'Tidak Aktif' | 'Proses Perpanjangan' | 'Kadaluarsa';
   notes: string;
   photos?: MortuaryDocumentationPhoto[];
   createdAt: string;
@@ -1010,7 +1059,7 @@ export interface DashboardAccessRules {
 
 export interface FleetComplianceAlertItem {
   id: string;
-  kind: 'Servis' | 'KIR' | 'Pajak';
+  kind: 'Servis' | 'Pencucian' | 'KIR' | 'Pajak' | 'GPS';
   vehicleCode: string;
   vehicleName: string;
   plateNumber: string;
@@ -1022,7 +1071,7 @@ export interface FleetComplianceAlertItem {
 }
 
 export interface FleetComplianceTileSummary {
-  kind: 'Servis' | 'KIR' | 'Pajak';
+  kind: 'Servis' | 'Pencucian' | 'KIR' | 'Pajak' | 'GPS';
   title: string;
   vehicleLabel: string;
   plateNumber: string;
@@ -1124,6 +1173,16 @@ export interface BudgetMonitoringDivisionRow {
   utilizationRate: number;
 }
 
+export interface SimRenewalAlertItem {
+  id: string;
+  driverName: string;
+  simType: DriverSimType;
+  simNumber: string;
+  expiryDate: string;
+  daysRemaining: number;
+  statusLabel: 'Perpanjangan' | 'Tidak Aktif';
+}
+
 export interface ErpDashboardSummary {
   kpis: {
     totalAssets: number;
@@ -1177,8 +1236,11 @@ export interface ErpDashboardSummary {
     fleetAlerts: FleetComplianceAlertItem[];
     fleetComplianceSummary?: {
       servis: FleetComplianceTileSummary;
+      pencucian?: FleetComplianceTileSummary;
       kir: FleetComplianceTileSummary;
       pajak: FleetComplianceTileSummary;
+      gps?: FleetComplianceTileSummary;
+      simRenewalAlerts?: SimRenewalAlertItem[];
     };
     fleetDailyStatus?: DashboardFleetDailyChecklistSummary;
   };
@@ -1414,6 +1476,7 @@ export interface FleetOperationalLogRecord {
   igdParaf: string;
   picName: string;
   signatureData: string;
+  odometer?: number;
   notes: string;
   photoAttachments?: Array<{ attachmentId: string; fileName: string }>;
   updatedAt: string;
@@ -1428,6 +1491,14 @@ export interface HygieneMonthlyCleaningRecord {
   cleanDate: string;
   officerName: string;
   signatureData: string;
+  csOfficerName?: string;
+  csSignatureData?: string;
+  hkOfficerName?: string;
+  hkSignatureData?: string;
+  photoDataUrl?: string;
+  photoFileName?: string;
+  monthIndex?: number;
+  recordYear?: string;
   notes: string;
   createdAt: string;
 }

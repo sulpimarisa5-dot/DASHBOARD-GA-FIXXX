@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyChecklistOdometerServiceAutomation,
   applyPermissionToggle,
   calculateAuditSummary,
   calculateDistance,
@@ -11,6 +12,7 @@ import {
   canUseChecklistInputMode,
   classifyMaintenanceReminder,
   classifyTaxReminder,
+  completeVehicleServiceCycle,
   deriveSlaStatus,
   filterActiveFacilityTours,
   filterActiveWorkPrograms,
@@ -24,6 +26,7 @@ import {
   getMonthTurnoverInfo,
   getOperationalPendingShiftReminders,
   getPendingShiftReminders,
+  getServiceOdometerIntervalKm,
   getTransportationShiftBadgeState,
   getTransportationShiftPhase,
   getVehicleHygieneShiftStatus,
@@ -833,6 +836,114 @@ test('buildChecklistExportPivotRows combines P/S/M shifts into 3 separate shift 
   assert.ok(lampRow.drivers.includes('P: Budi'));
 });
 
+test('applyChecklistOdometerServiceAutomation prevents duplicate rows and resets only after Sudah Servis', () => {
+  assert.equal(getServiceOdometerIntervalKm('Mobil'), 10000);
+  assert.equal(getServiceOdometerIntervalKm('Ambulance'), 10000);
+  assert.equal(getServiceOdometerIntervalKm('Motor'), 2000);
 
+  let seq = 1;
+  const baseVehicle = {
+    id: 'veh-1',
+    vehicleCode: 'VH-001',
+    name: 'Fortuner',
+    plateNumber: 'B 1362 CJC',
+    brand: 'Toyota',
+    model: 'Fortuner VRZ',
+    vehicleType: 'Mobil',
+    year: 2023,
+    driver: 'Dedi',
+    departmentId: 'dept-drv',
+    departmentName: 'Driver & Transport',
+    fuelType: 'Solar Dex',
+    currentOdometer: 28450,
+    lastServiceOdometer: 28450,
+    targetServiceOdometer: 38450,
+    status: 'Available' as const,
+    taxDueDate: '',
+    serviceDueDate: '',
+    insurance: 'All Risk',
+    notes: '',
+  };
 
+  // 1. Below target (35.000 < 38.450): no due record created
+  const step1 = applyChecklistOdometerServiceAutomation({
+    vehicle: baseVehicle,
+    maintenanceRecords: [],
+    odometerTerbaru: 35000,
+    checklistDate: '2026-12-15',
+    generateId: () => `vm-${seq++}`,
+  });
+  assert.equal(step1.action, 'none');
+  assert.equal(step1.updatedRecords.length, 0);
+  assert.equal(step1.updatedVehicle.currentOdometer, 35000);
 
+  // 2. Reaches/exceeds target (38.600 >= 38.450): creates 1 active row "Jatuh Tempo / Perlu Servis"
+  const step2 = applyChecklistOdometerServiceAutomation({
+    vehicle: step1.updatedVehicle,
+    maintenanceRecords: step1.updatedRecords,
+    odometerTerbaru: 38600,
+    checklistDate: '2026-12-16',
+    generateId: () => `vm-${seq++}`,
+  });
+  assert.equal(step2.action, 'created');
+  assert.equal(step2.updatedRecords.length, 1);
+  assert.equal(step2.updatedRecords[0].status, 'Jatuh Tempo / Perlu Servis');
+  assert.equal(step2.updatedRecords[0].odometer, 38600);
+  assert.equal(step2.updatedRecords[0].serviceDate, '2026-12-16');
+  assert.equal(step2.updatedRecords[0].nextServiceOdometer, 48600);
+
+  // 3. Subsequent checklist while NOT yet serviced (39.120): NO new row, updates KM Saat Ini & lastChecklistDate
+  const step3 = applyChecklistOdometerServiceAutomation({
+    vehicle: step2.updatedVehicle,
+    maintenanceRecords: step2.updatedRecords,
+    odometerTerbaru: 39120,
+    checklistDate: '2026-12-17',
+    generateId: () => `vm-${seq++}`,
+  });
+  assert.equal(step3.action, 'updated');
+  assert.equal(step3.updatedRecords.length, 1);
+  assert.equal(step3.updatedRecords[0].status, 'Jatuh Tempo / Perlu Servis');
+  assert.equal(step3.updatedRecords[0].odometer, 39120);
+  assert.equal(step3.updatedRecords[0].lastChecklistDate, '2026-12-17');
+  assert.equal(step3.updatedRecords[0].nextServiceOdometer, 48600);
+
+  // 4. Admin marks "Sudah Servis": resets cycle (+10.000 KM from 39.120 = 49.120)
+  const completed = completeVehicleServiceCycle({
+    vehicle: step3.updatedVehicle,
+    record: step3.updatedRecords[0],
+  });
+  assert.equal(completed.updatedRecord.status, 'Sudah Servis');
+  assert.equal(completed.updatedRecord.nextServiceOdometer, 49120);
+  assert.equal(completed.updatedVehicle?.lastServiceOdometer, 39120);
+  assert.equal(completed.updatedVehicle?.targetServiceOdometer, 49120);
+
+  // 5. Next checklist at 42.000 KM (< 49.120): safe, no new due row
+  const step5 = applyChecklistOdometerServiceAutomation({
+    vehicle: completed.updatedVehicle!,
+    maintenanceRecords: [completed.updatedRecord],
+    odometerTerbaru: 42000,
+    checklistDate: '2026-12-18',
+    generateId: () => `vm-${seq++}`,
+  });
+  assert.equal(step5.action, 'none');
+  assert.equal(step5.updatedRecords.length, 1);
+
+  // 6. Motor threshold (+2.000 KM)
+  const motorRes = applyChecklistOdometerServiceAutomation({
+    vehicle: {
+      ...baseVehicle,
+      id: 'veh-7',
+      vehicleType: 'Motor',
+      plateNumber: 'B 4368 SPT',
+      currentOdometer: 14200,
+      lastServiceOdometer: 14200,
+      targetServiceOdometer: 16200,
+    },
+    maintenanceRecords: [],
+    odometerTerbaru: 16250,
+    checklistDate: '2026-12-18',
+    generateId: () => `vm-${seq++}`,
+  });
+  assert.equal(motorRes.action, 'created');
+  assert.equal(motorRes.updatedRecords[0].nextServiceOdometer, 18250);
+});

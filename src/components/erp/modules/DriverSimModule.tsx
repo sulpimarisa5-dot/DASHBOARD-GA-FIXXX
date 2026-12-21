@@ -2,11 +2,13 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Clock,
   CreditCard,
   Download,
   Edit3,
   Eye,
   ImagePlus,
+  Lock,
   Plus,
   Search,
   Trash2,
@@ -21,7 +23,12 @@ import type {
   RolePermissionEntry,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
-import { diffDaysFromDate, hasModulePermission } from '../../../utils/erpLogic';
+import {
+  addYearsToIsoDate,
+  computeDriverSimAutoStatus,
+  diffDaysFromDate,
+  hasGranularModulePermission,
+} from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { CameraCaptureModal } from '../CameraCaptureModal';
@@ -31,6 +38,9 @@ interface DriverSimModuleProps {
   roleCode: ErpRoleCode;
   permissions: RolePermissionEntry[];
   userName: string;
+  embedded?: boolean;
+  openCreateTrigger?: number;
+  onRecordsCountChange?: (count: number) => void;
   onChecklistChanged?: () => void | Promise<void>;
 }
 
@@ -53,17 +63,33 @@ function getTodayIso(): string {
 }
 
 function classifySimExpiry(expiryDate: string): {
-  label: string;
+  statusLabel: 'Aktif' | 'Perpanjangan' | 'Tidak Aktif';
+  detailLabel: string;
   days: number;
   tone: 'overdue' | 'warning' | 'ok' | 'none';
 } {
-  if (!expiryDate) return { label: 'Belum diatur', days: 999, tone: 'none' };
+  if (!expiryDate) {
+    return { statusLabel: 'Aktif', detailLabel: 'Belum diatur', days: 999, tone: 'none' };
+  }
   const days = diffDaysFromDate(expiryDate);
-  if (days < 0) return { label: `Kadaluarsa (${Math.abs(days)} hari)`, days, tone: 'overdue' };
-  if (days <= 7) return { label: `H-${days} (Kritis)`, days, tone: 'overdue' };
-  if (days <= 30) return { label: `H-${days} (Segera Perpanjang)`, days, tone: 'warning' };
-  if (days <= 90) return { label: `H-${days}`, days, tone: 'warning' };
-  return { label: `Aktif (${days} hari)`, days, tone: 'ok' };
+  const statusLabel = computeDriverSimAutoStatus(expiryDate);
+  if (days < 0) {
+    return {
+      statusLabel,
+      detailLabel: `Habis ${Math.abs(days)} hari lalu`,
+      days,
+      tone: 'overdue',
+    };
+  }
+  if (days <= 90) {
+    return {
+      statusLabel,
+      detailLabel: days === 0 ? 'Habis Hari Ini' : `H-${days} Perpanjangan`,
+      days,
+      tone: days <= 14 ? 'overdue' : 'warning',
+    };
+  }
+  return { statusLabel, detailLabel: `${days} hari tersisa`, days, tone: 'ok' };
 }
 
 export function DriverSimModule({
@@ -71,11 +97,16 @@ export function DriverSimModule({
   roleCode,
   permissions,
   userName,
+  embedded = false,
+  openCreateTrigger = 0,
+  onRecordsCountChange,
   onChecklistChanged,
 }: DriverSimModuleProps) {
   const [records, setRecords] = useState<DriverSimRecord[]>([]);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'ALL' | DriverSimType>('ALL');
+  const [exportScope, setExportScope] = useState<'ALL' | 'YEAR'>('ALL');
+  const [exportYear, setExportYear] = useState<string>(() => String(new Date().getFullYear()));
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -84,9 +115,7 @@ export function DriverSimModule({
   const [simNumber, setSimNumber] = useState('');
   const [simType, setSimType] = useState<DriverSimType>('SIM A');
   const [issueDate, setIssueDate] = useState(() => getTodayIso());
-  const [expiryDate, setExpiryDate] = useState(() => getTodayIso());
   const [phone, setPhone] = useState('');
-  const [status, setStatus] = useState<DriverSimRecord['status']>('Aktif');
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   const [compressing, setCompressing] = useState(false);
@@ -94,51 +123,66 @@ export function DriverSimModule({
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const lastCreateTriggerRef = useRef(openCreateTrigger);
+
+  const computedExpiryDate = useMemo(
+    () => (issueDate ? addYearsToIsoDate(issueDate, 5) : ''),
+    [issueDate],
+  );
+
+  const computedAutoStatus = useMemo(
+    () => computeDriverSimAutoStatus(computedExpiryDate),
+    [computedExpiryDate],
+  );
 
   const canCreate =
-    hasModulePermission(roleCode, permissions, 'driver-sim', 'create') ||
-    hasModulePermission(roleCode, permissions, 'fleet', 'create');
+    hasGranularModulePermission(roleCode, permissions, 'driver-sim', 'create', 'perizinan') ||
+    hasGranularModulePermission(roleCode, permissions, 'vehicle-tax', 'create', 'perizinan');
   const canEdit =
-    hasModulePermission(roleCode, permissions, 'driver-sim', 'edit') ||
-    hasModulePermission(roleCode, permissions, 'fleet', 'edit');
+    hasGranularModulePermission(roleCode, permissions, 'driver-sim', 'edit', 'perizinan') ||
+    hasGranularModulePermission(roleCode, permissions, 'vehicle-tax', 'edit', 'perizinan');
 
   const load = useCallback(async () => {
     try {
       const simRes = await erpApi.getDriverSims(token);
       setRecords(simRes.records);
+      onRecordsCountChange?.(simRes.records.length);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat data SIM pengemudi.');
+      setError(err instanceof Error ? err.message : 'Gagal memuat data SIM driver.');
     }
-  }, [token]);
+  }, [token, onRecordsCountChange]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const openCreateModal = () => {
+  const openCreateModal = useCallback(() => {
     setEditingId(null);
     setDriverName('');
     setSimNumber('');
     setSimType('SIM A');
     setIssueDate(getTodayIso());
-    setExpiryDate(getTodayIso());
     setPhone('');
-    setStatus('Aktif');
     setNotes('');
     setPhotos([]);
     setError(null);
     setModalOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (openCreateTrigger > lastCreateTriggerRef.current) {
+      lastCreateTriggerRef.current = openCreateTrigger;
+      openCreateModal();
+    }
+  }, [openCreateTrigger, openCreateModal]);
 
   const openEditModal = (rec: DriverSimRecord) => {
     setEditingId(rec.id);
     setDriverName(rec.driverName);
     setSimNumber(rec.simNumber);
     setSimType(rec.simType);
-    setIssueDate(rec.issueDate);
-    setExpiryDate(rec.expiryDate);
+    setIssueDate(rec.issueDate || getTodayIso());
     setPhone(rec.phone);
-    setStatus(rec.status);
     setNotes(rec.notes);
     setPhotos(rec.photos ?? []);
     setError(null);
@@ -189,10 +233,10 @@ export function DriverSimModule({
       simNumber: simNumber.trim(),
       simType,
       issueDate,
-      expiryDate,
+      expiryDate: computedExpiryDate,
       phone: phone.trim(),
       assignedVehicle: '',
-      status,
+      status: computedAutoStatus,
       notes: notes.trim(),
       photos,
     };
@@ -206,7 +250,7 @@ export function DriverSimModule({
       await load();
       await onChecklistChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan data SIM pengemudi.');
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data SIM driver.');
     }
   };
 
@@ -229,68 +273,87 @@ export function DriverSimModule({
       return (
         r.driverName.toLowerCase().includes(q) ||
         r.simNumber.toLowerCase().includes(q) ||
-        r.simCode.toLowerCase().includes(q)
+        r.simCode.toLowerCase().includes(q) ||
+        r.phone.toLowerCase().includes(q)
       );
     });
   }, [records, search, filterType]);
 
-  const activeCount = records.filter((r) => classifySimExpiry(r.expiryDate).days > 30).length;
-  const expiringSoonCount = records.filter((r) => {
-    const d = classifySimExpiry(r.expiryDate).days;
-    return d >= 0 && d <= 30;
-  }).length;
-  const expiredCount = records.filter((r) => classifySimExpiry(r.expiryDate).days < 0).length;
+  const activeCount = records.filter((r) => classifySimExpiry(r.expiryDate).statusLabel === 'Aktif').length;
+  const renewalCount = records.filter((r) => classifySimExpiry(r.expiryDate).statusLabel === 'Perpanjangan').length;
+  const inactiveCount = records.filter((r) => classifySimExpiry(r.expiryDate).statusLabel === 'Tidak Aktif').length;
+
+  const availableExportYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    for (const r of records) {
+      const y1 = (r.issueDate || '').slice(0, 4);
+      const y2 = (r.expiryDate || '').slice(0, 4);
+      if (/^\d{4}$/.test(y1)) years.add(y1);
+      if (/^\d{4}$/.test(y2)) years.add(y2);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [records]);
+
+  const handleExportExcel = () => {
+    const rowsToExport =
+      exportScope === 'YEAR'
+        ? filteredRecords.filter(
+            (r) =>
+              (r.issueDate || '').startsWith(exportYear) ||
+              (r.expiryDate || '').startsWith(exportYear),
+          )
+        : filteredRecords;
+
+    exportRowsToExcel(
+      exportScope === 'YEAR' ? `Database-SIM-Driver-${exportYear}` : 'Database-SIM-Driver-MHKN',
+      'Database SIM Driver Operasional',
+      ['Nama Driver', 'No Hp', 'Nomor SIM', 'Golongan SIM', 'Tanggal Terbit', 'Berlaku Hingga', 'Status', 'Catatan'],
+      rowsToExport.map((r) => {
+        const exp = classifySimExpiry(r.expiryDate);
+        return {
+          'Nama Driver': r.driverName,
+          'No Hp': r.phone,
+          'Nomor SIM': r.simNumber,
+          'Golongan SIM': r.simType,
+          'Tanggal Terbit': r.issueDate,
+          'Berlaku Hingga': r.expiryDate,
+          Status: exp.statusLabel,
+          Catatan: r.notes,
+        };
+      }),
+      {
+        periodLabel: exportScope === 'YEAR' ? `Tahun ${exportYear}` : 'Semua Riwayat',
+        generatedBy: userName,
+      },
+    );
+  };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">
-            Manajemen SIM Pengemudi (Driver &amp; Transport)
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Database Surat Izin Mengemudi (SIM A / B1 / B2 / C) pengemudi operasional dengan pengingat otomatis masa berlaku.
-          </p>
+    <div className="space-y-4">
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">
+              Manajemen SIM Driver (Perizinan Kendaraan)
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Database Surat Izin Mengemudi (SIM A / B1 / B2 / C) driver operasional dengan pengingat otomatis masa berlaku (+5 tahun, notifikasi H-90).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreate && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Data SIM Driver
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportRowsToExcel(
-                'Database-SIM-Driver-MHKN',
-                'Database SIM Pengemudi Operasional',
-                ['Kode', 'Nama Driver', 'No. Telepon', 'Nomor SIM', 'Golongan SIM', 'Tanggal Terbit', 'Masa Berlaku', 'Status', 'Catatan'],
-                filteredRecords.map((r) => ({
-                  Kode: r.simCode,
-                  'Nama Driver': r.driverName,
-                  'No. Telepon': r.phone,
-                  'Nomor SIM': r.simNumber,
-                  'Golongan SIM': r.simType,
-                  'Tanggal Terbit': r.issueDate,
-                  'Masa Berlaku': r.expiryDate,
-                  Status: r.status,
-                  Catatan: r.notes,
-                })),
-                { generatedBy: userName },
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Excel
-          </button>
-          {canCreate && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tambah Data SIM
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-xl glass-raised border border-red-300/80 text-xs text-red-700 dark:text-red-300">
@@ -307,21 +370,21 @@ export function DriverSimModule({
           </div>
         </div>
         <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">SIM Aktif (&gt; 30 Hari)</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Aktif (&gt; 90 Hari)</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
             {activeCount}
           </div>
         </div>
         <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Akan Habis (≤ 30 Hari)</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Perpanjangan (≤ 90 Hari)</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
-            {expiringSoonCount}
+            {renewalCount}
           </div>
         </div>
         <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">SIM Kadaluarsa</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Tidak Aktif (Habis)</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
-            {expiredCount}
+            {inactiveCount}
           </div>
         </div>
       </div>
@@ -334,11 +397,11 @@ export function DriverSimModule({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama pengemudi, nomor SIM, atau kode..."
+            placeholder="Cari nama driver, No Hp, atau nomor SIM..."
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs"
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Filter golongan SIM"
             value={filterType}
@@ -352,6 +415,37 @@ export function DriverSimModule({
               </option>
             ))}
           </select>
+          <select
+            aria-label="Periode export SIM"
+            value={exportScope}
+            onChange={(e) => setExportScope(e.target.value as 'ALL' | 'YEAR')}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs font-medium"
+          >
+            <option value="ALL">Export: Semua</option>
+            <option value="YEAR">Export: Pertahun</option>
+          </select>
+          {exportScope === 'YEAR' && (
+            <select
+              aria-label="Pilih tahun export SIM"
+              value={exportYear}
+              onChange={(e) => setExportYear(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900 text-xs font-mono font-semibold"
+            >
+              {availableExportYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03]"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Excel
+          </button>
         </div>
       </div>
 
@@ -360,10 +454,9 @@ export function DriverSimModule({
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
             <tr>
-              <th className="px-4 py-3 font-semibold">Kode</th>
-              <th className="px-4 py-3 font-semibold">Pengemudi</th>
+              <th className="px-4 py-3 font-semibold">Nama Driver &amp; No Hp</th>
               <th className="px-4 py-3 font-semibold">Nomor &amp; Golongan SIM</th>
-              <th className="px-4 py-3 font-semibold">Masa Berlaku</th>
+              <th className="px-4 py-3 font-semibold">Terbit &amp; Berlaku Hingga</th>
               <th className="px-4 py-3 font-semibold">Status</th>
               <th className="px-4 py-3 font-semibold">Bukti Foto</th>
               <th className="px-4 py-3 font-semibold text-right">Aksi</th>
@@ -372,8 +465,8 @@ export function DriverSimModule({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredRecords.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
-                  Belum ada data SIM pengemudi tercatat. Klik &ldquo;Tambah Data SIM&rdquo; untuk menambahkan.
+                <td colSpan={6} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                  Belum ada data SIM driver tercatat. Klik &ldquo;Tambah Data SIM Driver&rdquo; untuk menambahkan.
                 </td>
               </tr>
             ) : (
@@ -381,9 +474,6 @@ export function DriverSimModule({
                 const exp = classifySimExpiry(r.expiryDate);
                 return (
                   <tr key={r.id} className="hover:bg-white/60 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-3 font-mono font-semibold text-[#1D63B8] dark:text-sky-400">
-                      {r.simCode}
-                    </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900 dark:text-white">{r.driverName}</div>
                       {r.phone && <div className="text-[11px] text-slate-500 font-mono">{r.phone}</div>}
@@ -396,41 +486,38 @@ export function DriverSimModule({
                       <div className="text-[11px] font-bold text-[#0B2C5F] dark:text-sky-300 mt-0.5">{r.simType}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-mono font-semibold text-slate-800 dark:text-slate-100">
-                        {r.expiryDate || '-'}
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Terbit: {r.issueDate || '-'}
                       </div>
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold mt-0.5 ${
-                          exp.tone === 'overdue'
-                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                            : exp.tone === 'warning'
-                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                            : exp.tone === 'ok'
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {exp.tone === 'overdue' ? (
-                          <AlertTriangle className="w-3 h-3" />
-                        ) : exp.tone === 'ok' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : null}
-                        {exp.label}
-                      </span>
+                      <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
+                        s/d {r.expiryDate || '-'}
+                      </div>
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+                        {exp.detailLabel}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                          r.status === 'Aktif'
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                          exp.statusLabel === 'Aktif'
                             ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            : r.status === 'Proses Perpanjangan'
+                            : exp.statusLabel === 'Perpanjangan'
                             ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
                             : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
                         }`}
                       >
-                        {r.status}
+                        {exp.statusLabel === 'Tidak Aktif' ? (
+                          <AlertTriangle className="w-3 h-3" />
+                        ) : exp.statusLabel === 'Perpanjangan' ? (
+                          <Clock className="w-3 h-3" />
+                        ) : (
+                          <CheckCircle2 className="w-3 h-3" />
+                        )}
+                        {exp.statusLabel}
                       </span>
-                      {r.notes && <div className="text-[11px] text-slate-400 mt-0.5 max-w-[180px] truncate">{r.notes}</div>}
+                      {r.notes && (
+                        <div className="text-[11px] text-slate-400 mt-0.5 max-w-[180px] truncate">{r.notes}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {r.photos && r.photos.length > 0 ? (
@@ -478,7 +565,7 @@ export function DriverSimModule({
         </table>
       </div>
 
-      {/* Modal Tambah / Edit SIM */}
+      {/* Modal Tambah / Edit SIM Driver */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
@@ -487,11 +574,11 @@ export function DriverSimModule({
         >
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+            className="w-fit min-w-[320px] max-w-md rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-4 space-y-2.5 my-auto"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-                {editingId ? 'Edit Data SIM Pengemudi' : 'Tambah Data SIM Pengemudi'}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#0B2C5F] dark:text-white">
+                {editingId ? 'Edit Data SIM Driver' : 'Tambah Data SIM Driver'}
               </h2>
               <button
                 type="button"
@@ -502,10 +589,11 @@ export function DriverSimModule({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Baris 1: Nama Driver (Kiri) & No Hp (Kanan) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Nama Pengemudi (Driver)
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Nama Driver
                 </label>
                 <input
                   type="text"
@@ -513,26 +601,27 @@ export function DriverSimModule({
                   value={driverName}
                   onChange={(e) => setDriverName(e.target.value)}
                   placeholder="Contoh: Dedi Kurniawan"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Nomor Telepon / HP
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  No Hp
                 </label>
                 <input
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="08xxxxxxxxxx"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Baris 2: Nomor SIM (Kiri) & Golongan SIM (Kanan) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Nomor SIM
                 </label>
                 <input
@@ -541,17 +630,17 @@ export function DriverSimModule({
                   value={simNumber}
                   onChange={(e) => setSimNumber(e.target.value)}
                   placeholder="Nomor Registrasi SIM"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Golongan SIM
                 </label>
                 <select
                   value={simType}
                   onChange={(e) => setSimType(e.target.value as DriverSimType)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
                   {SIM_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -562,46 +651,59 @@ export function DriverSimModule({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {/* Baris 3: Tanggal Terbit (Kiri) & Berlaku Hingga +5 Tahun Auto Lock (Kanan) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Terbit
                 </label>
                 <input
                   type="date"
+                  required
                   value={issueDate}
                   onChange={(e) => setIssueDate(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Berlaku Hingga
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Berlaku Hingga (+5 Tahun)
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0077B6] dark:text-sky-300">
+                    <Lock className="w-2.5 h-2.5" />
+                    Auto Lock
+                  </span>
+                </div>
                 <input
                   type="date"
-                  required
-                  value={expiryDate}
-                  onChange={(e) => setExpiryDate(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  readOnly
+                  aria-readonly="true"
+                  value={computedExpiryDate}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed"
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Status SIM
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as DriverSimRecord['status'])}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Aktif">Aktif</option>
-                  <option value="Proses Perpanjangan">Proses Perpanjangan</option>
-                  <option value="Kadaluarsa">Kadaluarsa</option>
-                </select>
               </div>
             </div>
 
+            {/* Preview Status Otomatis */}
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-[11px]">
+              <span className="text-slate-600 dark:text-slate-300">
+                Status Terbaca Otomatis (Perpanjangan H-90)
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 font-bold ${
+                  computedAutoStatus === 'Aktif'
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : computedAutoStatus === 'Perpanjangan'
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {computedAutoStatus}
+              </span>
+            </div>
+
+            {/* Baris 4: Catatan / Bukti Foto SIM */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                 Catatan / Bukti Foto SIM
@@ -713,7 +815,7 @@ export function DriverSimModule({
 
       <CameraCaptureModal
         open={cameraOpen}
-        title="Foto Dokumen SIM Pengemudi"
+        title="Foto Dokumen SIM Driver"
         subtitle="Ambil foto SIM langsung melalui kamera terintegrasi (auto-compress JPEG)."
         filePrefix="driver_sim"
         onClose={() => setCameraOpen(false)}

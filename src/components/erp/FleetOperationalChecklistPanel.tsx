@@ -4,19 +4,21 @@ import {
   Camera,
   CheckCircle2,
   Eye,
+  Gauge,
   Lock,
   Save,
   ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ChecklistItemStatus,
   FleetOperationalLogRecord,
   VehicleHygieneCategory,
   VehicleHygieneCheckState,
   VehicleHygieneShift,
+  VehicleRecord,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
 import {
@@ -25,6 +27,7 @@ import {
   getLocalIsoDate,
   getOperationalPendingShiftReminders,
   getOperationalShiftStatus,
+  getServiceOdometerIntervalKm,
   validateChecklistSubmission,
 } from '../../utils/erpLogic';
 import type { CompressedCameraPhoto } from '../../utils/imageCompress';
@@ -175,9 +178,11 @@ export function FleetOperationalChecklistPanel({
   }, []);
 
   const [logs, setLogs] = useState<FleetOperationalLogRecord[]>([]);
+  const [fleetVehicles, setFleetVehicles] = useState<VehicleRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [items, setItems] = useState<VehicleHygieneCheckState[]>(() => buildDefaultOperationalCheckItems(category));
+  const [odometerTerbaru, setOdometerTerbaru] = useState<string>('');
   const [driverName, setDriverName] = useState('');
   const [staffGaName, setStaffGaName] = useState(userName);
   const [driverSignature, setDriverSignature] = useState('');
@@ -214,9 +219,51 @@ export function FleetOperationalChecklistPanel({
     }
   }, [token, logDate, category, selectedPlate]);
 
+  const loadFleetVehicles = useCallback(async () => {
+    try {
+      const res = await erpApi.getFleet(token);
+      setFleetVehicles(res.vehicles ?? []);
+    } catch {
+      setFleetVehicles([]);
+    }
+  }, [token]);
+
   useEffect(() => {
     void loadLogs();
   }, [loadLogs]);
+
+  useEffect(() => {
+    void loadFleetVehicles();
+  }, [loadFleetVehicles]);
+
+  const matchedFleetVehicle = useMemo(() => {
+    const norm = (selectedPlate || '').trim().toUpperCase();
+    return fleetVehicles.find((v) => v.plateNumber.trim().toUpperCase() === norm) ?? null;
+  }, [fleetVehicles, selectedPlate]);
+
+  const odometerCycleInfo = useMemo(() => {
+    const intervalKm = getServiceOdometerIntervalKm(
+      matchedFleetVehicle?.vehicleType || category,
+    );
+    const baselineOdo =
+      matchedFleetVehicle?.lastServiceOdometer ?? matchedFleetVehicle?.currentOdometer ?? 0;
+    const targetOdo =
+      matchedFleetVehicle?.targetServiceOdometer &&
+      matchedFleetVehicle.targetServiceOdometer > baselineOdo
+        ? matchedFleetVehicle.targetServiceOdometer
+        : baselineOdo + intervalKm;
+    const currentReading = Number(odometerTerbaru) || 0;
+    const deltaKm = Math.max(0, currentReading - baselineOdo);
+    const reachedTarget = currentReading > 0 && (currentReading >= targetOdo || deltaKm >= intervalKm);
+    return {
+      intervalKm,
+      baselineOdo,
+      targetOdo,
+      currentReading,
+      deltaKm,
+      reachedTarget,
+    };
+  }, [matchedFleetVehicle, category, odometerTerbaru]);
 
   const logByShift = useMemo(() => {
     const map: Partial<Record<VehicleHygieneShift, FleetOperationalLogRecord>> = {};
@@ -249,19 +296,29 @@ export function FleetOperationalChecklistPanel({
           };
         }),
       );
+      setOdometerTerbaru(
+        typeof activeLog.odometer === 'number' && activeLog.odometer > 0
+          ? String(activeLog.odometer)
+          : matchedFleetVehicle?.currentOdometer
+            ? String(matchedFleetVehicle.currentOdometer)
+            : '',
+      );
       setDriverName(activeLog.driverParaf || activeLog.picName || '');
       setStaffGaName(activeLog.staffGaParaf || userName);
       setDriverSignature(activeLog.signatureData || '');
       setStaffGaSignature(activeLog.staffGaSignatureData || '');
     } else {
       setItems(baseItems);
+      setOdometerTerbaru(
+        matchedFleetVehicle?.currentOdometer ? String(matchedFleetVehicle.currentOdometer) : '',
+      );
       setDriverName('');
       setStaffGaName(userName);
       setDriverSignature('');
       setStaffGaSignature('');
     }
     setFeedback(null);
-  }, [logByShift, selectedShift, category, selectedPlate, userName]);
+  }, [logByShift, selectedShift, category, selectedPlate, userName, matchedFleetVehicle?.currentOdometer]);
 
   const sections = useMemo(() => getOperationalTemplateSections(category), [category]);
   const activeShiftStatus = useMemo(
@@ -422,7 +479,8 @@ export function FleetOperationalChecklistPanel({
         .join(' | ')
         .slice(0, 500);
 
-      await erpApi.saveFleetOperationalLog(token, {
+      const parsedOdo = Number(odometerTerbaru);
+      const saveRes = await erpApi.saveFleetOperationalLog(token, {
         logDate,
         vehicleCategory: category,
         plateNumber: selectedPlate,
@@ -437,15 +495,24 @@ export function FleetOperationalChecklistPanel({
         igdParaf: '',
         picName: driverName.trim() || userName,
         signatureData: driverSignature,
+        odometer: Number.isFinite(parsedOdo) && parsedOdo > 0 ? Math.round(parsedOdo) : undefined,
         notes: findingSummary,
         photoAttachments: findingPhotos,
       });
 
+      const autoAction = saveRes.serviceAutomation?.action;
+      const autoNote =
+        autoAction === 'created'
+          ? ' Odometer mencapai target servis — 1 jadwal "Jatuh Tempo / Perlu Servis" & notifikasi lonceng otomatis dibuat.'
+          : autoAction === 'updated'
+            ? ' Nilai KM Saat Ini & notifikasi "Jatuh Tempo / Perlu Servis" aktif berhasil diperbarui tanpa duplikasi.'
+            : '';
+
       setFeedback({
         type: 'ok',
-        text: `Checklist ${selectedPlate} Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) berhasil disimpan dan tervalidasi.`,
+        text: `Checklist ${selectedPlate} Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) berhasil disimpan dan tervalidasi.${autoNote}`,
       });
-      await loadLogs();
+      await Promise.all([loadLogs(), loadFleetVehicles()]);
       await onSaved?.();
     } catch (err) {
       setFeedback({
@@ -705,27 +772,85 @@ export function FleetOperationalChecklistPanel({
 
               {sections.map((sectionGroup, secIdx) => {
                 const labels = getOperationalStatusLabels(sectionGroup.section);
+                const odometerAfterSectionIdx = category === 'Motor' ? 2 : sections.length - 1;
                 return (
-                  <SectionTableRows
-                    key={sectionGroup.section}
-                    groupIndex={secIdx + 1}
-                    sectionTitle={sectionGroup.section}
-                    templateItems={sectionGroup.items}
-                    itemByKey={itemByKey}
-                    selectedShift={selectedShift}
-                    logByShift={logByShift}
-                    positiveLabel={labels.positiveLabel}
-                    positiveCode={labels.positiveCode}
-                    negativeLabel={labels.negativeLabel}
-                    negativeCode={labels.negativeCode}
-                    isLocked={isLocked}
-                    onSelectStatus={setItemStatus}
-                    onChangeFindingNote={setItemFindingNote}
-                    onOpenCamera={(key) => setCameraTargetKey(key)}
-                    onClearPhoto={clearItemFindingPhoto}
-                    resolvePhotoUrl={resolvePhotoUrl}
-                    onPreviewPhoto={(src, label) => setLightboxPhoto({ src, label })}
-                  />
+                  <Fragment key={sectionGroup.section}>
+                    <SectionTableRows
+                      groupIndex={secIdx + 1}
+                      sectionTitle={sectionGroup.section}
+                      templateItems={sectionGroup.items}
+                      itemByKey={itemByKey}
+                      selectedShift={selectedShift}
+                      logByShift={logByShift}
+                      positiveLabel={labels.positiveLabel}
+                      positiveCode={labels.positiveCode}
+                      negativeLabel={labels.negativeLabel}
+                      negativeCode={labels.negativeCode}
+                      isLocked={isLocked}
+                      onSelectStatus={setItemStatus}
+                      onChangeFindingNote={setItemFindingNote}
+                      onOpenCamera={(key) => setCameraTargetKey(key)}
+                      onClearPhoto={clearItemFindingPhoto}
+                      resolvePhotoUrl={resolvePhotoUrl}
+                      onPreviewPhoto={(src, label) => setLightboxPhoto({ src, label })}
+                    />
+                    {secIdx === odometerAfterSectionIdx && (
+                      <tr className="bg-slate-50/90 dark:bg-slate-800/65">
+                        <td className="px-4 py-3 align-middle">
+                          <label
+                            htmlFor="checklist-odometer-terbaru"
+                            className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white"
+                          >
+                            <Gauge className="w-4 h-4 text-[#0D3B7A] dark:text-sky-300 shrink-0" />
+                            <span>Odometer Terbaru Saat Ceklist (KM)</span>
+                          </label>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Servis Terakhir:{' '}
+                            <strong className="font-mono text-slate-700 dark:text-slate-200">
+                              {odometerCycleInfo.baselineOdo.toLocaleString('id-ID')} km
+                            </strong>{' '}
+                            · Target Odo Servis:{' '}
+                            <strong className="font-mono text-[#0D3B7A] dark:text-sky-300">
+                              {odometerCycleInfo.targetOdo.toLocaleString('id-ID')} km
+                            </strong>{' '}
+                            (+{odometerCycleInfo.intervalKm.toLocaleString('id-ID')} km)
+                          </div>
+                        </td>
+                        <td colSpan={3} className="px-3 py-2.5 align-middle">
+                          <div className="flex items-center justify-center gap-2">
+                            <input
+                              id="checklist-odometer-terbaru"
+                              type="number"
+                              min={0}
+                              disabled={isLocked}
+                              value={odometerTerbaru}
+                              onChange={(e) => {
+                                setOdometerTerbaru(e.target.value);
+                                setFeedback(null);
+                              }}
+                              placeholder="Masukkan KM terbaru"
+                              className="w-40 sm:w-44 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/85 dark:border-slate-600 text-right font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 disabled:opacity-60"
+                            />
+                            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">KM</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 align-middle">
+                          {odometerCycleInfo.reachedTarget ? (
+                            <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Odometer mencapai/melewati target servis — status &ldquo;Jatuh Tempo / Perlu Servis&rdquo; akan diperbarui otomatis.
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Interval servis +{odometerCycleInfo.intervalKm.toLocaleString('id-ID')} km
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>

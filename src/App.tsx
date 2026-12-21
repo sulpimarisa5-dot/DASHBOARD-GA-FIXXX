@@ -9,8 +9,10 @@ import { PortalFmsgaView } from './components/PortalFmsgaView';
 import { ErpLoginView } from './components/erp/ErpLoginView';
 import { ErpSidebar } from './components/erp/ErpSidebar';
 import { ErpTopBar, type DateRangePreset } from './components/erp/ErpTopBar';
+import { GaAiAssistantModal } from './components/erp/GaAiAssistantModal';
 import { GoogleSheetsSyncModal } from './components/erp/GoogleSheetsSyncModal';
 import { PdfSignatureSettingsModal } from './components/erp/PdfSignatureSettingsModal';
+import { PublicMeetingBookingView } from './components/erp/PublicMeetingBookingView';
 import { PublicVehicleChecklistView } from './components/erp/PublicVehicleChecklistView';
 import { AssetManagementModule } from './components/erp/modules/AssetManagementModule';
 import { AuditCenterModule } from './components/erp/modules/AuditCenterModule';
@@ -18,7 +20,6 @@ import { CardsModule } from './components/erp/modules/CardsModule';
 import { DashboardModule } from './components/erp/modules/DashboardModule';
 import { DatabaseWorksheetModule } from './components/erp/modules/DatabaseWorksheetModule';
 import { DivisionOperationsModule } from './components/erp/modules/DivisionOperationsModule';
-import { DriverSimModule } from './components/erp/modules/DriverSimModule';
 import { FleetManagementModule } from './components/erp/modules/FleetManagementModule';
 import { HygieneModule } from './components/erp/modules/HygieneModule';
 import { LinenLaundryModule } from './components/erp/modules/LinenLaundryModule';
@@ -120,16 +121,17 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-linen-storage': 'Linen & Laundry · Checklist Kebersihan Ruang Linen Bersih',
   fleet: 'Driver & Transport · Ceklist Kendaraan Operasional',
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
-  'driver-sim': 'Driver & Transport · SIM',
+  'fleet-log': 'Driver & Transport · Log Kendaraan',
+  'driver-sim': 'Perizinan · Perizinan Kendaraan · SIM Driver',
   'vehicle-maintenance': 'Driver & Transport · Perawatan Kendaraan',
   'vehicle-tax': 'Perizinan · Perizinan Kendaraan',
   'div-driver-ambulance': 'Driver & Transport · SLA Ambulance',
   'div-hygiene-kendaraan': 'Hygiene · Kebersihan Kendaraan Operasional',
   'div-hygiene-periodik': 'Hygiene · Kebersihan Periodik',
   'div-hygiene-coating': 'Hygiene · Coating & Kristal Periodik',
-  'div-hygiene-kulkas': 'Hygiene · Ceklist Pembersihan Kulkas',
-  'div-hygiene-sputum': 'Hygiene · Ceklist Pembersihan Wastafel Sputum',
-  'div-hygiene-dispenser': 'Hygiene · Ceklist Pembersihan Dispenser',
+  'div-hygiene-kulkas': 'Cleaning Service · Ceklist Pembersihan Kulkas',
+  'div-hygiene-sputum': 'Cleaning Service · Ceklist Pembersihan Wastafel Sputum',
+  'div-hygiene-dispenser': 'Cleaning Service · Ceklist Pembersihan Dispenser',
   'div-hygiene-logistik': 'Hygiene · Laporan Logistik',
   'div-hygiene-sabun': 'Hygiene · Sabun & Sanitizer',
   'div-hygiene-tisu': 'Hygiene · Tisu',
@@ -221,6 +223,15 @@ function resolvePublicVehicleQrFromLocation(): PublicVehicleQrTarget | null {
   };
 }
 
+function resolvePublicMeetingBookingFromLocation(): { roomParam: string } | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('publicBooking') === '1') {
+    return { roomParam: params.get('room')?.trim() || 'mr-1' };
+  }
+  return null;
+}
+
 function resolvePresetDates(preset: DateRangePreset): { from: string; to: string } {
   const ref = new Date('2026-11-30T00:00:00Z');
   const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -277,6 +288,9 @@ export default function App() {
   const [publicQrTarget, setPublicQrTarget] = useState<PublicVehicleQrTarget | null>(() =>
     resolvePublicVehicleQrFromLocation(),
   );
+  const [publicMeetingTarget, setPublicMeetingTarget] = useState<{ roomParam: string } | null>(() =>
+    resolvePublicMeetingBookingFromLocation(),
+  );
   const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -294,6 +308,7 @@ export default function App() {
   const [pdfSettingsOpen, setPdfSettingsOpen] = useState(false);
   const [pdfSettingsDefaultTitle, setPdfSettingsDefaultTitle] = useState<string | undefined>(undefined);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [gaAiOpen, setGaAiOpen] = useState(false);
   const [syncRefreshKey, setSyncRefreshKey] = useState(0);
   const autoPullAttemptedRef = useRef(false);
 
@@ -467,6 +482,9 @@ export default function App() {
     if (isCleaningScoped) {
       const allowedCleaning: ErpMenuId[] = [
         'div-cleaning-sweeping',
+        'div-hygiene-kulkas',
+        'div-hygiene-sputum',
+        'div-hygiene-dispenser',
         'sla',
         'inspection-daily',
         'inspection-weekly',
@@ -663,6 +681,28 @@ export default function App() {
     );
   }
 
+  // Public Barcode / QR Scan View for Meeting Room Booking (?room=...&publicBooking=1) — Tanpa Login
+  if (publicMeetingTarget) {
+    return (
+      <PublicMeetingBookingView
+        initialRoomParam={publicMeetingTarget.roomParam}
+        isAuthenticated={Boolean(token && user)}
+        onExitPublicView={() => {
+          setPublicMeetingTarget(null);
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('publicBooking');
+            url.searchParams.delete('room');
+            window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+          }
+          if (token) {
+            void loadDashboard(token, dateFrom, dateTo, meetingDate);
+          }
+        }}
+      />
+    );
+  }
+
   // Public Barcode / QR Scan View for Vehicle Operational & Hygiene Checklists (Tanpa Login)
   if (!token || !user) {
     if (publicQrTarget) {
@@ -724,6 +764,15 @@ export default function App() {
             onNavigate={handleSelectMenu}
             onBack={handleNavigateBack}
             onOpenPdfSettings={() => handleOpenPdfSettings()}
+            onOpenPublicMeetingBooking={(roomId) => {
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.set('room', roomId);
+                url.searchParams.set('publicBooking', '1');
+                window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
+              }
+              setPublicMeetingTarget({ roomParam: roomId });
+            }}
             onRefreshDashboard={async (nextMeetingDate?: string) => {
               const targetDate = nextMeetingDate ?? meetingDate;
               if (nextMeetingDate) setMeetingDate(nextMeetingDate);
@@ -797,10 +846,13 @@ export default function App() {
         );
       case 'fleet':
       case 'fleet-usage':
+      case 'fleet-log':
         return (
           activeMenu === 'fleet-usage'
             ? checkGranularAccess('fleet-usage', 'fleet')
-            : checkAccess('fleet')
+            : activeMenu === 'fleet-log'
+              ? checkGranularAccess('fleet-log', 'fleet')
+              : checkAccess('fleet')
         ) ? (
           <FleetManagementModule
             token={token}
@@ -811,21 +863,15 @@ export default function App() {
             fleetDailyStatus={dashboardData?.operationalChecklistMonitor?.fleetDailyStatus}
             selectedShift={transportMonitorShift}
             onSelectShift={setTransportMonitorShift}
-            sectionMode={activeMenu === 'fleet-usage' ? 'usage' : 'checklist'}
+            sectionMode={
+              activeMenu === 'fleet-usage'
+                ? 'usage'
+                : activeMenu === 'fleet-log'
+                  ? 'log'
+                  : 'checklist'
+            }
             onSelectVehicle={handleOpenVehicleChecklist}
             onNavigate={handleSelectMenu}
-            onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
-          />
-        ) : (
-          <AccessDenied />
-        );
-      case 'driver-sim':
-        return checkGranularAccess('driver-sim', 'fleet') ? (
-          <DriverSimModule
-            token={token}
-            roleCode={user.roleCode}
-            permissions={permissions}
-            userName={user.name}
             onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
           />
         ) : (
@@ -859,13 +905,15 @@ export default function App() {
           <AccessDenied />
         );
       case 'vehicle-tax':
-        return checkGranularAccess('vehicle-tax', 'perizinan') ? (
+      case 'driver-sim':
+        return checkGranularAccess('vehicle-tax', 'perizinan') || checkGranularAccess('driver-sim', 'perizinan') ? (
           <VehicleTaxModule
             token={token}
             roleCode={user.roleCode}
             permissions={permissions}
             userName={user.name}
             masterItems={masterItems}
+            initialTab={activeMenu === 'driver-sim' ? 'sim' : undefined}
             onNavigate={handleSelectMenu}
             onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
           />
@@ -1013,9 +1061,6 @@ export default function App() {
       case 'div-hygiene-kendaraan':
       case 'div-hygiene-periodik':
       case 'div-hygiene-coating':
-      case 'div-hygiene-kulkas':
-      case 'div-hygiene-sputum':
-      case 'div-hygiene-dispenser':
       case 'div-hygiene-logistik':
       case 'div-hygiene-sabun':
       case 'div-hygiene-tisu':
@@ -1086,6 +1131,9 @@ export default function App() {
       case 'div-security-visitor':
       case 'div-security-pos':
       case 'div-cleaning-sweeping':
+      case 'div-hygiene-kulkas':
+      case 'div-hygiene-sputum':
+      case 'div-hygiene-dispenser':
       case 'div-driver-ambulance':
       case 'div-perizinan-track':
       case 'div-perizinan-alarm':
@@ -1103,7 +1151,10 @@ export default function App() {
             ? checkAccess('budget')
             : safeMenuId.startsWith('div-security')
               ? checkGranularAccess('security', 'division-ops')
-              : safeMenuId.startsWith('div-cleaning')
+              : safeMenuId.startsWith('div-cleaning') ||
+                  safeMenuId === 'div-hygiene-kulkas' ||
+                  safeMenuId === 'div-hygiene-sputum' ||
+                  safeMenuId === 'div-hygiene-dispenser'
                 ? checkGranularAccess('cleaning', 'division-ops')
                 : safeMenuId.startsWith('div-linen')
                   ? checkGranularAccess('linen', 'division-ops')
@@ -1157,6 +1208,7 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0">
         <ErpTopBar
+          activeMenu={activeMenu}
           breadcrumb={BREADCRUMBS[activeMenu]}
           notifications={dashboardData?.notifications ?? []}
           datePreset={datePreset}
@@ -1165,6 +1217,7 @@ export default function App() {
           onChangeDatePreset={handleChangeDatePreset}
           onChangeCustomDates={handleChangeCustomDates}
           onNavigateMenu={handleSelectMenu}
+          onOpenGaAi={() => setGaAiOpen(true)}
           onOpenPdfSettings={() => handleOpenPdfSettings()}
           showDatabaseSheets={user.roleCode === 'SUPER_ADMIN'}
           onOpenDatabaseSheets={() => setSheetsModalOpen(true)}
@@ -1173,7 +1226,7 @@ export default function App() {
           onOpenMobileMenu={() => setMobileOpen(true)}
         />
 
-        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden space-y-4">
+        <main className="flex-1 w-full max-w-full p-2.5 sm:p-4 lg:p-6 overflow-x-clip space-y-3.5 sm:space-y-4">
           {recoveryKeyBanner && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5">
@@ -1241,18 +1294,18 @@ export default function App() {
                 activeFor: ['fleet-usage'],
               },
               {
-                id: 'driver-sim',
-                label: 'SIM',
-                visible: checkGranularAccess('driver-sim', 'fleet'),
-                activeFor: ['driver-sim'],
+                id: 'fleet-log',
+                label: 'Log Kendaraan',
+                visible: checkGranularAccess('fleet-log', 'fleet'),
+                activeFor: ['fleet-log'],
               },
             ];
             const perizinanTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               {
                 id: 'vehicle-tax',
                 label: 'Perizinan Kendaraan',
-                visible: checkGranularAccess('vehicle-tax', 'perizinan'),
-                activeFor: ['vehicle-tax'],
+                visible: checkGranularAccess('vehicle-tax', 'perizinan') || checkGranularAccess('driver-sim', 'perizinan'),
+                activeFor: ['vehicle-tax', 'driver-sim'],
               },
               {
                 id: 'div-perizinan-track',
@@ -1292,24 +1345,26 @@ export default function App() {
             if (!activeHubTabs || activeHubTabs.length === 0) return null;
 
             return (
-              <div className="inline-flex flex-wrap gap-1.5 glass-sunken p-1.5 rounded-full">
-                {activeHubTabs.map((tab) => {
-                  const isActive = tab.activeFor.includes(activeMenu);
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => handleSelectMenu(tab.id)}
-                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                        isActive
-                          ? 'glass-pill-active text-white'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
+              <div className="max-w-full overflow-x-auto no-scrollbar pb-0.5">
+                <div className="inline-flex flex-nowrap items-center gap-1 glass-sunken p-1 sm:p-1.5 rounded-full w-fit min-w-max">
+                  {activeHubTabs.map((tab) => {
+                    const isActive = tab.activeFor.includes(activeMenu);
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => handleSelectMenu(tab.id)}
+                        className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 rounded-full text-[11px] sm:text-[11.5px] lg:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                          isActive
+                            ? 'glass-pill-active text-white'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             );
           })()}
@@ -1344,6 +1399,39 @@ export default function App() {
           onDataSynced={handleDataSynced}
         />
       )}
+
+      {/* Global Modal: Asisten Operasional GA AI */}
+      <GaAiAssistantModal
+        open={gaAiOpen}
+        onClose={() => setGaAiOpen(false)}
+        userName={user.name}
+        contextSummary={(() => {
+          const lines: string[] = [
+            `Menu aktif: ${BREADCRUMBS[activeMenu]}`,
+            `Pengguna: ${user.name} (${user.roleName || user.roleCode})`,
+          ];
+          const notifs = dashboardData?.notifications ?? [];
+          lines.push(`Total notifikasi/pengingat aktif: ${notifs.length}`);
+          if (notifs.length > 0) {
+            lines.push(
+              `Pengingat teratas:\n${notifs
+                .slice(0, 8)
+                .map((n) => `- [${n.severity}] ${n.title}: ${n.subtitle} (${n.dueDate})`)
+                .join('\n')}`,
+            );
+          }
+          const fleetAlerts = dashboardData?.operationalChecklistMonitor?.fleetAlerts ?? [];
+          if (fleetAlerts.length > 0) {
+            lines.push(
+              `Rapor Kendaraan (${fleetAlerts.length} item):\n${fleetAlerts
+                .slice(0, 8)
+                .map((a) => `- ${a.kind}: ${a.vehicleName} ${a.plateNumber} (${a.tier}, ${a.dueDate}, sisa ${a.daysRemaining} hari)`)
+                .join('\n')}`,
+            );
+          }
+          return lines.join('\n');
+        })()}
+      />
     </div>
   );
 }

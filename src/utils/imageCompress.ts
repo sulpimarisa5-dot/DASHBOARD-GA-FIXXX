@@ -47,6 +47,7 @@ export function compressVideoFrameToJpeg(
   video: HTMLVideoElement,
   filePrefix = 'temuan',
   maxDimension = 1280,
+  maxBytes = 320_000,
 ): CompressedCameraPhoto {
   const srcW = video.videoWidth || 1280;
   const srcH = video.videoHeight || 720;
@@ -62,13 +63,14 @@ export function compressVideoFrameToJpeg(
     throw new Error('Canvas tidak tersedia untuk kompresi foto.');
   }
   ctx.drawImage(video, 0, 0, targetW, targetH);
-  return encodeCanvasAutoCompress(canvas, filePrefix);
+  return encodeCanvasAutoCompress(canvas, filePrefix, maxBytes);
 }
 
 export function compressImageFileToJpeg(
   file: File,
   filePrefix = 'temuan',
   maxDimension = 1280,
+  maxBytes = 320_000,
 ): Promise<CompressedCameraPhoto> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -91,7 +93,7 @@ export function compressImageFileToJpeg(
         }
         ctx.drawImage(img, 0, 0, targetW, targetH);
         URL.revokeObjectURL(objectUrl);
-        resolve(encodeCanvasAutoCompress(canvas, filePrefix));
+        resolve(encodeCanvasAutoCompress(canvas, filePrefix, maxBytes));
       } catch (err) {
         URL.revokeObjectURL(objectUrl);
         reject(err instanceof Error ? err : new Error('Gagal mengompresi foto kamera.'));
@@ -104,3 +106,116 @@ export function compressImageFileToJpeg(
     img.src = objectUrl;
   });
 }
+
+export interface CompressedEvidenceFile {
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+  compression: 'gzip' | 'jpeg' | 'raw';
+  originalBytes: number;
+  compressedBytes: number;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function compressServiceEvidenceFile(
+  file: File,
+  filePrefix = 'bukti_servis',
+): Promise<CompressedEvidenceFile> {
+  const isPdf =
+    file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  if (!isPdf && file.type.startsWith('image/')) {
+    const compressedImg = await compressImageFileToJpeg(file, filePrefix, 1280);
+    return {
+      fileName: compressedImg.fileName,
+      mimeType: compressedImg.mimeType,
+      dataUrl: compressedImg.dataUrl,
+      compression: 'jpeg',
+      originalBytes: file.size,
+      compressedBytes: compressedImg.sizeBytes,
+    };
+  }
+
+  if (!isPdf) {
+    throw new Error('Format file harus berupa PDF (.pdf) atau gambar.');
+  }
+
+  const rawBuffer = await file.arrayBuffer();
+  const rawBytes = new Uint8Array(rawBuffer);
+  const originalBytes = rawBytes.byteLength;
+
+  let finalBytes = rawBytes;
+  let compression: 'gzip' | 'raw' = 'raw';
+
+  if (typeof CompressionStream !== 'undefined') {
+    try {
+      const stream = new Blob([rawBuffer]).stream().pipeThrough(new CompressionStream('gzip'));
+      const gzBuf = await new Response(stream).arrayBuffer();
+      const gzBytes = new Uint8Array(gzBuf);
+      if (gzBytes.byteLength < originalBytes) {
+        finalBytes = gzBytes;
+        compression = 'gzip';
+      }
+    } catch {
+      compression = 'raw';
+    }
+  }
+
+  if (finalBytes.byteLength > 2_200_000) {
+    throw new Error('Ukuran file PDF setelah kompresi melebihi 2,2 MB. Gunakan PDF dengan ukuran lebih kecil.');
+  }
+
+  const b64 = uint8ArrayToBase64(finalBytes);
+  const dataUrl =
+    compression === 'gzip'
+      ? `data:application/gzip;base64,${b64}`
+      : `data:application/pdf;base64,${b64}`;
+
+  return {
+    fileName: file.name || `${filePrefix}.pdf`,
+    mimeType: 'application/pdf',
+    dataUrl,
+    compression,
+    originalBytes,
+    compressedBytes: finalBytes.byteLength,
+  };
+}
+
+export async function resolveEvidenceBlobUrl(
+  dataUrl: string,
+  compression?: 'gzip' | 'jpeg' | 'raw',
+  mimeType = 'application/pdf',
+): Promise<string> {
+  if (!dataUrl) return '';
+  if (compression !== 'gzip' && !dataUrl.startsWith('data:application/gzip')) {
+    return dataUrl;
+  }
+  const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+  const gzBytes = base64ToUint8Array(b64);
+  if (typeof DecompressionStream !== 'undefined') {
+    const stream = new Blob([gzBytes.slice().buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const plainBuf = await new Response(stream).arrayBuffer();
+    const blob = new Blob([plainBuf], { type: mimeType || 'application/pdf' });
+    return URL.createObjectURL(blob);
+  }
+  return dataUrl;
+}
+

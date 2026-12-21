@@ -1,25 +1,35 @@
 import {
   AlertTriangle,
   BellRing,
+  Camera,
   CheckCircle2,
+  CreditCard,
   Download,
   Droplets,
+  Eye,
   FileText,
+  ImagePlus,
+  Lock,
   MapPin,
   Plus,
   ShieldCheck,
   Trash2,
+  Upload,
   Wrench,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ErpMenuId,
   ErpRoleCode,
+  FleetOperationalLogRecord,
   MasterItemRecord,
   RolePermissionEntry,
   VehicleMaintenanceRecord,
   VehicleRecord,
   VehicleTaxRecord,
+  VehicleWashRealizationData,
+  VehicleWashRealizationPhoto,
   VehicleWashScheduleRecord,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
@@ -27,9 +37,96 @@ import {
   classifyMaintenanceReminder,
   classifyTaxReminder,
   formatIdr,
+  getCurrentTransportationShift,
+  getServiceOdometerIntervalKm,
   hasModulePermission,
+  isMaintenanceCompletedStatus,
+  isMaintenanceDueActiveStatus,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
+import {
+  compressImageFileToJpeg,
+  compressServiceEvidenceFile,
+  resolveEvidenceBlobUrl,
+  type CompressedCameraPhoto,
+  type CompressedEvidenceFile,
+} from '../../../utils/imageCompress';
+import { CameraCaptureModal } from '../CameraCaptureModal';
+import { SignaturePad } from '../SignaturePad';
+import { DriverSimModule } from './DriverSimModule';
+
+const WASH_REALIZATION_PAIRED_SLOTS = [
+  [
+    { key: 'frontSeat', label: 'Bangku Penumpang Bagian Depan' },
+    { key: 'frontDoor', label: 'Pintu Penumpang Bagian Depan' },
+  ],
+  [
+    { key: 'middleSeat', label: 'Bangku Penumpang Bagian Tengah' },
+    { key: 'middleDoorPocketRight', label: 'Saku Pintu Penumpang Bagian Tengah (Kanan)' },
+  ],
+  [
+    { key: 'middlePocketLeft', label: 'Saku Penumpang Bagian Tengah (Kiri)' },
+    { key: 'rearSeat', label: 'Bangku Penumpang Bagian Belakang' },
+  ],
+  [
+    { key: 'rearDoorPocketRight', label: 'Saku Pintu Penumpang Belakang (Kanan)' },
+    { key: 'rearDoorPocketLeft', label: 'Saku Pintu Penumpang Belakang (Kiri)' },
+  ],
+  [
+    { key: 'exteriorRight', label: 'Area Luar Sisi Kanan' },
+    { key: 'glassRight', label: 'Kaca Sisi Kanan' },
+  ],
+  [
+    { key: 'exteriorLeft', label: 'Area Luar Sisi Kiri' },
+    { key: 'glassLeft', label: 'Kaca Sisi Kiri' },
+  ],
+  [
+    { key: 'exteriorFront', label: 'Area Luar Bagian Depan' },
+    { key: 'glassFront', label: 'Kaca Bagian Depan' },
+  ],
+  [
+    { key: 'exteriorRear', label: 'Area Luar Bagian Belakang' },
+    { key: 'glassRear', label: 'Kaca Bagian Belakang' },
+  ],
+] as const;
+
+const WASH_ROOF_SLOT = { key: 'exteriorRoof', label: 'Area Luar Atap Kendaraan' } as const;
+
+const ALL_WASH_PHOTO_SLOTS = [
+  ...WASH_REALIZATION_PAIRED_SLOTS.flat(),
+  WASH_ROOF_SLOT,
+];
+
+const MOTOR_WASH_TOP_SLOTS = [
+  { key: 'motorLeft', label: 'Sisi Kiri' },
+  { key: 'motorRight', label: 'Sisi Kanan' },
+  { key: 'motorFront', label: 'Sisi Depan' },
+] as const;
+
+const MOTOR_WASH_BOTTOM_SLOTS = [
+  { key: 'motorBack', label: 'Sisi Belakang' },
+  { key: 'motorTrunk', label: 'Bagasi Jok Motor' },
+] as const;
+
+const MOTOR_WASH_PHOTO_SLOTS = [
+  ...MOTOR_WASH_TOP_SLOTS,
+  ...MOTOR_WASH_BOTTOM_SLOTS,
+];
+
+const ALL_KNOWN_WASH_PHOTO_SLOTS = [
+  ...ALL_WASH_PHOTO_SLOTS,
+  ...MOTOR_WASH_PHOTO_SLOTS,
+];
+
+function isMotorWashRecord(w: VehicleWashScheduleRecord, vehicles: VehicleRecord[]): boolean {
+  const linked = vehicles.find((v) => v.id === w.vehicleId || v.plateNumber === w.plateNumber);
+  if (linked) {
+    if (/motor/i.test(linked.vehicleType || '')) return true;
+    if (/mobil|ambulance|hiace|luxio|avanza|fortuner|innova/i.test(linked.vehicleType || '')) return false;
+  }
+  const combined = `${w.vehicleName || ''} ${w.plateNumber || ''}`;
+  return /\bmotor\b|\bmio\b|\bbeat\b|\bvario\b|\bscoopy\b|\bpcx\b|\bnmax\b|\bmtr-/i.test(combined);
+}
 
 interface MaintTaxProps {
   token: string;
@@ -37,6 +134,7 @@ interface MaintTaxProps {
   permissions: RolePermissionEntry[];
   userName: string;
   masterItems: MasterItemRecord[];
+  initialTab?: 'pajak' | 'kir' | 'gps' | 'sim';
   onNavigate?: (menu: ErpMenuId) => void;
   onChecklistChanged?: () => void | Promise<void>;
 }
@@ -60,45 +158,84 @@ export function VehicleMaintenanceModule({
   const [records, setRecords] = useState<VehicleMaintenanceRecord[]>([]);
   const [washRecords, setWashRecords] = useState<VehicleWashScheduleRecord[]>([]);
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
+  const [operationalLogs, setOperationalLogs] = useState<FleetOperationalLogRecord[]>([]);
   const [openServisModal, setOpenServisModal] = useState(false);
+  const [openDahisModal, setOpenDahisModal] = useState(false);
   const [openWashModal, setOpenWashModal] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<'Semua' | 'Jadwal' | 'Dahis'>('Semua');
   const [error, setError] = useState<string | null>(null);
 
-  // Form Servis Kendaraan
+  // Form Tambah Jadwal Servis Kendaraan (Service Rutin Auto Lock, tanpa Biaya & tanpa Bengkel)
   const [vehicleId, setVehicleId] = useState('');
-  const [serviceType, setServiceType] = useState('');
-  const [serviceDate, setServiceDate] = useState(() => getTodayIso());
+  const [serviceDate, setServiceDate] = useState('');
   const [odometer, setOdometer] = useState('0');
-  const [workshop, setWorkshop] = useState('');
-  const [serviceCost, setServiceCost] = useState('0');
-  const [nextServiceDate, setNextServiceDate] = useState(() => getTodayIso());
+  const [odometerSourceInfo, setOdometerSourceInfo] = useState('');
+  const [nextServiceDate, setNextServiceDate] = useState('');
   const [nextServiceOdometer, setNextServiceOdometer] = useState('0');
   const [notes, setNotes] = useState('');
+
+  // Form Tambah Dahis Servis Kendaraan
+  const [dahisVehicleId, setDahisVehicleId] = useState('');
+  const [dahisServiceDate, setDahisServiceDate] = useState(() => getTodayIso());
+  const [dahisOdometer, setDahisOdometer] = useState('0');
+  const [dahisWorkshop, setDahisWorkshop] = useState('');
+  const [dahisServiceType, setDahisServiceType] = useState('');
+  const [dahisCost, setDahisCost] = useState('0');
+  const [dahisEvidence, setDahisEvidence] = useState<CompressedEvidenceFile | null>(null);
+  const [compressingPdf, setCompressingPdf] = useState(false);
+  const [dahisNotes, setDahisNotes] = useState('');
+  const dahisFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Evidence preview modal
+  const [previewEvidence, setPreviewEvidence] = useState<{
+    url: string;
+    fileName: string;
+    mimeType: string;
+    isObjectUrl: boolean;
+  } | null>(null);
 
   // Form Jadwal Pencucian Kendaraan
   const [washVehicleId, setWashVehicleId] = useState('');
   const [washDate, setWashDate] = useState(() => getTodayIso());
-  const [washType, setWashType] = useState('Cuci Body, Interior & Vakum');
+  const [washType, setWashType] = useState('');
   const [washLocation, setWashLocation] = useState('');
   const [washPic, setWashPic] = useState(userName ?? '');
-  const [washStatus, setWashStatus] = useState<VehicleWashScheduleRecord['status']>('Terjadwal');
   const [washNotes, setWashNotes] = useState('');
+
+  // Modal Realisasi Pembersihan Kendaraan (Khusus Jenis Pencucian Mingguan)
+  const [activeWashRealization, setActiveWashRealization] = useState<VehicleWashScheduleRecord | null>(null);
+  const [realizationDriverName, setRealizationDriverName] = useState('');
+  const [realizationPhotos, setRealizationPhotos] = useState<Record<string, VehicleWashRealizationPhoto>>({});
+  const [realizationOfficerName, setRealizationOfficerName] = useState('');
+  const [realizationOfficerSignature, setRealizationOfficerSignature] = useState('');
+  const [savingRealization, setSavingRealization] = useState(false);
+  const [washCameraSlotKey, setWashCameraSlotKey] = useState<string | null>(null);
+  const [compressingSlotKey, setCompressingSlotKey] = useState<string | null>(null);
+  const [realizationPhotoPreview, setRealizationPhotoPreview] = useState<{
+    label: string;
+    photo: VehicleWashRealizationPhoto;
+  } | null>(null);
+  const washGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const washGallerySlotKeyRef = useRef<string | null>(null);
 
   const canCreate = hasModulePermission(roleCode, permissions, 'vehicle-maintenance', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'vehicle-maintenance', 'edit');
 
   const load = useCallback(async () => {
     try {
-      const [mRes, wRes, fRes] = await Promise.all([
+      const [mRes, wRes, fRes, opsRes] = await Promise.all([
         erpApi.getVehicleMaintenance(token),
         erpApi.getVehicleWash(token).catch(() => ({ records: [] })),
         erpApi.getFleet(token),
+        erpApi.getFleetOperationalLogs(token).catch(() => ({ logs: [] as FleetOperationalLogRecord[] })),
       ]);
       setRecords(mRes.records);
       setWashRecords(wRes.records);
       setVehicles(fRes.vehicles);
+      setOperationalLogs(opsRes.logs ?? []);
       if (fRes.vehicles[0]) {
         setVehicleId((prev) => prev || fRes.vehicles[0].id);
+        setDahisVehicleId((prev) => prev || fRes.vehicles[0].id);
         setWashVehicleId((prev) => prev || fRes.vehicles[0].id);
       }
     } catch (err) {
@@ -110,47 +247,237 @@ export function VehicleMaintenanceModule({
     load();
   }, [load]);
 
-  const handleOpenServisModal = () => {
+  const computeNextServiceDate = useCallback(
+    (dateValue: string, targetVehId: string): string => {
+      const clean = (dateValue || '').trim().slice(0, 10);
+      if (!clean) return '';
+      const veh = vehicles.find((v) => v.id === targetVehId);
+      const isMotor = /motor/i.test(`${veh?.vehicleType || ''} ${veh?.name || ''}`);
+      return addMonthsToIsoDate(clean, isMotor ? 1 : 6);
+    },
+    [vehicles],
+  );
+
+  const resolveConnectedChecklistOdometer = useCallback(
+    (
+      targetVehId: string,
+      vehList: VehicleRecord[] = vehicles,
+      logsList: FleetOperationalLogRecord[] = operationalLogs,
+    ): { odo: number; nextTargetOdo: number; sourceLabel: string } => {
+      const veh = vehList.find((v) => v.id === targetVehId);
+      if (!veh) return { odo: 0, nextTargetOdo: 0, sourceLabel: '' };
+      const activeShift = getCurrentTransportationShift();
+      const today = getTodayIso();
+      const normPlate = (veh.plateNumber || '').trim().toUpperCase();
+      const vehLogs = logsList.filter(
+        (l) =>
+          (l.plateNumber || '').trim().toUpperCase() === normPlate &&
+          typeof l.odometer === 'number' &&
+          l.odometer > 0,
+      );
+      const exactTodayShift = vehLogs.find((l) => l.logDate === today && l.shift === activeShift);
+      const todayLatest = vehLogs
+        .filter((l) => l.logDate === today)
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+      const latestOverall = [...vehLogs].sort(
+        (a, b) => b.logDate.localeCompare(a.logDate) || (b.updatedAt || '').localeCompare(a.updatedAt || ''),
+      )[0];
+
+      const chosenLog = exactTodayShift ?? todayLatest ?? latestOverall;
+      const odo = chosenLog?.odometer ?? (veh.currentOdometer || 0);
+      const intervalKm = getServiceOdometerIntervalKm(`${veh.vehicleType || ''} ${veh.name || ''}`);
+      const nextTargetOdo = odo > 0 ? odo + intervalKm : 0;
+
+      const sourceLabel = exactTodayShift
+        ? `Terkoneksi Ceklist Hari Ini (Shift ${activeShift})`
+        : todayLatest
+          ? `Terkoneksi Ceklist Hari Ini (Shift ${todayLatest.shift})`
+          : latestOverall
+            ? `Terkoneksi Ceklist Terakhir (${latestOverall.logDate} Shift ${latestOverall.shift})`
+            : `Master Armada (Shift ${activeShift} belum mengisi KM ceklist)`;
+
+      return { odo, nextTargetOdo, sourceLabel };
+    },
+    [vehicles, operationalLogs],
+  );
+
+  const handleOpenServisModal = async () => {
     setError(null);
-    if (!vehicleId && vehicles[0]) setVehicleId(vehicles[0].id);
-    setServiceType('');
-    setServiceDate(getTodayIso());
-    setOdometer('0');
-    setWorkshop('');
-    setServiceCost('0');
-    setNextServiceDate(getTodayIso());
-    setNextServiceOdometer('0');
+    const targetVehId = vehicleId || vehicles[0]?.id || '';
+    if (!vehicleId && targetVehId) setVehicleId(targetVehId);
+    setServiceDate('');
+    setNextServiceDate('');
     setNotes('');
     setOpenServisModal(true);
+
+    let freshLogs = operationalLogs;
+    try {
+      const opsRes = await erpApi.getFleetOperationalLogs(token);
+      freshLogs = opsRes.logs ?? operationalLogs;
+      setOperationalLogs(freshLogs);
+    } catch {
+      // Fallback to cached logs
+    }
+    const { odo, nextTargetOdo, sourceLabel } = resolveConnectedChecklistOdometer(targetVehId, vehicles, freshLogs);
+    setOdometer(String(odo));
+    setNextServiceOdometer(String(nextTargetOdo));
+    setOdometerSourceInfo(sourceLabel);
+  };
+
+  const handleServisVehicleChange = (nextVehId: string) => {
+    setVehicleId(nextVehId);
+    const { odo, nextTargetOdo, sourceLabel } = resolveConnectedChecklistOdometer(nextVehId);
+    setOdometer(String(odo));
+    setNextServiceOdometer(String(nextTargetOdo));
+    setOdometerSourceInfo(sourceLabel);
+    if (serviceDate) {
+      setNextServiceDate(computeNextServiceDate(serviceDate, nextVehId));
+    }
+  };
+
+  const handleServisDateChange = (nextDate: string) => {
+    setServiceDate(nextDate);
+    if (nextDate.trim()) {
+      setNextServiceDate(computeNextServiceDate(nextDate, vehicleId));
+    } else {
+      setNextServiceDate('');
+    }
+  };
+
+  const handleOpenDahisModal = () => {
+    setError(null);
+    if (!dahisVehicleId && vehicles[0]) setDahisVehicleId(vehicles[0].id);
+    setDahisServiceDate(getTodayIso());
+    setDahisOdometer('0');
+    setDahisWorkshop('');
+    setDahisServiceType('');
+    setDahisCost('0');
+    setDahisEvidence(null);
+    setDahisNotes('');
+    setOpenDahisModal(true);
   };
 
   const handleOpenWashModal = () => {
     setError(null);
     if (!washVehicleId && vehicles[0]) setWashVehicleId(vehicles[0].id);
     setWashDate(getTodayIso());
-    setWashType('Cuci Body, Interior & Vakum');
+    setWashType('');
     setWashLocation('');
     setWashPic(userName ?? '');
-    setWashStatus('Terjadwal');
     setWashNotes('');
     setOpenWashModal(true);
+  };
+
+  const handleOpenWashRealization = (w: VehicleWashScheduleRecord) => {
+    setError(null);
+    if (!/mingguan/i.test(w.washType || '')) {
+      setError('Tab kartu Realisasi Pembersihan Kendaraan berlaku khusus untuk Jenis Pencucian Mingguan.');
+      return;
+    }
+    setActiveWashRealization(w);
+    setRealizationDriverName(w.realization?.driverName ?? w.pic ?? '');
+    setRealizationPhotos(w.realization?.photos ? { ...w.realization.photos } : {});
+    setRealizationOfficerName(w.realization?.officerName ?? userName ?? '');
+    setRealizationOfficerSignature(w.realization?.officerSignatureData ?? '');
+    setWashCameraSlotKey(null);
+    setCompressingSlotKey(null);
+    setRealizationPhotoPreview(null);
+  };
+
+  const handleWashGalleryTrigger = (slotKey: string) => {
+    washGallerySlotKeyRef.current = slotKey;
+    washGalleryInputRef.current?.click();
+  };
+
+  const handleWashGalleryFileChange = async (file: File | null | undefined) => {
+    const slotKey = washGallerySlotKeyRef.current;
+    if (!file || !slotKey) return;
+    setCompressingSlotKey(slotKey);
+    setError(null);
+    try {
+      const compressed = await compressImageFileToJpeg(file, `cuci_${slotKey}`, 900, 90_000);
+      setRealizationPhotos((prev) => ({
+        ...prev,
+        [slotKey]: {
+          dataUrl: compressed.dataUrl,
+          fileName: compressed.fileName,
+          sizeBytes: compressed.sizeBytes,
+        },
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses dan mengompresi foto.');
+    } finally {
+      setCompressingSlotKey(null);
+      washGallerySlotKeyRef.current = null;
+      if (washGalleryInputRef.current) washGalleryInputRef.current.value = '';
+    }
+  };
+
+  const handleWashCameraCapture = (photo: CompressedCameraPhoto) => {
+    if (!washCameraSlotKey) return;
+    setRealizationPhotos((prev) => ({
+      ...prev,
+      [washCameraSlotKey]: {
+        dataUrl: photo.dataUrl,
+        fileName: photo.fileName,
+        sizeBytes: photo.sizeBytes,
+      },
+    }));
+    setWashCameraSlotKey(null);
+  };
+
+  const handleSaveWashRealization = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWashRealization) return;
+    setError(null);
+    if (!realizationDriverName.trim()) {
+      setError('Nama Driver wajib diisi.');
+      return;
+    }
+    if (!realizationOfficerName.trim()) {
+      setError('Nama Petugas wajib diisi.');
+      return;
+    }
+    if (!realizationOfficerSignature) {
+      setError('Paraf Digital Petugas wajib dibubuhkan terlebih dahulu.');
+      return;
+    }
+    setSavingRealization(true);
+    try {
+      const realizationPayload: VehicleWashRealizationData = {
+        driverName: realizationDriverName.trim(),
+        photos: realizationPhotos,
+        officerName: realizationOfficerName.trim(),
+        officerSignatureData: realizationOfficerSignature,
+        updatedAt: new Date().toISOString(),
+      };
+      await erpApi.updateVehicleWash(token, activeWashRealization.id, {
+        status: 'Selesai',
+        pic: realizationDriverName.trim(),
+        realization: realizationPayload,
+      });
+      setActiveWashRealization(null);
+      await load();
+      await onChecklistChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan realisasi pembersihan kendaraan.');
+    } finally {
+      setSavingRealization(false);
+    }
   };
 
   const handleCreateServis = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!serviceType.trim()) {
-      setError('Jenis Servis wajib diisi.');
-      return;
-    }
     try {
       await erpApi.createVehicleMaintenance(token, {
+        serviceCategory: 'Jadwal',
         vehicleId,
-        serviceType: serviceType.trim(),
+        serviceType: 'Service Rutin',
         serviceDate,
         odometer: Number(odometer) || 0,
-        workshop: workshop.trim(),
-        serviceCost: Number(serviceCost) || 0,
+        workshop: '',
+        serviceCost: 0,
         nextServiceDate,
         nextServiceOdometer: Number(nextServiceOdometer) || 0,
         status: 'Planned',
@@ -164,10 +491,83 @@ export function VehicleMaintenanceModule({
     }
   };
 
+  const handleDahisFileSelect = async (file: File | null | undefined) => {
+    if (!file) return;
+    setCompressingPdf(true);
+    setError(null);
+    try {
+      const compressed = await compressServiceEvidenceFile(file, 'dahis_servis');
+      setDahisEvidence(compressed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses & mengompresi file dokumentasi.');
+    } finally {
+      setCompressingPdf(false);
+      if (dahisFileRef.current) dahisFileRef.current.value = '';
+    }
+  };
+
+  const handleCreateDahis = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!dahisServiceType.trim()) {
+      setError('Jenis Service wajib diisi.');
+      return;
+    }
+    try {
+      await erpApi.createVehicleMaintenance(token, {
+        serviceCategory: 'Dahis',
+        vehicleId: dahisVehicleId,
+        serviceType: dahisServiceType.trim(),
+        serviceDate: dahisServiceDate,
+        odometer: Number(dahisOdometer) || 0,
+        workshop: dahisWorkshop.trim(),
+        serviceCost: Number(dahisCost) || 0,
+        nextServiceDate: '',
+        nextServiceOdometer: 0,
+        status: 'Completed',
+        evidenceFileName: dahisEvidence?.fileName,
+        evidenceMimeType: dahisEvidence?.mimeType,
+        evidenceDataUrl: dahisEvidence?.dataUrl,
+        evidenceCompression: dahisEvidence?.compression,
+        evidenceOriginalBytes: dahisEvidence?.originalBytes,
+        evidenceCompressedBytes: dahisEvidence?.compressedBytes,
+        notes: dahisNotes.trim(),
+      });
+      setOpenDahisModal(false);
+      await load();
+      await onChecklistChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data Dahis Servis.');
+    }
+  };
+
+  const handleOpenEvidence = async (r: VehicleMaintenanceRecord) => {
+    if (!r.evidenceDataUrl) return;
+    try {
+      const mimeType = r.evidenceMimeType || 'application/pdf';
+      const resolved = await resolveEvidenceBlobUrl(r.evidenceDataUrl, r.evidenceCompression, mimeType);
+      setPreviewEvidence({
+        url: resolved,
+        fileName: r.evidenceFileName || 'Bukti_Servis.pdf',
+        mimeType,
+        isObjectUrl: resolved.startsWith('blob:'),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membuka dokumen bukti servis.');
+    }
+  };
+
+  const closePreviewEvidence = () => {
+    if (previewEvidence?.isObjectUrl) {
+      URL.revokeObjectURL(previewEvidence.url);
+    }
+    setPreviewEvidence(null);
+  };
+
   const handleMarkServisDone = async (id: string) => {
     setError(null);
     try {
-      await erpApi.updateVehicleMaintenance(token, id, { status: 'Completed' });
+      await erpApi.updateVehicleMaintenance(token, id, { status: 'Sudah Servis' });
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -200,7 +600,7 @@ export function VehicleMaintenanceModule({
         washType: washType.trim(),
         location: washLocation.trim(),
         pic: washPic.trim(),
-        status: washStatus,
+        status: 'Terjadwal',
         notes: washNotes.trim(),
       });
       setOpenWashModal(false);
@@ -235,7 +635,11 @@ export function VehicleMaintenanceModule({
 
   const refDate = new Date();
   const vehMap = new Map(vehicles.map((v) => [v.id, v]));
-  const totalCost = records.reduce((a, b) => a + b.serviceCost, 0);
+  const filteredServiceRecords = useMemo(() => {
+    if (categoryFilter === 'Semua') return records;
+    return records.filter((r) => (r.serviceCategory ?? 'Jadwal') === categoryFilter);
+  }, [records, categoryFilter]);
+  const dahisCount = records.filter((r) => r.serviceCategory === 'Dahis').length;
 
   const washPendingCount = washRecords.filter(
     (w) => w.status === 'Terjadwal' || w.status === 'Belum Terlaksana',
@@ -262,35 +666,45 @@ export function VehicleMaintenanceModule({
                   exportRowsToExcel(
                     'Laporan-Servis-Kendaraan',
                     'Laporan Servis Kendaraan Operasional',
-                    ['Kode Servis', 'Plat Nomor', 'Nama Kendaraan', 'Jenis Servis', 'Bengkel', 'Odometer', 'Biaya', 'Jadwal Berikutnya', 'Status'],
-                    records.map((r) => ({
-                      'Kode Servis': r.maintenanceCode,
+                    ['Kategori', 'Plat Nomor', 'Nama Kendaraan', 'Tanggal Servis', 'Jenis Servis', 'Bengkel', 'Odometer', 'Jadwal Berikutnya', 'Status'],
+                    filteredServiceRecords.map((r) => ({
+                      Kategori: r.serviceCategory ?? 'Jadwal',
                       'Plat Nomor': r.plateNumber,
                       'Nama Kendaraan': r.vehicleName,
+                      'Tanggal Servis': r.serviceDate,
                       'Jenis Servis': r.serviceType,
                       Bengkel: r.workshop,
                       Odometer: r.odometer,
-                      Biaya: r.serviceCost,
-                      'Jadwal Berikutnya': r.nextServiceDate,
+                      'Jadwal Berikutnya': r.nextServiceDate || '-',
                       Status: r.status,
                     })),
                     { generatedBy: userName },
                   )
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03]"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export Excel
               </button>
               {canCreate && (
-                <button
-                  type="button"
-                  onClick={handleOpenServisModal}
-                  className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Jadwalkan Servis
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleOpenServisModal}
+                    className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Jadwalkan Servis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenDahisModal}
+                    className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Dahis Servis
+                  </button>
+                </>
               )}
             </>
           ) : (
@@ -301,15 +715,14 @@ export function VehicleMaintenanceModule({
                   exportRowsToExcel(
                     'Jadwal-Pencucian-Kendaraan',
                     'Laporan Jadwal Pencucian Kendaraan Operasional',
-                    ['Kode', 'Plat Nomor', 'Kendaraan', 'Tanggal', 'Jenis Pencucian', 'Lokasi / Vendor', 'PIC', 'Status', 'Catatan'],
+                    ['Plat Nomor', 'Kendaraan', 'Tanggal', 'Jenis Pencucian', 'Lokasi Pencucian', 'PIC / Driver', 'Status', 'Catatan'],
                     washRecords.map((w) => ({
-                      Kode: w.washCode,
                       'Plat Nomor': w.plateNumber,
                       Kendaraan: w.vehicleName,
                       Tanggal: w.washDate,
                       'Jenis Pencucian': w.washType,
-                      'Lokasi / Vendor': w.location,
-                      PIC: w.pic,
+                      'Lokasi Pencucian': w.location,
+                      'PIC / Driver': w.pic,
                       Status: w.status,
                       Catatan: w.notes,
                     })),
@@ -375,40 +788,66 @@ export function VehicleMaintenanceModule({
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Total Jadwal Servis</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Total Servis Kendaraan</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
                 {records.length}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Belum Terlaksana / Overdue</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Jatuh Tempo / Belum Terlaksana</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
-                {records.filter((r) => r.status !== 'Completed').length}
+                {records.filter((r) => !isMaintenanceCompletedStatus(r.status)).length}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Pengingat Aktif (≤30 Hari)</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Pengingat Aktif (≤30 Hari / Odo)</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
                 {
-                  records.filter((r) =>
-                    ['7 Hari', '14 Hari', '30 Hari'].includes(
-                      classifyMaintenanceReminder(
-                        r.nextServiceDate,
-                        vehMap.get(r.vehicleId)?.currentOdometer ?? r.odometer,
-                        r.nextServiceOdometer,
-                        r.status,
-                        refDate,
-                      ).tier,
-                    ),
+                  records.filter(
+                    (r) =>
+                      isMaintenanceDueActiveStatus(r.status) ||
+                      (Boolean(r.nextServiceDate) &&
+                        ['7 Hari', '14 Hari', '30 Hari'].includes(
+                          classifyMaintenanceReminder(
+                            r.nextServiceDate,
+                            vehMap.get(r.vehicleId)?.currentOdometer ?? r.odometer,
+                            r.nextServiceOdometer,
+                            r.status,
+                            refDate,
+                          ).tier,
+                        )),
                   ).length
                 }
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Total Biaya Servis</div>
-              <div className="text-xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
-                {formatIdr(totalCost)}
+              <div className="text-xs text-slate-500 dark:text-slate-400">Dahis Servis</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
+                {dahisCount}
               </div>
+            </div>
+          </div>
+
+          {/* Filter Kategori Riwayat Servis */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
+              Riwayat Servis Kendaraan ({filteredServiceRecords.length})
+            </div>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70">
+              {(['Semua', 'Jadwal', 'Dahis'] as const).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setCategoryFilter(opt)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    categoryFilter === opt
+                      ? 'btn-ocean shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -416,49 +855,93 @@ export function VehicleMaintenanceModule({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Kode</th>
+                  <th className="px-4 py-3 font-semibold">Kategori</th>
                   <th className="px-4 py-3 font-semibold">Kendaraan</th>
+                  <th className="px-4 py-3 font-semibold">Tgl Terdeteksi &amp; KM Saat Ini</th>
                   <th className="px-4 py-3 font-semibold">Jenis Servis &amp; Bengkel</th>
-                  <th className="px-4 py-3 font-semibold">Jadwal Berikutnya</th>
+                  <th className="px-4 py-3 font-semibold">Target Odo Berikutnya</th>
                   <th className="px-4 py-3 font-semibold">Pengingat</th>
-                  <th className="px-4 py-3 font-semibold">Biaya</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {records.length === 0 ? (
+                {filteredServiceRecords.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
-                      Belum ada jadwal servis kendaraan. Klik &ldquo;Jadwalkan Servis&rdquo; untuk menambahkan data baru.
+                      Belum ada data servis kendaraan. Klik &ldquo;+ Jadwalkan Servis&rdquo; atau &ldquo;+ Dahis Servis&rdquo; untuk menambahkan data baru.
                     </td>
                   </tr>
                 ) : (
-                  records.map((r) => {
+                  filteredServiceRecords.map((r) => {
+                    const rowCat: 'Jadwal' | 'Dahis' = r.serviceCategory === 'Dahis' ? 'Dahis' : 'Jadwal';
+                    const isCompleted = isMaintenanceCompletedStatus(r.status);
+                    const isDueActive = isMaintenanceDueActiveStatus(r.status);
                     const curOdo = vehMap.get(r.vehicleId)?.currentOdometer ?? r.odometer;
-                    const rem = classifyMaintenanceReminder(
-                      r.nextServiceDate,
-                      curOdo,
-                      r.nextServiceOdometer,
-                      r.status,
-                      refDate,
-                    );
+                    const rem =
+                      r.nextServiceDate || isDueActive
+                        ? classifyMaintenanceReminder(
+                            r.nextServiceDate,
+                            curOdo,
+                            r.nextServiceOdometer,
+                            r.status,
+                            refDate,
+                          )
+                        : { tier: isCompleted ? 'Selesai' : 'Normal', daysRemaining: 999, kmRemaining: 0 };
                     return (
                       <tr key={r.id} className="hover:bg-white/60 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3 font-mono font-semibold text-[#1D63B8] dark:text-sky-400">
-                          {r.maintenanceCode}
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-block px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                              rowCat === 'Dahis'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'bg-sky-50 text-[#0D3B7A] dark:bg-sky-950/40 dark:text-sky-300'
+                            }`}
+                          >
+                            {rowCat}
+                          </span>
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{r.plateNumber}</div>
                           <div className="text-[11px] text-slate-500">{r.vehicleName}</div>
                         </td>
-                        <td className="px-4 py-3 max-w-xs">
-                          <div className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">{r.serviceType}</div>
-                          {r.workshop && <div className="text-[11px] text-slate-500 mt-0.5">{r.workshop}</div>}
-                          {r.notes && <div className="text-[11px] text-slate-400 mt-0.5">Catatan: {r.notes}</div>}
+                        <td className="px-4 py-3 font-mono tabular-nums">
+                          <div className="text-slate-800 dark:text-slate-100 font-semibold">
+                            {r.serviceDate ? r.serviceDate.replace('T', ' ') : '-'}
+                          </div>
+                          <div className="text-[11px] font-semibold text-[#0D3B7A] dark:text-sky-300">
+                            {r.odometer > 0 ? `KM Saat Ini: ${r.odometer.toLocaleString('id-ID')} km` : '-'}
+                          </div>
+                          {r.lastChecklistDate && (
+                            <div className="text-[10px] text-slate-500">
+                              Ceklist terakhir: {r.lastChecklistDate}
+                            </div>
+                          )}
                         </td>
-                        <td className="px-4 py-3 font-mono">
-                          <div>{r.nextServiceDate || '-'}</div>
+                        <td className="px-4 py-3 max-w-xs">
+                          <div className="whitespace-pre-wrap font-medium text-slate-800 dark:text-slate-100">
+                            {r.serviceType}
+                          </div>
+                          {r.workshop && <div className="text-[11px] text-slate-500 mt-0.5">{r.workshop}</div>}
+                          {r.serviceCost > 0 && (
+                            <div className="text-[11px] font-mono font-semibold text-[#00A859] mt-0.5">
+                              Biaya: {formatIdr(r.serviceCost)}
+                            </div>
+                          )}
+                          {r.notes && <div className="text-[11px] text-slate-400 mt-0.5">Catatan: {r.notes}</div>}
+                          {r.evidenceDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEvidence(r)}
+                              className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1D63B8]/10 text-[#1D63B8] dark:text-sky-300 text-[11px] font-semibold hover:bg-[#1D63B8]/20 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>{r.evidenceFileName || 'Lihat Bukti PDF'}</span>
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums">
+                          <div>{r.nextServiceDate ? r.nextServiceDate.replace('T', ' ') : '-'}</div>
                           {r.nextServiceOdometer > 0 && (
                             <div className="text-[11px] text-slate-500">
                               Target {r.nextServiceOdometer.toLocaleString('id-ID')} km
@@ -481,36 +964,41 @@ export function VehicleMaintenanceModule({
                             {rem.tier}
                           </span>
                         </td>
-                        <td className="px-4 py-3 font-mono">{formatIdr(r.serviceCost)}</td>
                         <td className="px-4 py-3">
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                              r.status === 'Completed'
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap ${
+                              isCompleted
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : isDueActive
+                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
                                 : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
                             }`}
                           >
-                            {r.status === 'Completed' ? 'Selesai' : 'Belum Terlaksana'}
+                            {isCompleted
+                              ? 'Sudah Servis'
+                              : isDueActive
+                              ? 'Jatuh Tempo / Perlu Servis'
+                              : 'Belum Terlaksana'}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            {canEdit && r.status !== 'Completed' && (
+                            {canEdit && !isCompleted && (
                               <button
                                 type="button"
                                 onClick={() => handleMarkServisDone(r.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
                               >
                                 <CheckCircle2 className="w-3 h-3" />
-                                Selesai
+                                Sudah Servis
                               </button>
                             )}
                             {canEdit && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteServis(r.id)}
-                                title="Hapus jadwal servis"
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                title="Hapus data servis"
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -561,11 +1049,10 @@ export function VehicleMaintenanceModule({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Kode</th>
                   <th className="px-4 py-3 font-semibold">Kendaraan</th>
                   <th className="px-4 py-3 font-semibold">Tanggal</th>
                   <th className="px-4 py-3 font-semibold">Jenis Pencucian &amp; Lokasi</th>
-                  <th className="px-4 py-3 font-semibold">PIC</th>
+                  <th className="px-4 py-3 font-semibold">PIC / Driver</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
@@ -573,76 +1060,111 @@ export function VehicleMaintenanceModule({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {washRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={6} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada jadwal pencucian kendaraan. Klik &ldquo;Tambah Jadwal Pencucian&rdquo; untuk menjadwalkan.
                     </td>
                   </tr>
                 ) : (
-                  washRecords.map((w) => (
-                    <tr key={w.id} className="hover:bg-white/60 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3 font-mono font-semibold text-[#1D63B8] dark:text-sky-400">
-                        {w.washCode}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">{w.plateNumber}</div>
-                        <div className="text-[11px] text-slate-500">{w.vehicleName}</div>
-                      </td>
-                      <td className="px-4 py-3 font-mono">{w.washDate}</td>
-                      <td className="px-4 py-3 max-w-xs">
-                        <div className="text-slate-800 dark:text-slate-100 font-medium">{w.washType}</div>
-                        {w.location && <div className="text-[11px] text-slate-500">{w.location}</div>}
-                        {w.notes && <div className="text-[11px] text-slate-400 mt-0.5">Catatan: {w.notes}</div>}
-                      </td>
-                      <td className="px-4 py-3">{w.pic || '-'}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                            w.status === 'Selesai'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                              : w.status === 'Tidak Sesuai'
-                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                          }`}
-                        >
-                          {w.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {canEdit && w.status !== 'Selesai' && (
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateWashStatus(w.id, 'Selesai')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              Selesai
-                            </button>
+                  washRecords.map((w) => {
+                    const isWeekly = /mingguan/i.test(w.washType || '');
+                    const isMotor = isMotorWashRecord(w, vehicles);
+                    const totalSlots = isMotor ? MOTOR_WASH_PHOTO_SLOTS.length : ALL_WASH_PHOTO_SLOTS.length;
+                    const uploadedCount = w.realization?.photos
+                      ? Object.keys(w.realization.photos).length
+                      : 0;
+                    return (
+                      <tr
+                        key={w.id}
+                        onClick={() => handleOpenWashRealization(w)}
+                        title={
+                          isWeekly
+                            ? 'Klik baris untuk membuka Realisasi Pembersihan Kendaraan (Mingguan)'
+                            : 'Realisasi detail berlaku khusus untuk Jenis Pencucian Mingguan'
+                        }
+                        className={`transition-colors ${
+                          isWeekly
+                            ? 'cursor-pointer hover:bg-sky-50/70 dark:hover:bg-slate-800/60'
+                            : 'cursor-pointer hover:bg-white/60 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900 dark:text-white">{w.plateNumber}</div>
+                          <div className="text-[11px] text-slate-500">{w.vehicleName}</div>
+                        </td>
+                        <td className="px-4 py-3 font-mono">{w.washDate}</td>
+                        <td className="px-4 py-3 max-w-xs">
+                          <div className="text-slate-800 dark:text-slate-100 font-medium">{w.washType}</div>
+                          {w.location && <div className="text-[11px] text-slate-500">{w.location}</div>}
+                          {isWeekly && (
+                            <div className="text-[11px] font-semibold text-[#1D63B8] dark:text-sky-300 mt-0.5">
+                              {w.realization
+                                ? `Realisasi tersimpan (${uploadedCount}/${totalSlots} foto) · Klik untuk lihat/ubah`
+                                : 'Klik untuk isi Realisasi Pembersihan Mingguan'}
+                            </div>
                           )}
-                          {canEdit && w.status !== 'Tidak Sesuai' && (
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateWashStatus(w.id, 'Tidak Sesuai')}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-semibold hover:bg-rose-100"
-                            >
-                              <AlertTriangle className="w-3 h-3" />
-                              Tidak Sesuai
-                            </button>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteWash(w.id)}
-                              title="Hapus jadwal pencucian"
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                          {w.notes && <div className="text-[11px] text-slate-400 mt-0.5">Catatan: {w.notes}</div>}
+                        </td>
+                        <td className="px-4 py-3">{w.realization?.driverName || w.pic || '-'}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              w.status === 'Selesai'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : w.status === 'Tidak Sesuai'
+                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            }`}
+                          >
+                            {w.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            {isWeekly && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWashRealization(w)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 text-[#0D3B7A] dark:bg-sky-950/50 dark:text-sky-300 text-[11px] font-semibold hover:bg-sky-100 cursor-pointer"
+                              >
+                                <Camera className="w-3 h-3" />
+                                Realisasi
+                              </button>
+                            )}
+                            {canEdit && w.status !== 'Selesai' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateWashStatus(w.id, 'Selesai')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                Selesai
+                              </button>
+                            )}
+                            {canEdit && w.status !== 'Tidak Sesuai' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateWashStatus(w.id, 'Tidak Sesuai')}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-semibold hover:bg-rose-100"
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                Tidak Sesuai
+                              </button>
+                            )}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteWash(w.id)}
+                                title="Hapus jadwal pencucian"
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -661,9 +1183,14 @@ export function VehicleMaintenanceModule({
             onSubmit={handleCreateServis}
             className="w-full max-w-lg rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
           >
-            <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-              Tambah Jadwal Servis Kendaraan
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                Tambah Jadwal Servis Kendaraan
+              </h2>
+              <span className="text-[11px] font-bold text-[#1D63B8] dark:text-sky-300">
+                Kategori: Jadwal
+              </span>
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -671,7 +1198,7 @@ export function VehicleMaintenanceModule({
               </label>
               <select
                 value={vehicleId}
-                onChange={(e) => setVehicleId(e.target.value)}
+                onChange={(e) => handleServisVehicleChange(e.target.value)}
                 required
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               >
@@ -683,98 +1210,113 @@ export function VehicleMaintenanceModule({
               </select>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            {(() => {
+              const selectedVeh = vehicles.find((v) => v.id === vehicleId);
+              const isMotorSelected = /motor/i.test(`${selectedVeh?.vehicleType || ''} ${selectedVeh?.name || ''}`);
+              const hasPickedServiceDate = Boolean(serviceDate.trim());
+              return (
+                <div className={`grid gap-2.5 ${hasPickedServiceDate ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Tanggal Servis
+                    </label>
+                    <input
+                      type="date"
+                      value={serviceDate}
+                      onChange={(e) => handleServisDateChange(e.target.value)}
+                      required
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                  {hasPickedServiceDate && (
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Jadwal Berikutnya
+                        </label>
+                        <span className="text-[10px] font-bold text-[#00A859] dark:text-emerald-400">
+                          Otomatis +{isMotorSelected ? '1' : '6'} Bulan
+                        </span>
+                      </div>
+                      <input
+                        type="date"
+                        value={nextServiceDate}
+                        onChange={(e) => setNextServiceDate(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl border border-emerald-300/80 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs font-semibold"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Tgl Servis
-                </label>
-                <input
-                  type="date"
-                  value={serviceDate}
-                  onChange={(e) => setServiceDate(e.target.value)}
-                  required
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Odometer (km)
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Odometer (KM)
+                  </label>
+                  <span className="text-[10px] font-bold text-[#1D63B8] dark:text-sky-300">
+                    Sync Ceklist
+                  </span>
+                </div>
                 <input
                   type="number"
                   value={odometer}
-                  onChange={(e) => setOdometer(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setOdometer(val);
+                    const num = Number(val) || 0;
+                    const veh = vehicles.find((v) => v.id === vehicleId);
+                    const intervalKm = getServiceOdometerIntervalKm(`${veh?.vehicleType || ''} ${veh?.name || ''}`);
+                    setNextServiceOdometer(String(num > 0 ? num + intervalKm : 0));
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
+                {odometerSourceInfo && (
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">{odometerSourceInfo}</p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Biaya (Rp)
-                </label>
-                <input
-                  type="number"
-                  value={serviceCost}
-                  onChange={(e) => setServiceCost(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Bengkel
-                </label>
-                <input
-                  type="text"
-                  value={workshop}
-                  onChange={(e) => setWorkshop(e.target.value)}
-                  placeholder="Nama bengkel"
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Jadwal Berikutnya
-                </label>
-                <input
-                  type="date"
-                  value={nextServiceDate}
-                  onChange={(e) => setNextServiceDate(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Target Odo (km)
+                  Target Odo Berikutnya (KM)
                 </label>
                 <input
                   type="number"
                   value={nextServiceOdometer}
                   onChange={(e) => setNextServiceOdometer(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
               </div>
             </div>
 
-            {/* Jenis Servis: textinput diperbesar seperti kolom Keterangan, berada di atas kolom Catatan */}
+            {/* Jenis Servis: Auto Lock "Service Rutin" */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Jenis Servis
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={serviceType}
-                onChange={(e) => setServiceType(e.target.value)}
-                placeholder="Uraikan jenis servis, perbaikan, atau penggantian sparepart kendaraan secara lengkap..."
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
-              />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Jenis Servis
+                </label>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0D3B7A] dark:text-sky-300">
+                  <Lock className="w-3 h-3" />
+                  Auto Lock
+                </span>
+              </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  readOnly
+                  aria-readonly="true"
+                  tabIndex={-1}
+                  value="Service Rutin"
+                  className="w-full px-3 py-2.5 pr-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-not-allowed select-none"
+                />
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Catatan
+                Catatan (Optional)
               </label>
               <textarea
                 rows={2}
@@ -789,18 +1331,280 @@ export function VehicleMaintenanceModule({
               <button
                 type="button"
                 onClick={() => setOpenServisModal(false)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="btn-ocean px-4 py-2 rounded-xl text-xs font-semibold"
+                className="btn-ocean px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Simpan Jadwal
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ==================== MODAL: TAMBAH DAHIS SERVIS KENDARAAN ==================== */}
+      {openDahisModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleCreateDahis}
+            className="w-full max-w-lg rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                Tambah Dahis Servis Kendaraan
+              </h2>
+              <span className="text-[11px] font-bold text-[#00A859] dark:text-emerald-400">
+                Kategori: Dahis
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Kendaraan
+              </label>
+              <select
+                value={dahisVehicleId}
+                onChange={(e) => setDahisVehicleId(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              >
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.plateNumber} — {v.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Tanggal Servis
+                </label>
+                <input
+                  type="date"
+                  value={dahisServiceDate}
+                  onChange={(e) => setDahisServiceDate(e.target.value)}
+                  required
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Odometer (km)
+                </label>
+                <input
+                  type="number"
+                  value={dahisOdometer}
+                  onChange={(e) => setDahisOdometer(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Bengkel
+              </label>
+              <input
+                type="text"
+                value={dahisWorkshop}
+                onChange={(e) => setDahisWorkshop(e.target.value)}
+                placeholder="Nama bengkel / vendor servis"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Jenis Service *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={dahisServiceType}
+                onChange={(e) => setDahisServiceType(e.target.value)}
+                placeholder="Uraikan jenis service atau perbaikan kendaraan..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Biaya (Rp)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={dahisCost}
+                onChange={(e) => setDahisCost(e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              />
+            </div>
+
+            {/* Bukti Dokumentasi Service (PDF, Auto Compress) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Bukti Dokumentasi Service (File PDF)
+                </label>
+                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  PDF / Foto · Auto-Compress
+                </span>
+              </div>
+
+              <input
+                ref={dahisFileRef}
+                type="file"
+                accept="application/pdf,.pdf,image/*"
+                className="hidden"
+                onChange={(e) => handleDahisFileSelect(e.target.files?.[0])}
+              />
+
+              <button
+                type="button"
+                disabled={compressingPdf}
+                onClick={() => dahisFileRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-[#1D63B8]/60 bg-[#1D63B8]/5 hover:bg-[#1D63B8]/10 text-[#0D3B7A] dark:text-sky-300 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>
+                  {compressingPdf
+                    ? 'Mengompresi file secara otomatis...'
+                    : dahisEvidence
+                      ? 'Ganti File PDF / Bukti Service'
+                      : 'Pilih File PDF Bukti Service (Auto Compress)'}
+                </span>
+              </button>
+
+              {dahisEvidence && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-[#00A859] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {dahisEvidence.fileName}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {Math.max(1, Math.round(dahisEvidence.originalBytes / 1024))} KB →{' '}
+                        {Math.max(1, Math.round(dahisEvidence.compressedBytes / 1024))} KB (
+                        {dahisEvidence.compression === 'gzip'
+                          ? 'PDF Terkompresi'
+                          : dahisEvidence.compression === 'jpeg'
+                            ? 'Foto Terkompresi'
+                            : 'PDF Tersimpan'}
+                        )
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDahisEvidence(null)}
+                    className="p-1 rounded-lg text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 shrink-0 cursor-pointer"
+                    title="Hapus file"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Catatan (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={dahisNotes}
+                onChange={(e) => setDahisNotes(e.target.value)}
+                placeholder="Catatan tambahan (opsional)..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setOpenDahisModal(false)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={compressingPdf}
+                className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Simpan Dahis Servis
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ==================== MODAL: PREVIEW BUKTI PDF / FOTO SERVIS ==================== */}
+      {previewEvidence && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={closePreviewEvidence}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-[#1D63B8] shrink-0" />
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {previewEvidence.fileName}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewEvidence.url}
+                  download={previewEvidence.fileName}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0D3B7A] text-white text-xs font-semibold hover:bg-[#1D63B8]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh File
+                </a>
+                <button
+                  type="button"
+                  onClick={closePreviewEvidence}
+                  className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-slate-100 dark:bg-slate-950 h-[72vh]">
+              {previewEvidence.mimeType === 'application/pdf' ? (
+                <iframe
+                  src={previewEvidence.url}
+                  title={previewEvidence.fileName}
+                  className="w-full h-full border-0"
+                />
+              ) : (
+                <img
+                  src={previewEvidence.url}
+                  alt={previewEvidence.fileName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -837,7 +1641,7 @@ export function VehicleMaintenanceModule({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Pencucian
@@ -847,36 +1651,6 @@ export function VehicleMaintenanceModule({
                   value={washDate}
                   onChange={(e) => setWashDate(e.target.value)}
                   required
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Status Pelaksanaan
-                </label>
-                <select
-                  value={washStatus}
-                  onChange={(e) => setWashStatus(e.target.value as VehicleWashScheduleRecord['status'])}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Terjadwal">Terjadwal</option>
-                  <option value="Selesai">Selesai</option>
-                  <option value="Belum Terlaksana">Belum Terlaksana</option>
-                  <option value="Tidak Sesuai">Tidak Sesuai</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Lokasi / Tempat Cuci
-                </label>
-                <input
-                  type="text"
-                  value={washLocation}
-                  onChange={(e) => setWashLocation(e.target.value)}
-                  placeholder="Area Cuci RS / Vendor Car Wash"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
@@ -894,23 +1668,52 @@ export function VehicleMaintenanceModule({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Jenis Pencucian
-              </label>
-              <textarea
-                rows={2}
-                required
-                value={washType}
-                onChange={(e) => setWashType(e.target.value)}
-                placeholder="Contoh: Cuci body lengkap, vakum interior, disinfeksi kabin ambulance..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
-              />
+            <div className={`grid gap-3 ${washType === 'Rutin' || washType === 'Mingguan' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Jenis Pencucian
+                </label>
+                <select
+                  required
+                  value={washType}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setWashType(nextType);
+                    if (nextType === 'Rutin') {
+                      setWashLocation('Car Wash');
+                    } else if (nextType === 'Mingguan') {
+                      setWashLocation('Cuci RS');
+                    } else {
+                      setWashLocation('');
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value="">-- Pilih Jenis Pencucian --</option>
+                  <option value="Rutin">Rutin</option>
+                  <option value="Mingguan">Mingguan</option>
+                </select>
+              </div>
+              {(washType === 'Rutin' || washType === 'Mingguan') && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Lokasi Pencucian ({washType === 'Rutin' ? 'Car Wash' : 'Cuci RS'})
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={washLocation}
+                    onChange={(e) => setWashLocation(e.target.value)}
+                    placeholder={washType === 'Rutin' ? 'Car Wash' : 'Cuci RS'}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Catatan
+                Catatan (Optional)
               </label>
               <textarea
                 rows={2}
@@ -939,11 +1742,321 @@ export function VehicleMaintenanceModule({
           </form>
         </div>
       )}
+
+      {/* ==================== MODAL: REALISASI PEMBERSIHAN KENDARAAN (MINGGUAN) ==================== */}
+      {activeWashRealization && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveWashRealization}
+            className="w-full max-w-4xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-4 my-auto max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+              <div>
+                <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                  Realisasi Pembersihan Kendaraan
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Berlaku untuk Jenis Pencucian Mingguan · Jadwal {activeWashRealization.washDate}
+                  {activeWashRealization.location ? ` · ${activeWashRealization.location}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveWashRealization(null)}
+                className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup form realisasi"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              ref={washGalleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleWashGalleryFileChange(e.target.files?.[0])}
+            />
+
+            {/* Baris 1: Sisi kiri Kendaraan (terisi), sisi kanan Nama Driver */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Kendaraan
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0D3B7A] dark:text-sky-300">
+                    <Lock className="w-3 h-3" />
+                    Terisi Otomatis
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  readOnly
+                  tabIndex={-1}
+                  value={`${activeWashRealization.plateNumber} — ${activeWashRealization.vehicleName}`}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-not-allowed select-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Nama Driver
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={realizationDriverName}
+                  onChange={(e) => setRealizationDriverName(e.target.value)}
+                  placeholder="Masukkan nama driver"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Slot Foto Area Pembersihan: Layout Khusus Motor (3+2) vs Mobil/Ambulance (17 slot) */}
+            {(() => {
+              const isActiveMotor = isMotorWashRecord(activeWashRealization, vehicles);
+              const renderPhotoSlotCard = (slot: { key: string; label: string }) => {
+                const savedPhoto = realizationPhotos[slot.key];
+                const isBusy = compressingSlotKey === slot.key;
+                return (
+                  <div
+                    key={slot.key}
+                    className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        {slot.label}
+                      </span>
+                      {savedPhoto && (
+                        <span className="text-[10px] font-mono font-semibold text-[#00A859] shrink-0">
+                          {Math.max(1, Math.round((savedPhoto.sizeBytes || 0) / 1024))} KB
+                        </span>
+                      )}
+                    </div>
+
+                    {savedPhoto && (
+                      <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950/90 h-32">
+                        <img
+                          src={savedPhoto.dataUrl}
+                          alt={slot.label}
+                          onClick={() =>
+                            setRealizationPhotoPreview({ label: slot.label, photo: savedPhoto })
+                          }
+                          className="w-full h-full object-cover cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRealizationPhotos((prev) => {
+                              const next = { ...prev };
+                              delete next[slot.key];
+                              return next;
+                            })
+                          }
+                          title="Hapus foto"
+                          className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setWashCameraSlotKey(slot.key)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0D3B7A] hover:bg-[#1D63B8] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <Camera className="w-3 h-3" />
+                        Kamera
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleWashGalleryTrigger(slot.key)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <ImagePlus className="w-3 h-3" />
+                        {isBusy ? 'Mengompresi...' : 'Pilih dari Galeri'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              };
+
+              if (isActiveMotor) {
+                return (
+                  <div className="space-y-3">
+                    {/* Baris Atas Motor: 3 Kolom (Sisi Kiri, Sisi Kanan, Sisi Depan) */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {MOTOR_WASH_TOP_SLOTS.map((slot) => renderPhotoSlotCard(slot))}
+                    </div>
+
+                    {/* Baris Bawah Motor: 2 Kolom (Sisi Belakang, Bagasi Jok Motor) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {MOTOR_WASH_BOTTOM_SLOTS.map((slot) => renderPhotoSlotCard(slot))}
+                    </div>
+
+                    {/* Nama & Paraf Digital Petugas */}
+                    <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Nama Petugas
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={realizationOfficerName}
+                          onChange={(e) => setRealizationOfficerName(e.target.value)}
+                          placeholder="Masukkan nama petugas pemeriksa"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                        />
+                      </div>
+                      <SignaturePad
+                        label="Paraf Digital Petugas"
+                        value={realizationOfficerSignature}
+                        onChange={setRealizationOfficerSignature}
+                        height={112}
+                      />
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-3">
+                  {WASH_REALIZATION_PAIRED_SLOTS.map((pair, pairIdx) => (
+                    <div key={pairIdx} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {pair.map((slot) => renderPhotoSlotCard(slot))}
+                    </div>
+                  ))}
+
+                  {/* Baris 10: Sisi kiri Area Luar Atap Kendaraan, sisi kanan Nama dan Paraf Digital Petugas */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                    {renderPhotoSlotCard(WASH_ROOF_SLOT)}
+
+                    <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Nama Petugas
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={realizationOfficerName}
+                          onChange={(e) => setRealizationOfficerName(e.target.value)}
+                          placeholder="Masukkan nama petugas pemeriksa"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                        />
+                      </div>
+                      <SignaturePad
+                        label="Paraf Digital Petugas"
+                        value={realizationOfficerSignature}
+                        onChange={setRealizationOfficerSignature}
+                        height={112}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                Foto terunggah: {Object.keys(realizationPhotos).length} /{' '}
+                {isMotorWashRecord(activeWashRealization, vehicles)
+                  ? MOTOR_WASH_PHOTO_SLOTS.length
+                  : ALL_WASH_PHOTO_SLOTS.length}{' '}
+                area · Auto-compress JPEG
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveWashRealization(null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingRealization || Boolean(compressingSlotKey)}
+                  className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {savingRealization ? 'Menyimpan...' : 'Simpan Realisasi Pembersihan'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ==================== MODAL PREVIEW FOTO REALISASI PEMBERSIHAN ==================== */}
+      {realizationPhotoPreview && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+          onClick={() => setRealizationPhotoPreview(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#0B1528] p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white">
+                {realizationPhotoPreview.label}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRealizationPhotoPreview(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden bg-slate-950 max-h-[70vh] flex items-center justify-center">
+              <img
+                src={realizationPhotoPreview.photo.dataUrl}
+                alt={realizationPhotoPreview.label}
+                className="max-h-[70vh] w-full object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CAMERA CAPTURE MODAL REALISASI PENCUCIAN ==================== */}
+      <CameraCaptureModal
+        open={Boolean(washCameraSlotKey)}
+        title={
+          ALL_KNOWN_WASH_PHOTO_SLOTS.find((s) => s.key === washCameraSlotKey)?.label ||
+          'Ambil Foto Area Pembersihan'
+        }
+        subtitle="Foto otomatis dikompresi ke JPEG hemat ruang."
+        filePrefix={`cuci_${washCameraSlotKey || 'area'}`}
+        maxDimension={900}
+        maxBytes={90_000}
+        onClose={() => setWashCameraSlotKey(null)}
+        onCapture={handleWashCameraCapture}
+      />
     </div>
   );
 }
 
 type VehicleLicenseCategory = 'pajak' | 'kir' | 'gps';
+type VehicleLicenseTabKey = VehicleLicenseCategory | 'sim';
+
+function formatIsoToDdMmYy(iso: string | null | undefined): string {
+  if (!iso) return '-';
+  const clean = iso.trim().slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length !== 3) return clean;
+  return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
+}
 
 function classifyVehicleLicenseCategory(taxType: string): VehicleLicenseCategory {
   const normalized = (taxType || '').toLowerCase();
@@ -1011,10 +2124,9 @@ const GPS_ALLOWED_VEHICLES = [
 
 const PAJAK_TYPE_OPTIONS = ['Pajak Tahunan STNK', 'Pajak 5 Tahunan Kendaraan'] as const;
 
-const DEFAULT_LICENSE_OPTIONS: Record<VehicleLicenseCategory, string[]> = {
-  pajak: [...PAJAK_TYPE_OPTIONS],
-  kir: ['Uji KIR Berkala', 'Perpanjangan Buku Uji KIR'],
-  gps: ['Perpanjangan Langganan GPS', 'Perizinan & Kalibrasi GPS Tracker', 'Perpanjangan SIM Card / Server GPS'],
+const LOCKED_LICENSE_TYPES: Record<'kir' | 'gps', string> = {
+  kir: 'Uji KIR Berkala',
+  gps: 'Perpanjangan Langganan GPS',
 };
 
 const VEHICLE_LICENSE_TAB_META: Record<
@@ -1049,37 +2161,59 @@ export function VehicleTaxModule({
   roleCode,
   permissions,
   userName,
-  masterItems,
+  initialTab,
   onChecklistChanged,
 }: MaintTaxProps) {
   const [records, setRecords] = useState<VehicleTaxRecord[]>([]);
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<VehicleLicenseCategory>('pajak');
+  const [simCount, setSimCount] = useState(0);
+  const [simCreateTrigger, setSimCreateTrigger] = useState(0);
+  const [activeTab, setActiveTab] = useState<VehicleLicenseTabKey>(initialTab ?? 'pajak');
   const [open, setOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Lunas' | 'Belum Bayar'>('ALL');
+  const [exportScope, setExportScope] = useState<'ALL' | 'YEAR'>('ALL');
+  const [exportYear, setExportYear] = useState<string>(() => String(new Date().getFullYear()));
+
   const [payTarget, setPayTarget] = useState<VehicleTaxRecord | null>(null);
-  const [payEvidence, setPayEvidence] = useState('');
+  const [payAmountDigits, setPayAmountDigits] = useState('');
+  const [payAttachments, setPayAttachments] = useState<CompressedEvidenceFile[]>([]);
+  const [payCameraOpen, setPayCameraOpen] = useState(false);
+  const [payCompressing, setPayCompressing] = useState(false);
+  const [payModalError, setPayModalError] = useState<string | null>(null);
+  const [payPreview, setPayPreview] = useState<{
+    url: string;
+    fileName: string;
+    mimeType: string;
+    isObjectUrl: boolean;
+  } | null>(null);
+  const payGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const payPdfInputRef = useRef<HTMLInputElement | null>(null);
+
   const [error, setError] = useState<string | null>(null);
 
   const [vehicleId, setVehicleId] = useState('');
-  const [taxType, setTaxType] = useState(DEFAULT_LICENSE_OPTIONS.pajak[0]);
+  const [taxType, setTaxType] = useState<string>(PAJAK_TYPE_OPTIONS[0]);
   const [dueDate, setDueDate] = useState(() => getTodayIso());
-  const [amount, setAmount] = useState('0');
   const [pic, setPic] = useState(userName ?? '');
   const [notes, setNotes] = useState('');
 
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    setStatusFilter('ALL');
+  }, [activeTab]);
+
   const canCreate = hasModulePermission(roleCode, permissions, 'vehicle-tax', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'vehicle-tax', 'edit');
-  const taxOptions = masterItems.filter((m) => m.categoryType === 'tax_type');
+  const canCreateSim =
+    hasModulePermission(roleCode, permissions, 'driver-sim', 'create') || canCreate;
 
-  const modalTypeOptions = useMemo(() => {
-    if (activeTab === 'pajak') {
-      return [...PAJAK_TYPE_OPTIONS];
-    }
-    const masterMatches = taxOptions
-      .map((t) => t.name)
-      .filter((name) => classifyVehicleLicenseCategory(name) === activeTab);
-    return Array.from(new Set([...masterMatches, ...DEFAULT_LICENSE_OPTIONS[activeTab]]));
-  }, [taxOptions, activeTab]);
+  const activeCategory: VehicleLicenseCategory =
+    activeTab === 'sim' ? 'pajak' : activeTab;
 
   const modalVehicleOptions = useMemo<LicenseVehicleOption[]>(() => {
     const resolveAllowed = (
@@ -1103,10 +2237,10 @@ export function VehicleTaxModule({
         };
       });
 
-    if (activeTab === 'kir') {
+    if (activeCategory === 'kir') {
       return resolveAllowed(KIR_ALLOWED_VEHICLES);
     }
-    if (activeTab === 'gps') {
+    if (activeCategory === 'gps') {
       return resolveAllowed(GPS_ALLOWED_VEHICLES);
     }
     return vehicles.map((v) => ({
@@ -1115,11 +2249,11 @@ export function VehicleTaxModule({
       vehicleName: v.name,
       label: `${v.plateNumber} — ${v.name}`,
     }));
-  }, [activeTab, vehicles]);
+  }, [activeCategory, vehicles]);
 
   const nextSchedulePreview = useMemo(
-    () => computeNextLicenseSchedule(dueDate, activeTab, taxType),
-    [dueDate, activeTab, taxType],
+    () => computeNextLicenseSchedule(dueDate, activeCategory, taxType),
+    [dueDate, activeCategory, taxType],
   );
 
   const pajakRecords = useMemo(
@@ -1134,17 +2268,39 @@ export function VehicleTaxModule({
     () => records.filter((r) => classifyVehicleLicenseCategory(r.taxType) === 'gps'),
     [records],
   );
-  const activeRecords = activeTab === 'pajak' ? pajakRecords : activeTab === 'kir' ? kirRecords : gpsRecords;
-  const activeMeta = VEHICLE_LICENSE_TAB_META[activeTab];
+  const activeRecords = useMemo(() => {
+    const base =
+      activeCategory === 'pajak' ? pajakRecords : activeCategory === 'kir' ? kirRecords : gpsRecords;
+    if (statusFilter === 'Lunas') return base.filter((r) => r.paymentStatus === 'Lunas');
+    if (statusFilter === 'Belum Bayar') return base.filter((r) => r.paymentStatus !== 'Lunas');
+    return base;
+  }, [activeCategory, pajakRecords, kirRecords, gpsRecords, statusFilter]);
+
+  const availableExportYears = useMemo(() => {
+    const base =
+      activeCategory === 'pajak' ? pajakRecords : activeCategory === 'kir' ? kirRecords : gpsRecords;
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    for (const r of base) {
+      const y1 = (r.dueDate || '').slice(0, 4);
+      const y2 = (r.paymentDate || '').slice(0, 4);
+      if (/^\d{4}$/.test(y1)) years.add(y1);
+      if (/^\d{4}$/.test(y2)) years.add(y2);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [activeCategory, pajakRecords, kirRecords, gpsRecords]);
+
+  const activeMeta = VEHICLE_LICENSE_TAB_META[activeCategory];
 
   const load = useCallback(async () => {
     try {
-      const [tRes, fRes] = await Promise.all([
+      const [tRes, fRes, simRes] = await Promise.all([
         erpApi.getVehicleTax(token),
         erpApi.getFleet(token),
+        erpApi.getDriverSims(token),
       ]);
       setRecords(tRes.records);
       setVehicles(fRes.vehicles);
+      setSimCount(simRes.records.length);
       if (fRes.vehicles[0]) {
         setVehicleId((prev) => prev || fRes.vehicles[0].id);
       }
@@ -1160,9 +2316,14 @@ export function VehicleTaxModule({
   const openCreateModal = () => {
     const firstVeh = modalVehicleOptions[0];
     setVehicleId(firstVeh?.id ?? '');
-    setTaxType(modalTypeOptions[0] ?? DEFAULT_LICENSE_OPTIONS[activeTab][0]);
+    if (activeCategory === 'kir') {
+      setTaxType(LOCKED_LICENSE_TYPES.kir);
+    } else if (activeCategory === 'gps') {
+      setTaxType(LOCKED_LICENSE_TYPES.gps);
+    } else {
+      setTaxType(PAJAK_TYPE_OPTIONS[0]);
+    }
     setDueDate(getTodayIso());
-    setAmount('0');
     setNotes('');
     setError(null);
     setOpen(true);
@@ -1173,15 +2334,21 @@ export function VehicleTaxModule({
     setError(null);
     try {
       const selectedOption = modalVehicleOptions.find((v) => v.id === vehicleId) ?? modalVehicleOptions[0];
-      const nextCalc = computeNextLicenseSchedule(dueDate, activeTab, taxType);
+      const finalTaxType =
+        activeCategory === 'kir'
+          ? LOCKED_LICENSE_TYPES.kir
+          : activeCategory === 'gps'
+          ? LOCKED_LICENSE_TYPES.gps
+          : taxType;
+      const nextCalc = computeNextLicenseSchedule(dueDate, activeCategory, finalTaxType);
       await erpApi.createVehicleTax(token, {
         vehicleId: selectedOption?.id ?? vehicleId,
         plateNumber: selectedOption?.plateNumber ?? '',
         vehicleName: selectedOption?.vehicleName ?? '',
-        taxType,
+        taxType: finalTaxType,
         dueDate,
         nextDueDate: nextCalc.nextDate,
-        amount: Number(amount) || 0,
+        amount: 0,
         pic,
         notes,
       });
@@ -1193,19 +2360,110 @@ export function VehicleTaxModule({
     }
   };
 
+  const openPayModal = (rec: VehicleTaxRecord) => {
+    setPayTarget(rec);
+    setPayAmountDigits(rec.amount > 0 ? String(Math.round(rec.amount)) : '');
+    setPayAttachments(
+      (rec.paymentEvidenceAttachments ?? []).map((att) => ({
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+        dataUrl: att.dataUrl,
+        compression: att.compression ?? 'raw',
+        originalBytes: att.originalBytes ?? 0,
+        compressedBytes: att.compressedBytes ?? 0,
+      })),
+    );
+    setPayModalError(null);
+  };
+
+  const handlePayCameraCapture = (photo: CompressedCameraPhoto) => {
+    setPayAttachments((prev) => [
+      ...prev,
+      {
+        fileName: photo.fileName,
+        mimeType: photo.mimeType,
+        dataUrl: photo.dataUrl,
+        compression: 'jpeg',
+        originalBytes: photo.sizeBytes,
+        compressedBytes: photo.sizeBytes,
+      },
+    ]);
+    setPayCameraOpen(false);
+  };
+
+  const handlePayFilesSelect = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setPayCompressing(true);
+    setPayModalError(null);
+    try {
+      const nextList: CompressedEvidenceFile[] = [];
+      for (const file of Array.from(files)) {
+        const compressed = await compressServiceEvidenceFile(file, 'bukti_pelunasan');
+        nextList.push(compressed);
+      }
+      setPayAttachments((prev) => [...prev, ...nextList]);
+    } catch (err) {
+      setPayModalError(err instanceof Error ? err.message : 'Gagal memproses file bukti pelunasan.');
+    } finally {
+      setPayCompressing(false);
+      if (payGalleryInputRef.current) payGalleryInputRef.current.value = '';
+      if (payPdfInputRef.current) payPdfInputRef.current.value = '';
+    }
+  };
+
+  const handleOpenTaxAttachment = async (att: {
+    fileName: string;
+    mimeType: string;
+    dataUrl: string;
+    compression?: 'gzip' | 'jpeg' | 'raw';
+  }) => {
+    try {
+      const mimeType = att.mimeType || 'application/pdf';
+      const resolved = await resolveEvidenceBlobUrl(att.dataUrl, att.compression, mimeType);
+      setPayPreview({
+        url: resolved,
+        fileName: att.fileName || 'Bukti_Pelunasan',
+        mimeType,
+        isObjectUrl: resolved.startsWith('blob:'),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membuka dokumen bukti pelunasan.');
+    }
+  };
+
+  const closePayPreview = () => {
+    if (payPreview?.isObjectUrl) {
+      URL.revokeObjectURL(payPreview.url);
+    }
+    setPayPreview(null);
+  };
+
   const handlePaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payTarget) return;
     setError(null);
+    setPayModalError(null);
+    const parsedAmount = Number(payAmountDigits.replace(/\D/g, '')) || 0;
+    if (parsedAmount <= 0) {
+      setPayModalError('Masukkan nominal pembayaran terlebih dahulu.');
+      return;
+    }
+    if (payAttachments.length === 0) {
+      setPayModalError('Lampirkan minimal 1 bukti pelunasan (Foto Kamera/Galeri atau PDF).');
+      return;
+    }
     try {
       const targetCategory = classifyVehicleLicenseCategory(payTarget.taxType);
       const nextCalc = computeNextLicenseSchedule(payTarget.dueDate, targetCategory, payTarget.taxType);
       const targetNextDueDate = payTarget.nextDueDate || nextCalc.nextDate;
+      const evidenceSummary = payAttachments.map((a) => a.fileName).join(', ');
 
       await erpApi.updateVehicleTax(token, payTarget.id, {
+        amount: parsedAmount,
         paymentStatus: 'Lunas',
         paymentDate: getTodayIso(),
-        paymentEvidence: payEvidence || `SSP-${payTarget.taxCode}.pdf`,
+        paymentEvidence: evidenceSummary,
+        paymentEvidenceAttachments: payAttachments,
         nextDueDate: targetNextDueDate,
       });
 
@@ -1228,19 +2486,20 @@ export function VehicleTaxModule({
             taxType: payTarget.taxType,
             dueDate: targetNextDueDate,
             nextDueDate: followingCalc.nextDate,
-            amount: payTarget.amount,
+            amount: 0,
             pic: payTarget.pic,
-            notes: `Jadwal otomatis lanjutan (${nextCalc.cycleLabel}) dari ${payTarget.taxCode}`,
+            notes: `Jadwal otomatis lanjutan (${nextCalc.cycleLabel})`,
           });
         }
       }
 
       setPayTarget(null);
-      setPayEvidence('');
+      setPayAmountDigits('');
+      setPayAttachments([]);
       await load();
       await onChecklistChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mencatat pelunasan perizinan kendaraan.');
+      setPayModalError(err instanceof Error ? err.message : 'Gagal mencatat pelunasan perizinan kendaraan.');
     }
   };
 
@@ -1251,58 +2510,40 @@ export function VehicleTaxModule({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">
-            Perizinan Kendaraan (Pajak, Uji KIR &amp; GPS)
+            Perizinan Kendaraan (Pajak, Uji KIR, GPS &amp; SIM Driver)
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Pemantauan STNK/PKB, Uji KIR, dan perizinan/langganan GPS kendaraan dengan pengingat bertingkat 90/60/30/14/7 hari, pembacaan jadwal periode berikutnya otomatis, serta bukti bayar.
+            Pemantauan STNK/PKB, Uji KIR, perizinan/langganan GPS kendaraan, serta masa berlaku SIM Driver (+5 tahun, notifikasi perpanjangan H-90).
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportRowsToExcel(
-                activeMeta.exportFile,
-                activeMeta.exportTitle,
-                ['Kode', 'Plat Nomor', 'Nama Kendaraan', 'Kategori', 'Jenis Perizinan', 'Jatuh Tempo', 'Jadwal Berikutnya', 'Nominal', 'Status Bayar', 'Bukti', 'PIC'],
-                activeRecords.map((r) => {
-                  const nextInfo = computeNextLicenseSchedule(r.dueDate, activeTab, r.taxType);
-                  return {
-                    Kode: r.taxCode,
-                    'Plat Nomor': r.plateNumber,
-                    'Nama Kendaraan': r.vehicleName,
-                    Kategori: activeMeta.label,
-                    'Jenis Perizinan': r.taxType,
-                    'Jatuh Tempo': r.dueDate,
-                    'Jadwal Berikutnya': r.nextDueDate || nextInfo.nextDate,
-                    Nominal: r.amount,
-                    'Status Bayar': r.paymentStatus,
-                    Bukti: r.paymentEvidence,
-                    PIC: r.pic,
-                  };
-                }),
-                { generatedBy: userName },
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Excel
-          </button>
-          {canCreate && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {activeMeta.buttonLabel}
-            </button>
+          {activeTab === 'sim' ? (
+            canCreateSim && (
+              <button
+                type="button"
+                onClick={() => setSimCreateTrigger((n) => n + 1)}
+                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Data SIM Driver
+              </button>
+            )
+          ) : (
+            canCreate && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {activeMeta.buttonLabel}
+              </button>
+            )
           )}
         </div>
       </div>
 
-      {/* Pilihan Menu Perizinan Kendaraan: Pajak | Uji KIR | GPS */}
+      {/* Pilihan Menu Perizinan Kendaraan: Pajak | Uji KIR | GPS | SIM Driver */}
       <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
         <button
           type="button"
@@ -1340,123 +2581,284 @@ export function VehicleTaxModule({
           <MapPin className="w-3.5 h-3.5" />
           GPS ({gpsRecords.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('sim')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'sim'
+              ? 'btn-ocean shadow-sm'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+          }`}
+        >
+          <CreditCard className="w-3.5 h-3.5" />
+          SIM Driver ({simCount})
+        </button>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-xl glass-raised border border-red-300/80 text-xs text-red-700">
-          {error}
-        </div>
+      {activeTab === 'sim' ? (
+        <DriverSimModule
+          token={token}
+          roleCode={roleCode}
+          permissions={permissions}
+          userName={userName}
+          embedded
+          openCreateTrigger={simCreateTrigger}
+          onRecordsCountChange={setSimCount}
+          onChecklistChanged={onChecklistChanged}
+        />
+      ) : (
+        <>
+          {error && (
+            <div className="p-3 rounded-xl glass-raised border border-red-300/80 text-xs text-red-700">
+              {error}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="glass-raised rounded-2xl p-4">
+              <div className="text-xs text-slate-500">Pajak Aktif (PKB / STNK)</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] mt-1">
+                {pajakRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
+              </div>
+            </div>
+            <div className="glass-raised rounded-2xl p-4">
+              <div className="text-xs text-slate-500">Uji KIR Aktif</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
+                {kirRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
+              </div>
+            </div>
+            <div className="glass-raised rounded-2xl p-4">
+              <div className="text-xs text-slate-500">GPS Aktif</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-indigo-600 mt-1">
+                {gpsRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
+              </div>
+            </div>
+            <div className="glass-raised rounded-2xl p-4">
+              <div className="text-xs text-slate-500">Sudah Lunas (Semua)</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
+                {records.filter((r) => r.paymentStatus === 'Lunas').length}
+              </div>
+            </div>
+          </div>
+
+          <div className="glass-raised rounded-2xl overflow-hidden">
+            {/* Toolbar Riwayat + Export Excel (Semua / Pertahun) */}
+            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-white/50 dark:bg-slate-900/40">
+              <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
+                Riwayat {activeMeta.label} ({activeRecords.length})
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label={`Periode export ${activeMeta.label}`}
+                  value={exportScope}
+                  onChange={(e) => setExportScope(e.target.value as 'ALL' | 'YEAR')}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+                >
+                  <option value="ALL">Export: Semua</option>
+                  <option value="YEAR">Export: Pertahun</option>
+                </select>
+                {exportScope === 'YEAR' && (
+                  <select
+                    aria-label={`Pilih tahun export ${activeMeta.label}`}
+                    value={exportYear}
+                    onChange={(e) => setExportYear(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold"
+                  >
+                    {availableExportYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rowsToExport =
+                      exportScope === 'YEAR'
+                        ? activeRecords.filter(
+                            (r) =>
+                              (r.dueDate || '').startsWith(exportYear) ||
+                              (r.paymentDate || '').startsWith(exportYear),
+                          )
+                        : activeRecords;
+                    exportRowsToExcel(
+                      exportScope === 'YEAR'
+                        ? `${activeMeta.exportFile}-${exportYear}`
+                        : activeMeta.exportFile,
+                      activeMeta.exportTitle,
+                      [
+                        'Plat Nomor',
+                        'Nama Kendaraan',
+                        'Kategori',
+                        'Jenis Perizinan',
+                        'Jatuh Tempo',
+                        'Jadwal Berikutnya',
+                        'Nominal',
+                        'Status Bayar',
+                        'Bukti',
+                        'PIC',
+                      ],
+                      rowsToExport.map((r) => {
+                        const nextInfo = computeNextLicenseSchedule(r.dueDate, activeCategory, r.taxType);
+                        return {
+                          'Plat Nomor': r.plateNumber,
+                          'Nama Kendaraan': r.vehicleName,
+                          Kategori: activeMeta.label,
+                          'Jenis Perizinan': r.taxType,
+                          'Jatuh Tempo': formatIsoToDdMmYy(r.dueDate),
+                          'Jadwal Berikutnya': formatIsoToDdMmYy(r.nextDueDate || nextInfo.nextDate),
+                          Nominal: r.amount || 0,
+                          'Status Bayar': r.paymentStatus,
+                          Bukti: r.paymentEvidence || '-',
+                          PIC: r.pic,
+                        };
+                      }),
+                      {
+                        periodLabel: exportScope === 'YEAR' ? `Tahun ${exportYear}` : 'Semua Riwayat',
+                        generatedBy: userName,
+                      },
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export Excel
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Kendaraan &amp; Plat</th>
+                    <th className="px-4 py-3 font-semibold">Jenis {activeMeta.label}</th>
+                    <th className="px-4 py-3 font-semibold">Jatuh Tempo</th>
+                    <th className="px-4 py-3 font-semibold">Jadwal Berikutnya</th>
+                    <th className="px-4 py-3 font-semibold">Pengingat</th>
+                    <th className="px-4 py-3 font-semibold">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>Status &amp; Bukti</span>
+                        <select
+                          aria-label={`Filter status bukti ${activeMeta.label}`}
+                          value={statusFilter}
+                          onChange={(e) =>
+                            setStatusFilter(e.target.value as 'ALL' | 'Lunas' | 'Belum Bayar')
+                          }
+                          className="px-2 py-0.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium"
+                        >
+                          <option value="ALL">Semua</option>
+                          <option value="Lunas">Lunas</option>
+                          <option value="Belum Bayar">Belum Bayar</option>
+                        </select>
+                      </div>
+                    </th>
+                    <th className="px-4 py-3 font-semibold text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {activeRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                        {activeMeta.emptyText}
+                      </td>
+                    </tr>
+                  ) : (
+                    activeRecords.map((r) => {
+                      const rem = classifyTaxReminder(r.dueDate, r.paymentStatus, refDate);
+                      const nextCalc = computeNextLicenseSchedule(r.dueDate, activeCategory, r.taxType);
+                      const nextDate = r.nextDueDate || nextCalc.nextDate;
+                      const attachments = r.paymentEvidenceAttachments ?? [];
+                      return (
+                        <tr key={r.id}>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-white">{r.plateNumber}</div>
+                            <div className="text-[11px] text-slate-500">{r.vehicleName}</div>
+                          </td>
+                          <td className="px-4 py-3">{r.taxType}</td>
+                          <td className="px-4 py-3 font-mono tabular-nums">{formatIsoToDdMmYy(r.dueDate)}</td>
+                          <td className="px-4 py-3">
+                            <div className="font-mono tabular-nums font-semibold text-[#0B2C5F] dark:text-sky-300">
+                              {formatIsoToDdMmYy(nextDate)}
+                            </div>
+                            <div className="text-[11px] text-slate-500">Siklus {nextCalc.cycleLabel}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                rem.tier === 'Overdue'
+                                  ? 'bg-red-50 text-red-700'
+                                  : rem.tier === '7 Hari' || rem.tier === '14 Hari'
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : rem.tier === 'Lunas'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-blue-50 text-blue-700'
+                              }`}
+                            >
+                              {rem.tier}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                  r.paymentStatus === 'Lunas'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                    : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                                }`}
+                              >
+                                {r.paymentStatus}
+                              </span>
+                              {r.amount > 0 && (
+                                <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                                  {formatIdr(r.amount)}
+                                </span>
+                              )}
+                            </div>
+                            {attachments.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {attachments.map((att, idx) => (
+                                  <button
+                                    key={`${att.fileName}-${idx}`}
+                                    type="button"
+                                    onClick={() => handleOpenTaxAttachment(att)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/40 text-[#0B2C5F] dark:text-sky-300 text-[10px] font-semibold hover:bg-sky-100 cursor-pointer"
+                                  >
+                                    <Eye className="w-2.5 h-2.5" />
+                                    <span className="max-w-[120px] truncate">{att.fileName}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              r.paymentEvidence && (
+                                <div className="text-[11px] text-slate-500 font-mono">{r.paymentEvidence}</div>
+                              )
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {canEdit && r.paymentStatus !== 'Lunas' && (
+                              <button
+                                type="button"
+                                onClick={() => openPayModal(r)}
+                                className="btn-ocean px-2.5 py-1 rounded-lg text-[11px] font-semibold"
+                              >
+                                Catat Pelunasan
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500">Pajak Aktif (PKB / STNK)</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] mt-1">
-            {pajakRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
-          </div>
-        </div>
-        <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500">Uji KIR Aktif</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
-            {kirRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
-          </div>
-        </div>
-        <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500">GPS Aktif</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-indigo-600 mt-1">
-            {gpsRecords.filter((r) => r.paymentStatus !== 'Lunas').length}
-          </div>
-        </div>
-        <div className="glass-raised rounded-2xl p-4">
-          <div className="text-xs text-slate-500">Sudah Lunas (Semua)</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
-            {records.filter((r) => r.paymentStatus === 'Lunas').length}
-          </div>
-        </div>
-      </div>
-
-      <div className="glass-raised rounded-2xl overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
-            <tr>
-              <th className="px-4 py-3 font-semibold">Kode</th>
-              <th className="px-4 py-3 font-semibold">Kendaraan &amp; Plat</th>
-              <th className="px-4 py-3 font-semibold">Jenis {activeMeta.label}</th>
-              <th className="px-4 py-3 font-semibold">Jatuh Tempo</th>
-              <th className="px-4 py-3 font-semibold">Jadwal Berikutnya</th>
-              <th className="px-4 py-3 font-semibold">Pengingat</th>
-              <th className="px-4 py-3 font-semibold">Nominal</th>
-              <th className="px-4 py-3 font-semibold">Status &amp; Bukti</th>
-              <th className="px-4 py-3 font-semibold text-right">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {activeRecords.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
-                  {activeMeta.emptyText}
-                </td>
-              </tr>
-            ) : (
-              activeRecords.map((r) => {
-                const rem = classifyTaxReminder(r.dueDate, r.paymentStatus, refDate);
-                const nextCalc = computeNextLicenseSchedule(r.dueDate, activeTab, r.taxType);
-                const nextDate = r.nextDueDate || nextCalc.nextDate;
-                return (
-                  <tr key={r.id}>
-                    <td className="px-4 py-3 font-mono font-semibold text-[#1D63B8] dark:text-sky-400">{r.taxCode}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900 dark:text-white">{r.plateNumber}</div>
-                      <div className="text-[11px] text-slate-500">{r.vehicleName}</div>
-                    </td>
-                    <td className="px-4 py-3">{r.taxType}</td>
-                    <td className="px-4 py-3 font-mono">{r.dueDate}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-mono font-semibold text-[#0B2C5F] dark:text-sky-300">
-                        {nextDate || '-'}
-                      </div>
-                      <div className="text-[11px] text-slate-500">Siklus {nextCalc.cycleLabel}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                          rem.tier === 'Overdue'
-                            ? 'bg-red-50 text-red-700'
-                            : rem.tier === '7 Hari' || rem.tier === '14 Hari'
-                            ? 'bg-amber-50 text-amber-700'
-                            : rem.tier === 'Lunas'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-blue-50 text-blue-700'
-                        }`}
-                      >
-                        {rem.tier}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono">{formatIdr(r.amount)}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold">{r.paymentStatus}</div>
-                      {r.paymentEvidence && <div className="text-[11px] text-slate-500 font-mono">{r.paymentEvidence}</div>}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {canEdit && r.paymentStatus !== 'Lunas' && (
-                        <button
-                          type="button"
-                          onClick={() => setPayTarget(r)}
-                          className="btn-ocean px-2.5 py-1 rounded-lg text-[11px] font-semibold"
-                        >
-                          Catat Pelunasan
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {open && (
+      {open && activeTab !== 'sim' && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
           role="dialog"
@@ -1464,15 +2866,24 @@ export function VehicleTaxModule({
         >
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-md rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3"
+            className="w-full max-w-sm rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-4 space-y-2.5"
           >
-            <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">{activeMeta.buttonLabel}</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#0B2C5F] dark:text-white">{activeMeta.buttonLabel}</h2>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Kendaraan</label>
+              <label className="block text-[11px] font-semibold mb-1">Kendaraan</label>
               <select
                 value={vehicleId}
                 onChange={(e) => setVehicleId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               >
                 {modalVehicleOptions.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -1482,82 +2893,87 @@ export function VehicleTaxModule({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Jenis {activeMeta.label}</label>
-              <select
-                value={taxType}
-                onChange={(e) => setTaxType(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              >
-                {modalTypeOptions.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] font-semibold">Jenis {activeMeta.label}</label>
+                {activeCategory !== 'pajak' && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0077B6] dark:text-sky-300">
+                    <Lock className="w-2.5 h-2.5" />
+                    Auto Lock
+                  </span>
+                )}
+              </div>
+              {activeCategory === 'pajak' ? (
+                <select
+                  value={taxType}
+                  onChange={(e) => setTaxType(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {PAJAK_TYPE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  readOnly
+                  aria-readonly="true"
+                  value={activeCategory === 'kir' ? LOCKED_LICENSE_TYPES.kir : LOCKED_LICENSE_TYPES.gps}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-semibold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed"
+                />
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Jatuh Tempo</label>
-                <input
-                  type="date"
-                  required
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Estimasi Nominal (Rp)</label>
-                <input
-                  type="number"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1">Jatuh Tempo</label>
+              <input
+                type="date"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              />
             </div>
             {nextSchedulePreview.nextDate && (
-              <div className="rounded-xl bg-sky-50/90 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 px-3 py-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#0B2C5F] dark:text-sky-200">
-                    Jadwal Berikutnya ({nextSchedulePreview.cycleLabel})
-                  </span>
-                  <span className="font-mono font-bold text-[#0077B6] dark:text-sky-300">
-                    {nextSchedulePreview.nextDate}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                  Sistem otomatis membaca jadwal periode berikutnya dari tanggal jatuh tempo dan akan meneruskannya saat pelunasan dicatat.
-                </p>
+              <div className="rounded-xl bg-sky-50/90 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#0B2C5F] dark:text-sky-200">
+                  Jadwal Berikutnya ({nextSchedulePreview.cycleLabel})
+                </span>
+                <span className="font-mono tabular-nums font-bold text-[#0077B6] dark:text-sky-300">
+                  {formatIsoToDdMmYy(nextSchedulePreview.nextDate)}
+                </span>
               </div>
             )}
-            <div>
-              <label className="block text-xs font-semibold mb-1">PIC</label>
-              <input
-                type="text"
-                value={pic}
-                onChange={(e) => setPic(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">PIC</label>
+                <input
+                  type="text"
+                  value={pic}
+                  onChange={(e) => setPic(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">Catatan</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Opsional..."
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Catatan</label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
               >
                 Batal
               </button>
-              <button type="submit" className="btn-ocean px-4 py-2 rounded-xl text-xs font-semibold">
+              <button type="submit" className="btn-ocean px-3.5 py-1.5 rounded-xl text-xs font-semibold">
                 Simpan
               </button>
             </div>
@@ -1567,44 +2983,223 @@ export function VehicleTaxModule({
 
       {payTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <form
             onSubmit={handlePaySubmit}
-            className="w-full max-w-md rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3"
+            className="w-full max-w-md rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3 my-auto"
           >
-            <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-              Pelunasan {payTarget.taxCode} ({payTarget.plateNumber})
-            </h2>
-            <p className="text-xs text-slate-500">Nominal: {formatIdr(payTarget.amount)}</p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                Pelunasan {payTarget.plateNumber}
+                {payTarget.vehicleName ? ` (${payTarget.vehicleName})` : ''}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPayTarget(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {payModalError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                {payModalError}
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-semibold mb-1">Nomor Bukti / NTPN / Referensi Dokumen</label>
+              <label className="block text-xs font-semibold mb-1">Nominal (Rp)</label>
               <input
                 type="text"
+                inputMode="numeric"
                 required
-                value={payEvidence}
-                onChange={(e) => setPayEvidence(e.target.value)}
-                placeholder="BUKTI-PERIZINAN-2026.pdf"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                value={
+                  payAmountDigits
+                    ? `Rp ${Number(payAmountDigits).toLocaleString('id-ID')}`
+                    : ''
+                }
+                onChange={(e) => setPayAmountDigits(e.target.value.replace(/\D/g, ''))}
+                placeholder="Rp 0"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold"
               />
             </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold">Bukti Pelunasan</label>
+                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  Foto / PDF · Auto-Compress
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayCameraOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A] cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Ambil Foto Kamera
+                </button>
+                <button
+                  type="button"
+                  disabled={payCompressing}
+                  onClick={() => payGalleryInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  {payCompressing ? 'Mengompresi...' : 'Pilih dari Galeri'}
+                </button>
+                <button
+                  type="button"
+                  disabled={payCompressing}
+                  onClick={() => payPdfInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#1D63B8]/50 bg-[#1D63B8]/5 hover:bg-[#1D63B8]/10 text-[#0D3B7A] dark:text-sky-300 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Tambah File PDF
+                </button>
+              </div>
+
+              <input
+                ref={payGalleryInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => handlePayFilesSelect(e.target.files)}
+                className="hidden"
+              />
+              <input
+                ref={payPdfInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                onChange={(e) => handlePayFilesSelect(e.target.files)}
+                className="hidden"
+              />
+
+              {payAttachments.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {payAttachments.map((att, idx) => (
+                    <div
+                      key={`${att.fileName}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenTaxAttachment(att)}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 text-[#00A859] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {att.fileName}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                            {Math.max(1, Math.round(att.compressedBytes / 1024))} KB (
+                            {att.compression === 'gzip'
+                              ? 'PDF Terkompresi'
+                              : att.compression === 'jpeg'
+                                ? 'Foto Terkompresi'
+                                : 'Tersimpan'}
+                            )
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPayAttachments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="p-1 rounded-lg text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 shrink-0 cursor-pointer"
+                        title="Hapus lampiran"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setPayTarget(null)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
-              <button type="submit" className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold">
+              <button type="submit" className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
                 Tandai Lunas
               </button>
             </div>
           </form>
         </div>
       )}
+
+      {payPreview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+          onClick={closePayPreview}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl bg-white dark:bg-[#0B1528] p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white truncate">
+                {payPreview.fileName}
+              </h3>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={payPreview.url}
+                  download={payPreview.fileName}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0D3B7A] text-white text-xs font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh
+                </a>
+                <button
+                  type="button"
+                  onClick={closePayPreview}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900 max-h-[75vh] flex items-center justify-center">
+              {payPreview.mimeType === 'application/pdf' ? (
+                <iframe
+                  src={payPreview.url}
+                  title={payPreview.fileName}
+                  className="w-full h-[70vh] border-0"
+                />
+              ) : (
+                <img
+                  src={payPreview.url}
+                  alt={payPreview.fileName}
+                  className="max-h-[72vh] w-full object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CameraCaptureModal
+        open={payCameraOpen}
+        title="Foto Bukti Pelunasan"
+        subtitle="Ambil foto bukti pembayaran / STNK / KIR / GPS (auto-compress JPEG)."
+        filePrefix="bukti_pelunasan"
+        onClose={() => setPayCameraOpen(false)}
+        onCapture={handlePayCameraCapture}
+      />
     </div>
   );
 }

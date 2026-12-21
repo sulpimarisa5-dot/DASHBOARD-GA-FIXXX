@@ -211,7 +211,12 @@ export function ErpSidebar({
           id: 'div-cleaning-sweeping',
           label: 'Cleaning Service',
           icon: <Sparkles className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-          matches: ['div-cleaning-sweeping'],
+          matches: [
+            'div-cleaning-sweeping',
+            'div-hygiene-kulkas',
+            'div-hygiene-sputum',
+            'div-hygiene-dispenser',
+          ],
         },
         {
           id: 'inspection-daily',
@@ -289,12 +294,12 @@ export function ErpSidebar({
       });
     }
 
-    if (canView('vehicle-tax', 'perizinan')) {
+    if (canView('vehicle-tax', 'perizinan') || canView('driver-sim', 'perizinan')) {
       items.push({
         id: 'vehicle-tax',
         label: 'Perizinan',
         icon: <FileCheck2 className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['vehicle-tax', 'div-perizinan-track', 'div-perizinan-alarm', 'div-perizinan-sla'],
+        matches: ['vehicle-tax', 'driver-sim', 'div-perizinan-track', 'div-perizinan-alarm', 'div-perizinan-sla'],
       });
     }
 
@@ -321,7 +326,12 @@ export function ErpSidebar({
         id: 'div-cleaning-sweeping',
         label: 'Cleaning Service',
         icon: <Sparkles className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['div-cleaning-sweeping'],
+        matches: [
+          'div-cleaning-sweeping',
+          'div-hygiene-kulkas',
+          'div-hygiene-sputum',
+          'div-hygiene-dispenser',
+        ],
       });
     }
 
@@ -346,7 +356,7 @@ export function ErpSidebar({
         id: 'fleet',
         label: 'Driver & Transport',
         icon: <Car className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['fleet', 'fleet-usage', 'vehicle-maintenance', 'driver-sim', 'div-driver-ambulance'],
+        matches: ['fleet', 'fleet-usage', 'fleet-log', 'vehicle-maintenance', 'div-driver-ambulance'],
       });
     }
 
@@ -359,9 +369,6 @@ export function ErpSidebar({
           'div-hygiene-kendaraan',
           'div-hygiene-periodik',
           'div-hygiene-coating',
-          'div-hygiene-kulkas',
-          'div-hygiene-sputum',
-          'div-hygiene-dispenser',
           'div-hygiene-logistik',
           'div-hygiene-sabun',
           'div-hygiene-tisu',
