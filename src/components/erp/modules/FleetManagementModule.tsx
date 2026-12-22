@@ -285,14 +285,19 @@ export function FleetManagementModule({
 
   // Sisa saldo terakhir kendaraan untuk tab kartu aktif (saldo akhir transaksi terakhir).
   const latestBalanceForPlate = (plateNumber: string): number => {
-    const records = cardRecords
-      .filter(
-        (r) =>
-          r.cardType === cardTab &&
-          normalizePlate(r.plateNumber) === normalizePlate(plateNumber),
-      )
-      .sort((a, b) => (a.usageDate || '').localeCompare(b.usageDate || ''));
-    return records.length > 0 ? records[records.length - 1].balanceAfter || 0 : 0;
+    let latest: VehicleCardUsageRecord | undefined;
+    for (const r of cardRecords) {
+      if (
+        r.cardType !== cardTab ||
+        normalizePlate(r.plateNumber) !== normalizePlate(plateNumber)
+      ) {
+        continue;
+      }
+      if (!latest || (r.usageDate || '') > (latest.usageDate || '')) {
+        latest = r;
+      }
+    }
+    return latest ? latest.balanceAfter || 0 : 0;
   };
 
   const openCardForm = () => {
@@ -601,7 +606,8 @@ export function FleetManagementModule({
     for (const r of activeCardRecords) {
       const key = normalizePlate(r.plateNumber);
       const prev = latestByPlate.get(key);
-      if (!prev || (r.usageDate || '') >= (prev.usageDate || '')) {
+      // Data terbaru berada di depan; tanggal sama -> yang pertama adalah terakhir.
+      if (!prev || (r.usageDate || '') > (prev.usageDate || '')) {
         latestByPlate.set(key, r);
       }
     }
