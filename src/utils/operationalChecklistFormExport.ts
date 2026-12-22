@@ -420,6 +420,26 @@ export interface OperationalMonthlyExportOptions {
   dateEnd?: string;
 }
 
+/**
+ * Kolom tanggal tarikan bulanan: tanggal 1 s.d. akhir periode.
+ * Untuk bulan berjalan, periode berakhir pada tanggal hari ini
+ * (mis. ditarik 22/12 -> PERIODE 01/12/26 - 22/12/26, kolom 1-22).
+ */
+function getMonthlyDateColumns(monthIso: string): string[] {
+  const { year, daysInMonth } = getMonthParts(monthIso);
+  const [yStr, mStr] = (monthIso || '').slice(0, 7).split('-');
+  const yNum = yStr || String(year);
+  const mNum = mStr || String(new Date().getMonth() + 1).padStart(2, '0');
+  const now = new Date();
+  const isCurrentMonth =
+    Number(yNum) === now.getFullYear() && Number(mNum) === now.getMonth() + 1;
+  const lastDay = isCurrentMonth ? Math.min(daysInMonth, now.getDate()) : daysInMonth;
+  return Array.from(
+    { length: lastDay },
+    (_, idx) => `${yNum}-${mNum}-${String(idx + 1).padStart(2, '0')}`,
+  );
+}
+
 function resolveTargetUnits(
   selectedPlate: string | 'ALL',
   category?: VehicleHygieneCategory,
@@ -447,12 +467,7 @@ function populateUnitWorksheet(
   const dateColumns: string[] =
     customDateRange && customDateRange.length > 0
       ? customDateRange
-      : Array.from({ length: daysInMonth }, (_, idx) => {
-          const [yStr, mStr] = (monthIso || '').slice(0, 7).split('-');
-          const yNum = yStr || String(year);
-          const mNum = mStr || String(new Date().getMonth() + 1).padStart(2, '0');
-          return `${yNum}-${mNum}-${String(idx + 1).padStart(2, '0')}`;
-        });
+      : getMonthlyDateColumns(monthIso);
   const isCustomRange = Boolean(customDateRange && customDateRange.length > 0);
   const multiMonthRange =
     isCustomRange && new Set(dateColumns.map((d) => d.slice(0, 7))).size > 1;
@@ -472,110 +487,60 @@ function populateUnitWorksheet(
     ws.getColumn(c).width = multiMonthRange ? 3.1 : 2.8;
   }
 
-  // ==================== HEADER & METADATA (ROWS 1–6) ====================
-  const metaLeftEndCol = 2;
-  const metaValueEndCol = 6;
-  const titleStartCol = 7;
-  const titleEndCol = Math.max(titleStartCol, lastColIdx - 12);
-
-  // Subtle top padding row 1
-  ws.getRow(1).height = 8;
-
-  // Title box (Merged Rows 2–5, Shaded #F1F5F9)
-  ws.mergeCells(2, titleStartCol, 5, titleEndCol);
-  const titleCell = ws.getCell(2, titleStartCol);
-  titleCell.value = formTitle;
-  titleCell.font = { name: 'Calibri', size: 15, bold: true, color: { argb: 'FF0F172A' } };
-  titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-  titleCell.fill = solidFill('FFF1F5F9');
-  for (let r = 2; r <= 5; r += 1) {
-    for (let c = titleStartCol; c <= titleEndCol; c += 1) {
-      ws.getCell(r, c).border = THIN_BLACK_BORDER;
-      ws.getCell(r, c).fill = solidFill('FFF1F5F9');
-    }
-  }
-
-  // Document code box at top-right
-  if (titleEndCol < lastColIdx) {
-    ws.mergeCells(2, titleEndCol + 1, 3, lastColIdx);
-    const codeTopCell = ws.getCell(2, titleEndCol + 1);
-    codeTopCell.value = `NO. DOKUMEN\n${FORM_DOC_CODE}`;
-    codeTopCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
-    codeTopCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-    codeTopCell.fill = solidFill('FFF1F5F9');
-    for (let r = 2; r <= 3; r += 1) {
-      for (let c = titleEndCol + 1; c <= lastColIdx; c += 1) {
-        ws.getCell(r, c).border = THIN_BLACK_BORDER;
-      }
-    }
-
-    ws.mergeCells(4, titleEndCol + 1, 5, lastColIdx);
-    const catCell = ws.getCell(4, titleEndCol + 1);
-    catCell.value = `KATEGORI: ${unit.category.toUpperCase()}`;
-    catCell.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF334155' } };
-    catCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    catCell.fill = solidFill('FFFFFFFF');
-    for (let r = 4; r <= 5; r += 1) {
-      for (let c = titleEndCol + 1; c <= lastColIdx; c += 1) {
-        ws.getCell(r, c).border = THIN_BLACK_BORDER;
-      }
-    }
-  }
-
-  const periodLabel = isCustomRange
-    ? `${formatDdMmYySlash(dateColumns[0])} - ${formatDdMmYySlash(dateColumns[dateColumns.length - 1])}`
-    : `${monthName.toUpperCase()} ${year}`;
+  // ==================== HEADER & METADATA (ROWS 1-4) ====================
+  // Tampilan mengikuti contoh tarikan: tanpa kotak judul, metadata di kiri.
+  const periodLabel = `${formatDdMmYySlash(dateColumns[0])} - ${formatDdMmYySlash(
+    dateColumns[dateColumns.length - 1],
+  )}`;
   const metaRows: Array<{ label: string; value: string; row: number }> = [
-    { row: 2, label: 'NOMOR POLISI', value: `: ${unit.plateNumber}` },
-    { row: 3, label: 'JENIS/MEREK', value: `: ${unit.brandModel}` },
-    { row: 4, label: isCustomRange ? 'PERIODE' : 'BULAN', value: `: ${periodLabel}` },
-    { row: 5, label: 'TAHUN PEMBUATAN', value: `: ${unit.year}` },
+    { row: 1, label: 'NOMOR POLISI', value: `: ${unit.plateNumber}` },
+    { row: 2, label: 'JENIS/MEREK', value: `: ${unit.brandModel}` },
+    { row: 3, label: 'PERIODE', value: `: ${periodLabel}` },
+    { row: 4, label: 'TAHUN PEMBUATAN', value: `: ${unit.year}` },
   ];
 
   for (const mr of metaRows) {
     ws.getRow(mr.row).height = 17;
-    ws.mergeCells(mr.row, 1, mr.row, metaLeftEndCol);
+    ws.mergeCells(mr.row, 1, mr.row, 2);
     const labelCell = ws.getCell(mr.row, 1);
     labelCell.value = mr.label;
     labelCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
     labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
 
-    ws.mergeCells(mr.row, 3, mr.row, metaValueEndCol);
+    ws.mergeCells(mr.row, 3, mr.row, 8);
     const valCell = ws.getCell(mr.row, 3);
     valCell.value = mr.value;
     valCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
     valCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false };
   }
 
-  ws.getRow(6).height = 8;
+  // ==================== MATRIX COLUMN HEADERS (ROWS 5-6) ====================
+  ws.getRow(5).height = 18;
+  ws.getRow(6).height = 15;
 
-  // ==================== MATRIX COLUMN HEADERS (ROWS 7–8) ====================
-  ws.getRow(7).height = 18;
-  ws.getRow(8).height = 15;
-
-  ws.mergeCells(7, 1, 8, 1);
-  const noHdr = ws.getCell(7, 1);
+  ws.mergeCells(5, 1, 6, 1);
+  const noHdr = ws.getCell(5, 1);
   noHdr.value = 'NO';
   noHdr.font = { name: 'Calibri', size: 8.5, bold: true };
   noHdr.alignment = { vertical: 'middle', horizontal: 'center' };
   noHdr.fill = solidFill('FFE2E8F0');
-  ws.getCell(7, 1).border = THIN_BLACK_BORDER;
-  ws.getCell(8, 1).border = THIN_BLACK_BORDER;
+  ws.getCell(5, 1).border = THIN_BLACK_BORDER;
+  ws.getCell(6, 1).border = THIN_BLACK_BORDER;
 
-  ws.mergeCells(7, 2, 8, 2);
-  const itemHdr = ws.getCell(7, 2);
+  ws.mergeCells(5, 2, 6, 2);
+  const itemHdr = ws.getCell(5, 2);
   itemHdr.value = 'ITEM';
   itemHdr.font = { name: 'Calibri', size: 8.5, bold: true };
   itemHdr.alignment = { vertical: 'middle', horizontal: 'center' };
   itemHdr.fill = solidFill('FFE2E8F0');
-  ws.getCell(7, 2).border = THIN_BLACK_BORDER;
-  ws.getCell(8, 2).border = THIN_BLACK_BORDER;
+  ws.getCell(5, 2).border = THIN_BLACK_BORDER;
+  ws.getCell(6, 2).border = THIN_BLACK_BORDER;
 
   dateColumns.forEach((dateIso, dIdx) => {
     const startCol = 3 + dIdx * 3;
     const endCol = startCol + 2;
-    ws.mergeCells(7, startCol, 7, endCol);
-    const dayCell = ws.getCell(7, startCol);
+    ws.mergeCells(5, startCol, 5, endCol);
+    const dayCell = ws.getCell(5, startCol);
     dayCell.value = multiMonthRange
       ? `${dateIso.slice(8, 10)}/${dateIso.slice(5, 7)}`
       : Number(dateIso.slice(8, 10));
@@ -583,22 +548,22 @@ function populateUnitWorksheet(
     dayCell.alignment = { vertical: 'middle', horizontal: 'center' };
     dayCell.fill = solidFill('FFDCFCE7');
     for (let c = startCol; c <= endCol; c += 1) {
-      ws.getCell(7, c).border = THIN_BLACK_BORDER;
-      ws.getCell(7, c).fill = solidFill('FFDCFCE7');
+      ws.getCell(5, c).border = THIN_BLACK_BORDER;
+      ws.getCell(5, c).fill = solidFill('FFDCFCE7');
     }
 
     SHIFTS.forEach((sh, sIdx) => {
-      const shCell = ws.getCell(8, startCol + sIdx);
+      const shCell = ws.getCell(6, startCol + sIdx);
       shCell.value = sh;
       shCell.font = { name: 'Calibri', size: 7, bold: true, color: { argb: 'FF334155' } };
       shCell.alignment = { vertical: 'middle', horizontal: 'center' };
-      shCell.fill = solidFill('FFF8FAFC');
+      shCell.fill = solidFill('FFFFFFFF');
       shCell.border = THIN_BLACK_BORDER;
     });
   });
 
   // ==================== BODY: 34 ITEMS + 3 YELLOW SECTIONS ====================
-  let curRow = 9;
+  let curRow = 7;
   for (const rowDef of formRows) {
     const rowObj = ws.getRow(curRow);
 
@@ -710,7 +675,7 @@ function populateUnitWorksheet(
   ];
 
   for (const pr of parafRows) {
-    ws.getRow(curRow).height = 30;
+    ws.getRow(curRow).height = 42;
     ws.mergeCells(curRow, 1, curRow, 2);
     const lbl = ws.getCell(curRow, 1);
     lbl.value = pr.label;
@@ -776,19 +741,39 @@ function populateUnitWorksheet(
   ws.getRow(signStartRow + 4).height = 16;
   ws.getRow(signStartRow + 5).height = 15;
 
-  // Blok tanda tangan basah: kolom di atas nama Uly Puspita Sari & Suwari
-  // dimerge (ruang kosong berbingkai) dengan lebar blok nama/jabatan yang sama.
+  // Blok tanda tangan basah mengikuti contoh tarikan: area di atas nama
+  // dimerge sebagai ruang tanda tangan. Ambulance ditambah blok
+  // KADEPT EMERGENCY AND CRITICAL dengan keterangan Mengetahui.
+  const signBlockWidth = Math.max(10, Math.floor(lastColIdx * 0.17));
   const wetSignBlocks = [
-    { startCol: 1, endCol: 2, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-    { startCol: 3, endCol: 13, name: 'Suwari', role: 'KADEPT FMSGA' },
-  ] as const;
+    { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+    {
+      startCol: signBlockWidth + 1,
+      endCol: signBlockWidth * 2,
+      name: 'Suwari',
+      role: 'KADEPT FMSGA',
+    },
+    ...(kind === 'operational' && unit.category === 'Ambulance'
+      ? [
+          {
+            startCol: signBlockWidth * 2 + 1,
+            endCol: signBlockWidth * 3,
+            name: '',
+            role: 'KADEPT EMERGENCY AND CRITICAL',
+          },
+        ]
+      : []),
+  ];
+  if (wetSignBlocks.length > 2) {
+    const mengetahui = wetSignBlocks[2];
+    ws.mergeCells(signStartRow + 1, mengetahui.startCol, signStartRow + 1, mengetahui.endCol);
+    const mengetahuiCell = ws.getCell(signStartRow + 1, mengetahui.startCol);
+    mengetahuiCell.value = 'Mengetahui.';
+    mengetahuiCell.font = { name: 'Calibri', size: 8.5, bold: true };
+    mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  }
   for (const block of wetSignBlocks) {
     ws.mergeCells(signStartRow + 2, block.startCol, signStartRow + 3, block.endCol);
-    for (let r = signStartRow + 2; r <= signStartRow + 3; r += 1) {
-      for (let c = block.startCol; c <= block.endCol; c += 1) {
-        ws.getCell(r, c).border = THIN_BLACK_BORDER;
-      }
-    }
     ws.mergeCells(signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
     const nameCell = ws.getCell(signStartRow + 4, block.startCol);
     nameCell.value = block.name;
@@ -803,7 +788,7 @@ function populateUnitWorksheet(
   }
 
   // Right bottom: KETERANGAN & FORM CODE
-  const noteStartCol = Math.max(15, lastColIdx - 32);
+  const noteStartCol = Math.max(signBlockWidth * 3 + 2, Math.floor(lastColIdx * 0.61));
   ws.mergeCells(signStartRow, noteStartCol, signStartRow, lastColIdx);
   const ketHdr = ws.getCell(signStartRow, noteStartCol);
   ketHdr.value = 'KETERANGAN :';
@@ -832,7 +817,7 @@ function populateUnitWorksheet(
   docCodeFoot.alignment = { vertical: 'middle', horizontal: 'right' };
 
   // ==================== PAGE SETUP: LANDSCAPE, LEGAL/A4, FIT TO 1 PAGE WIDE ====================
-  ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 8, showGridLines: true }];
+  ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 6, showGridLines: true }];
   ws.pageSetup = {
     orientation: 'landscape',
     paperSize: 9, // A4 (use 5 for Legal if preferred)
@@ -929,64 +914,32 @@ export function exportOperationalMonthlyFormPdf(
     const byDayShift = buildLogLookup(options.logs, unit.plateNumber, options.monthIso);
 
     // ==================== HEADER & METADATA BLOCK ====================
+    // Tampilan mengikuti contoh tarikan: tanpa kotak judul, metadata di kiri.
     const topY = 18;
     const headerH = 54;
-    const metaW = 195;
-    const codeBoxW = 112;
-    const titleW = usableWidth - metaW - codeBoxW;
+    const dateColumns = getMonthlyDateColumns(options.monthIso);
+    const periodDays = dateColumns.length;
+    const periodLabel = `${formatDdMmYySlash(dateColumns[0])} - ${formatDdMmYySlash(
+      dateColumns[dateColumns.length - 1],
+    )}`;
 
-    // Metadata box (Left)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
     doc.setTextColor(15, 23, 42);
     const metaLines: Array<[string, string]> = [
       ['NOMOR POLISI', `: ${unit.plateNumber}`],
       ['JENIS/MEREK', `: ${unit.brandModel}`],
-      ['BULAN', `: ${monthName.toUpperCase()} ${year}`],
+      ['PERIODE', `: ${periodLabel}`],
       ['TAHUN PEMBUATAN', `: ${unit.year}`],
     ];
     metaLines.forEach(([label, val], idx) => {
       const y = topY + 12 + idx * 12;
       doc.text(label, marginX, y);
-      doc.text(val, marginX + 82, y);
+      doc.text(val, marginX + 180, y);
     });
-
-    // Title shaded box (Center #F1F5F9)
-    const titleX = marginX + metaW;
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.6);
-    doc.rect(titleX, topY, titleW, headerH, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.text(kind === 'hygiene' ? HYGIENE_FORM_TITLE : FORM_TITLE, titleX + titleW / 2, topY + headerH / 2 - 4, {
-      align: 'center',
-      maxWidth: titleW - 24,
-    });
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(51, 65, 85);
-    doc.text(`${unit.plateNumber} — ${unit.brandModel} (${unit.category})`, titleX + titleW / 2, topY + headerH - 9, {
-      align: 'center',
-    });
-
-    // Document code box (Right)
-    const codeX = titleX + titleW;
-    doc.setFillColor(241, 245, 249);
-    doc.rect(codeX, topY, codeBoxW, 28, 'FD');
-    doc.setFillColor(255, 255, 255);
-    doc.rect(codeX, topY + 28, codeBoxW, headerH - 28, 'FD');
-    doc.setTextColor(15, 23, 42);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.text('NO. DOKUMEN', codeX + codeBoxW / 2, topY + 11, { align: 'center' });
-    doc.setFontSize(7.5);
-    doc.text(FORM_DOC_CODE, codeX + codeBoxW / 2, topY + 22, { align: 'center' });
-    doc.setFontSize(6.5);
-    doc.text(`KATEGORI: ${unit.category.toUpperCase()}`, codeX + codeBoxW / 2, topY + 43, { align: 'center' });
 
     // ==================== TABLE HEADER (2 ROWS) ====================
-    const totalShiftCols = daysInMonth * 3;
+    const totalShiftCols = periodDays * 3;
     const formRows = getMonthlyFormRows(unit, kind);
     // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
@@ -995,7 +948,7 @@ export function exportOperationalMonthlyFormPdf(
     ];
     const headRow2: CellDef[] = [];
 
-    for (let day = 1; day <= daysInMonth; day += 1) {
+    for (let day = 1; day <= periodDays; day += 1) {
       headRow1.push({
         content: String(day),
         colSpan: 3,
@@ -1004,7 +957,7 @@ export function exportOperationalMonthlyFormPdf(
       for (const sh of SHIFTS) {
         headRow2.push({
           content: sh,
-          styles: { halign: 'center', valign: 'middle', fillColor: [248, 250, 252], fontSize: 4.3, fontStyle: 'bold' },
+          styles: { halign: 'center', valign: 'middle', fillColor: [255, 255, 255], fontSize: 4.3, fontStyle: 'bold' },
         });
       }
     }
@@ -1049,7 +1002,7 @@ export function exportOperationalMonthlyFormPdf(
         continue;
       }
 
-      for (let day = 1; day <= daysInMonth; day += 1) {
+      for (let day = 1; day <= periodDays; day += 1) {
         if (rowDef.mergeDaily) {
           const code = resolveDailyMergedCode(byDayShift, day, rowDef.keys, rowDef.sectionKind);
           const alert = isAlertCode(code);
@@ -1114,12 +1067,12 @@ export function exportOperationalMonthlyFormPdf(
             fillColor: [241, 245, 249],
             textColor: [15, 23, 42],
             fontSize: 5.3,
-            minCellHeight: 21,
+            minCellHeight: 30,
             cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 2 },
           },
         },
       ];
-      for (let day = 1; day <= daysInMonth; day += 1) {
+      for (let day = 1; day <= periodDays; day += 1) {
         for (const sh of SHIFTS) {
           const log = byDayShift.get(`${day}-${sh}`);
           const hasSig = Boolean(log && pr.getSig(log));
@@ -1131,7 +1084,7 @@ export function exportOperationalMonthlyFormPdf(
               fontStyle: 'bold',
               textColor: [13, 59, 122],
               fontSize: 4.6,
-              minCellHeight: 21,
+              minCellHeight: 30,
             },
           });
         }
@@ -1210,30 +1163,46 @@ export function exportOperationalMonthlyFormPdf(
     doc.setFont('helvetica', 'bold');
     doc.text('Menyetujui,', marginX, footY + 10);
 
-    // Blok tanda tangan basah: area kosong di atas nama Uly Puspita Sari &
-    // Suwari digabung (merged) sebagai satu kotak berbingkai per nama.
-    const wetSignBoxW = 118;
+    // Blok tanda tangan basah mengikuti contoh tarikan: area kosong di atas
+    // nama. Ambulance ditambah KADEPT EMERGENCY AND CRITICAL (Mengetahui).
+    const wetSignBoxW = usableWidth * 0.17;
     const wetSignBoxH = 24;
     const wetSignBoxY = footY + 14;
     const nameY = wetSignBoxY + wetSignBoxH + 10;
     const roleY = nameY + 10;
     const wetSignBlocks = [
       { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-      { x: marginX + wetSignBoxW + 14, name: 'Suwari', role: 'KADEPT FMSGA' },
+      { x: marginX + wetSignBoxW, name: 'Suwari', role: 'KADEPT FMSGA' },
+      ...(kind === 'operational' && unit.category === 'Ambulance'
+        ? [
+            {
+              x: marginX + wetSignBoxW * 2,
+              name: '',
+              role: 'KADEPT EMERGENCY AND CRITICAL',
+            },
+          ]
+        : []),
     ];
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
+    if (wetSignBlocks.length > 2) {
+      doc.text('Mengetahui.', wetSignBlocks[2].x + wetSignBoxW / 2, footY + 10, {
+        align: 'center',
+      });
+    }
     for (const block of wetSignBlocks) {
       const centerX = block.x + wetSignBoxW / 2;
       doc.setLineWidth(0.5);
       doc.setDrawColor(15, 23, 42);
-      doc.rect(block.x, wetSignBoxY, wetSignBoxW, wetSignBoxH);
-      doc.text(block.name, centerX, nameY, { align: 'center' });
-      doc.line(block.x + 6, nameY + 1.8, block.x + wetSignBoxW - 6, nameY + 1.8);
+      if (block.name) doc.text(block.name, centerX, nameY, { align: 'center' });
+      const underlineHalf = block.name
+        ? Math.min(wetSignBoxW / 2 - 6, doc.getTextWidth(block.name) / 2 + 2)
+        : 55;
+      doc.line(centerX - underlineHalf, nameY + 1.8, centerX + underlineHalf, nameY + 1.8);
       doc.text(block.role, centerX, roleY, { align: 'center' });
     }
 
-    const noteX = pageWidth - marginX - 310;
+    const noteX = marginX + usableWidth * 0.61;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
     doc.text('KETERANGAN :', noteX, footY);
