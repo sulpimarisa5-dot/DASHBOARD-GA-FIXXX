@@ -1045,6 +1045,10 @@ export function exportOperationalMonthlyFormPdf(
 
   pdfPages.forEach((page, pageIdx) => {
     const unit = page.unit;
+    // Kartu pembersihan Mobil punya item terbanyak: rapatkan barisnya agar
+    // semua item + paraf muat dalam 2 halaman (1-16 dan 17-akhir bulan),
+    // tidak meluber menjadi halaman tambahan.
+    const compactHygieneMobil = kind === 'hygiene' && unit.category === 'Mobil';
     if (pageIdx > 0) {
       doc.addPage('a4', 'landscape');
     }
@@ -1147,7 +1151,12 @@ export function exportOperationalMonthlyFormPdf(
               fontStyle: 'bold',
               fontSize: 5.8,
               halign: 'left',
-              cellPadding: { top: 2, bottom: 2, left: 3, right: 2 },
+              cellPadding: {
+                top: compactHygieneMobil ? 1 : 2,
+                bottom: compactHygieneMobil ? 1 : 2,
+                left: 3,
+                right: 2,
+              },
             },
           },
         ]);
@@ -1238,7 +1247,7 @@ export function exportOperationalMonthlyFormPdf(
             fillColor: [241, 245, 249],
             textColor: [15, 23, 42],
             fontSize: 5.3,
-            minCellHeight: 20,
+            minCellHeight: compactHygieneMobil ? 14 : 20,
             cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 2 },
           },
         },
@@ -1255,7 +1264,7 @@ export function exportOperationalMonthlyFormPdf(
               fontStyle: 'bold',
               textColor: [13, 59, 122],
               fontSize: 4.6,
-              minCellHeight: 20,
+              minCellHeight: compactHygieneMobil ? 14 : 20,
             },
           });
         }
@@ -1280,13 +1289,18 @@ export function exportOperationalMonthlyFormPdf(
       head: [headRow1, headRow2],
       body: bodyRows,
       columnStyles,
-      margin: { left: marginX, right: marginX, bottom: 82 },
+      margin: { left: marginX, right: marginX, bottom: page.footer ? 82 : 18 },
       theme: 'grid',
       styles: {
         lineColor: [0, 0, 0],
         lineWidth: 0.35,
         textColor: [15, 23, 42],
-        cellPadding: { top: 0.9, bottom: 0.9, left: 1, right: 1 },
+        cellPadding: {
+          top: compactHygieneMobil ? 0.45 : 0.9,
+          bottom: compactHygieneMobil ? 0.45 : 0.9,
+          left: 1,
+          right: 1,
+        },
         valign: 'middle',
         overflow: 'ellipsize',
         font: 'helvetica',
