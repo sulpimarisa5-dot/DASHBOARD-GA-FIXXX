@@ -431,6 +431,10 @@ export function AssetManagementModule({
       setError('Nama aset pada rincian aset wajib diisi.');
       return;
     }
+    if (mutasiPhotos.length === 0) {
+      setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
+      return;
+    }
     const catatanText = serahTerimaNotes
       .filter((n) => n.no.trim() || n.text.trim())
       .map((n) => `${n.no.trim() || '-'}: ${n.text.trim()}`)
@@ -1409,7 +1413,7 @@ export function AssetManagementModule({
                 </div>
                 {/* Bukti Dokumentasi di sebelah kanan Keterangan */}
                 <div>
-                <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi</label>
+                <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi <span className="text-rose-600">*Wajib</span></label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"

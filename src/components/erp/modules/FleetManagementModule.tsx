@@ -9,6 +9,7 @@ import {
   Download,
   Droplets,
   Eye,
+  ImagePlus,
   Lock,
   Plus,
   Radio,
@@ -45,7 +46,7 @@ import {
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
-import type { CompressedCameraPhoto } from '../../../utils/imageCompress';
+import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -437,9 +438,28 @@ export function FleetManagementModule({
     setCameraOpen(false);
   };
 
+  const handleTopUpGalleryUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    try {
+      for (const file of Array.from(files)) {
+        const compressed = await compressImageFileToJpeg(file, 'bukti_topup_kartu');
+        setTEvidencePhotos((prev) => [
+          ...prev,
+          { dataUrl: compressed.dataUrl, fileName: compressed.fileName, sizeBytes: compressed.sizeBytes },
+        ]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunggah foto dari galeri.');
+    }
+  };
+
   const handleSaveCardUsage = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (cEvidencePhotos.length === 0) {
+      setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
+      return;
+    }
     const initialBal = Number(cInitialBalance) || 0;
     const endBal = Number(cBalanceAfter) || 0;
     const fuelCostNum = cardTab === 'RFID' ? Number(cFuelCost) || 0 : 0;
@@ -572,6 +592,10 @@ export function FleetManagementModule({
     const topUpNum = Number(tTopUpAmount) || 0;
     if (topUpNum <= 0) {
       setError('Nominal pengisian wajib diisi lebih dari 0.');
+      return;
+    }
+    if (tEvidencePhotos.length === 0) {
+      setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
       return;
     }
     const opt = cardVehicleOptions.find((x) => x.id === tVehicleId);
@@ -872,18 +896,8 @@ export function FleetManagementModule({
               </button>
             </div>
 
-          {/* Baris aksi: Catat Pemakaian (kiri), Top Up (tengah), dropdown Kendaraan (kanan) */}
+          {/* Baris aksi: Top Up (kiri), Catat Pemakaian (kanan), dropdown Kendaraan */}
           <div className="flex flex-wrap items-center gap-2">
-            {canCreate && (
-              <button
-                type="button"
-                onClick={openCardForm}
-                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
-              </button>
-            )}
             {canCreate && (
               <button
                 type="button"
@@ -892,6 +906,16 @@ export function FleetManagementModule({
               >
                 <Plus className="w-3.5 h-3.5" />
                 {cardTab === 'RFID' ? 'Top Up Kartu RFID' : 'Top Up Kartu Elektronik'}
+              </button>
+            )}
+            {canCreate && (
+              <button
+                type="button"
+                onClick={openCardForm}
+                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
               </button>
             )}
             <select
@@ -1624,22 +1648,25 @@ export function FleetManagementModule({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                Bukti Dokumentasi
+                Bukti Dokumentasi <span className="text-rose-600">*Wajib</span>
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCameraTarget('topup');
-                    setCameraOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  Ambil Foto Kamera
-                </button>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A] cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  Tambah Foto dari Galeri
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleTopUpGalleryUpload(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
                 <span className="text-[11px] text-slate-500">
-                  {tEvidencePhotos.length} foto terlampir · Auto-compress
+                  {tEvidencePhotos.length} foto terlampir · Hanya dari galeri · Auto-compress
                 </span>
               </div>
               {tEvidencePhotos.length > 0 && (

@@ -612,6 +612,10 @@ export function VehicleMaintenanceModule({
       setError('Jenis Service wajib diisi.');
       return;
     }
+    if (!dahisEvidence) {
+      setError('Bukti Dokumentasi wajib diisi. Upload file/foto terlebih dahulu sebelum menyimpan.');
+      return;
+    }
     try {
       await erpApi.createVehicleMaintenance(token, {
         serviceCategory: 'Dahis',
@@ -901,6 +905,32 @@ export function VehicleMaintenanceModule({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleaningUnit, todayWashRecords]);
 
+  const formatDdMmYyTime = (iso?: string) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
+  };
+  const handleExportWashExcel = () =>
+    exportRowsToExcel(
+      'Jadwal-Pencucian-Kendaraan',
+      'Laporan Jadwal Pencucian Kendaraan Operasional',
+      ['Plat Nomor', 'Kendaraan', 'Tanggal Jadwal', 'Tanggal dan Jam Pencucian', 'Jenis Pencucian', 'Lokasi Pencucian', 'PIC / Driver', 'Status', 'Catatan'],
+      washRecords.map((w) => ({
+        'Plat Nomor': w.plateNumber,
+        Kendaraan: w.vehicleName,
+        'Tanggal Jadwal': formatDdMmYy((w.washDate || '').slice(0, 10)),
+        'Tanggal dan Jam Pencucian': formatDdMmYyTime(w.realization?.updatedAt),
+        'Jenis Pencucian': w.washType,
+        'Lokasi Pencucian': w.location,
+        'PIC / Driver': w.pic,
+        Status: getWashStatusLabel(w),
+        Catatan: w.notes,
+      })),
+      { generatedBy: userName },
+    );
+
   const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
@@ -994,45 +1024,7 @@ export function VehicleMaintenanceModule({
                 </>
               )}
             </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  exportRowsToExcel(
-                    'Jadwal-Pencucian-Kendaraan',
-                    'Laporan Jadwal Pencucian Kendaraan Operasional',
-                    ['Plat Nomor', 'Kendaraan', 'Tanggal', 'Jenis Pencucian', 'Lokasi Pencucian', 'PIC / Driver', 'Status', 'Catatan'],
-                    washRecords.map((w) => ({
-                      'Plat Nomor': w.plateNumber,
-                      Kendaraan: w.vehicleName,
-                      Tanggal: w.washDate,
-                      'Jenis Pencucian': w.washType,
-                      'Lokasi Pencucian': w.location,
-                      'PIC / Driver': w.pic,
-                      Status: getWashStatusLabel(w),
-                      Catatan: w.notes,
-                    })),
-                    { generatedBy: userName },
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03]"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={handleOpenWashModal}
-                  className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Jadwal Pencucian
-                </button>
-              )}
-            </>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -1352,9 +1344,14 @@ export function VehicleMaintenanceModule({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold">
-                {currentMonthLabel}
-              </span>
+              <button
+                type="button"
+                onClick={handleExportWashExcel}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer hover:brightness-110"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Excel
+              </button>
               {canCreate && (
                 <button
                   type="button"
@@ -1362,7 +1359,7 @@ export function VehicleMaintenanceModule({
                   className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Tambah Jadwal Pencucian
+                  Tambah Jadwal General Pembersihan
                 </button>
               )}
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1642,7 +1639,7 @@ export function VehicleMaintenanceModule({
                           className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          Tambah Jadwal Pencucian
+                          Tambah Jadwal General Pembersihan
                         </button>
                       )}
                     </div>
@@ -1653,19 +1650,23 @@ export function VehicleMaintenanceModule({
                         const status = getWashStatusLabel(w);
                         const isFutureSchedule =
                           (w.washDate || '').slice(0, 10) > getTodayIso();
+                        const isOverdueLocked = status === 'Terlewat';
+                        const isLocked = isFutureSchedule || isOverdueLocked;
                         return (
                           <button
                             key={w.id}
                             type="button"
-                            disabled={isFutureSchedule}
+                            disabled={isLocked}
                             title={
-                              isFutureSchedule
-                                ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
-                                : 'Buka kartu realisasi pembersihan'
+                              isOverdueLocked
+                                ? 'Jadwal terlewat — Auto-Lock, tidak bisa diklik'
+                                : isFutureSchedule
+                                  ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
+                                  : 'Buka kartu realisasi pembersihan'
                             }
                             onClick={() => handleOpenWashRealization(w)}
                             className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 px-3.5 py-3 transition-all ${
-                              isFutureSchedule
+                              isLocked
                                 ? 'opacity-60 cursor-not-allowed'
                                 : 'hover:-translate-y-[1px] hover:shadow-md cursor-pointer'
                             }`}
@@ -1695,12 +1696,16 @@ export function VehicleMaintenanceModule({
                             </div>
                             <div
                               className={`mt-2 text-[11px] font-bold ${
-                                isFutureSchedule
+                                isLocked
                                   ? 'text-slate-400 dark:text-slate-500 inline-flex items-center gap-1'
                                   : 'text-[#00A859]'
                               }`}
                             >
-                              {isFutureSchedule ? (
+                              {isOverdueLocked ? (
+                                <>
+                                  <Lock className="w-3 h-3" /> Jadwal Terlewat · Auto-Lock
+                                </>
+                              ) : isFutureSchedule ? (
                                 <>
                                   <Lock className="w-3 h-3" /> Belum Masuk Tanggal Jadwal
                                 </>
@@ -2003,7 +2008,7 @@ export function VehicleMaintenanceModule({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Bukti Dokumentasi Service (File PDF)
+                  Bukti Dokumentasi Service (File PDF) <span className="text-rose-600">*Wajib</span>
                 </label>
                 <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
                   PDF / Foto · Auto-Compress
