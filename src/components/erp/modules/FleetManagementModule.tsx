@@ -1551,12 +1551,6 @@ export function FleetManagementModule({
               </button>
             </div>
 
-            {cardTab === 'RFID' && (
-              <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                1 saldo untuk semua kendaraan dan nomor kartu RFID. Saldo otomatis terisi dan
-                tersinkronisasi ke seluruh pemakaian Kartu RFID.
-              </p>
-            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {cardTab !== 'RFID' && (
               <div>

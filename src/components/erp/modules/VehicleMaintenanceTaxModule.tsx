@@ -214,6 +214,8 @@ export function VehicleMaintenanceModule({
   );
   const [washPlateFilter, setWashPlateFilter] = useState<string | null>(null);
   // Sub menu Pembersihan Kendaraan per plat: Melihat (riwayat) / Mengisi (realisasi).
+  const [washExportFrom, setWashExportFrom] = useState('');
+  const [washExportTo, setWashExportTo] = useState('');
   const [washStatusFilter, setWashStatusFilter] = useState<
     'Semua' | 'Terjadwal' | 'Terlewat' | 'Selesai'
   >('Semua');
@@ -1519,9 +1521,62 @@ export function VehicleMaintenanceModule({
 
               {cleaningUnit.mode === 'melihat' ? (
                 <>
-                  <div className="text-xs font-bold text-[#0B2C5F] dark:text-white px-1">
-                    Riwayat Pencucian {cleaningUnit.plateNumber} — {currentMonthLabel} (
-                    {filteredWashRecords.length})
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
+                      Riwayat Pencucian {cleaningUnit.plateNumber} — {currentMonthLabel} (
+                      {filteredWashRecords.length})
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
+                        <input
+                          type="date"
+                          aria-label="Tanggal mulai export riwayat pencucian (dd/mm/yy)"
+                          value={washExportFrom}
+                          onChange={(e) => setWashExportFrom(e.target.value)}
+                          className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
+                        />
+                        <span className="text-[10px] text-slate-400">-</span>
+                        <input
+                          type="date"
+                          aria-label="Tanggal akhir export riwayat pencucian (dd/mm/yy)"
+                          value={washExportTo}
+                          onChange={(e) => setWashExportTo(e.target.value)}
+                          className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportRowsToExcel(
+                            `Riwayat-Pencucian-${cleaningUnit.plateNumber.replace(/\s+/g, '-')}`,
+                            `Riwayat Pencucian ${cleaningUnit.plateNumber}`,
+                            ['Tanggal Pencucian', 'Kendaraan', 'Lokasi', 'Jenis Pencucian', 'Tanggal & Jam Realisasi', 'Driver', 'Status'],
+                            filteredWashRecords
+                              .filter((w) => {
+                                const d = (w.washDate || '').slice(0, 10);
+                                if (washExportFrom && d < washExportFrom) return false;
+                                if (washExportTo && d > washExportTo) return false;
+                                return true;
+                              })
+                              .map((w) => ({
+                                'Tanggal Pencucian': formatDdMmYy((w.washDate || '').slice(0, 10)),
+                                Kendaraan: `${w.plateNumber} ${w.vehicleName}`.trim(),
+                                Lokasi: w.location || '-',
+                                'Jenis Pencucian':
+                                  w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType,
+                                'Tanggal & Jam Realisasi': formatDdMmYyTime(w.realization?.updatedAt),
+                                Driver: w.realization?.driverName || w.pic || '-',
+                                Status: getWashStatusLabel(w),
+                              })),
+                            { generatedBy: userName },
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Export to Excel
+                      </button>
+                    </div>
                   </div>
           <div className="glass-raised rounded-2xl overflow-x-auto">
             <table className="w-full text-left text-xs">
