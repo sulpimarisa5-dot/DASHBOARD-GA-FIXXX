@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { VehicleWashScheduleRecord } from '../../types/erp';
-import { buildUnitCleaningMap, getCleaningSlotKeyForDate } from './VehicleCleaningMonitorCard';
+import {
+  buildUnitCleaningMap,
+  getCleaningSlotKeyForDate,
+  getCleaningSlotKeyForRecord,
+} from './VehicleCleaningMonitorCard';
 
 function washRecord(
   id: string,
@@ -51,4 +55,36 @@ test('input manual jadwal pembersihan masuk slot sesuai tanggalnya', () => {
   assert.equal(map.M2.record?.id, 'm2-1');
   assert.equal(map.M3.record?.id, 'm3-1');
   assert.equal(map.R.record?.id, 'r-1');
+});
+
+test('Mingguan masuk M1/M2/M3 sesuai tanggal, Rutin (1x Perbulan) langsung masuk R', () => {
+  assert.equal(
+    getCleaningSlotKeyForRecord({ washDate: '2026-12-03', washType: 'Mingguan', notes: '' }),
+    'M1',
+  );
+  assert.equal(
+    getCleaningSlotKeyForRecord({ washDate: '2026-12-10', washType: 'Mingguan', notes: '' }),
+    'M2',
+  );
+  assert.equal(
+    getCleaningSlotKeyForRecord({ washDate: '2026-12-18', washType: 'Mingguan', notes: '' }),
+    'M3',
+  );
+  // Rutin masuk R sejak dimasukkan, walaupun tanggalnya masih awal bulan.
+  assert.equal(
+    getCleaningSlotKeyForRecord({ washDate: '2026-12-03', washType: 'Rutin', notes: '' }),
+    'R',
+  );
+  const map = buildUnitCleaningMap(
+    [
+      washRecord('weekly-early', '2026-12-03'),
+      washRecord('routine-early', '2026-12-05', { washType: 'Rutin', location: 'Car Wash' }),
+    ],
+    'B 1362 CJC',
+    '2026-12',
+    '2026-12-22',
+  );
+  assert.equal(map.M1.record?.id, 'weekly-early');
+  assert.equal(map.M1.status, 'overdue');
+  assert.equal(map.R.record?.id, 'routine-early');
 });

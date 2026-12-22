@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   BellRing,
   Camera,
   CheckCircle2,
@@ -59,6 +58,7 @@ import { SignaturePad } from '../SignaturePad';
 import {
   getCleaningSlotDateRangeLabel,
   getCleaningSlotKeyForDate,
+  getCleaningSlotKeyForRecord,
   VehicleCleaningMonitorCard,
   type CleaningMonitorUnit,
   type CleaningSlotKey,
@@ -168,11 +168,24 @@ function parseRupiahInput(raw: string): number {
   return Number(String(raw ?? '').replace(/[^0-9]/g, '')) || 0;
 }
 
-/** Tag riwayat pencucian hanya: Terjadwal, Selesai, Tidak Selesai. */
-function getWashStatusLabel(status: VehicleWashScheduleRecord['status']): string {
-  if (status === 'Selesai') return 'Selesai';
-  if (status === 'Tidak Sesuai') return 'Tidak Selesai';
+/**
+ * Status riwayat pencucian dibaca otomatis sistem:
+ * Selesai (sudah dilaksanakan), Terjadwal (belum lewat tanggalnya),
+ * Terlewat (sudah lewat tanggalnya dan belum dilaksanakan).
+ */
+function getWashStatusLabel(
+  record: Pick<VehicleWashScheduleRecord, 'status' | 'washDate' | 'realization'>,
+  todayIso: string = getTodayIso(),
+): 'Selesai' | 'Terjadwal' | 'Terlewat' {
+  if (record.status === 'Selesai' || record.realization) return 'Selesai';
+  const washDateIso = (record.washDate || '').slice(0, 10);
+  if (washDateIso && washDateIso < todayIso) return 'Terlewat';
   return 'Terjadwal';
+}
+
+function formatDdMmYy(iso: string): string {
+  const parts = (iso || '').slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
 }
 
 /** Rentang Senin-Minggu pada minggu berjalan (untuk highlight 1 minggu). */
@@ -253,6 +266,7 @@ export function VehicleMaintenanceModule({
   const [realizationPhotos, setRealizationPhotos] = useState<Record<string, VehicleWashRealizationPhoto>>({});
   const [realizationOfficerName, setRealizationOfficerName] = useState('');
   const [realizationOfficerSignature, setRealizationOfficerSignature] = useState('');
+  const [realizationNotes, setRealizationNotes] = useState('');
   const [savingRealization, setSavingRealization] = useState(false);
   const [washCameraSlotKey, setWashCameraSlotKey] = useState<string | null>(null);
   const [compressingSlotKey, setCompressingSlotKey] = useState<string | null>(null);
@@ -434,6 +448,9 @@ export function VehicleMaintenanceModule({
     setRealizationPhotos(w.realization?.photos ? { ...w.realization.photos } : {});
     setRealizationOfficerName(w.realization?.officerName ?? userName ?? '');
     setRealizationOfficerSignature(w.realization?.officerSignatureData ?? '');
+    setRealizationNotes(
+      w.realization?.notes ?? (w.notes || '').replace(/^\[(M1|M2|M3|R)\]\s*/i, ''),
+    );
     setWashCameraSlotKey(null);
     setCompressingSlotKey(null);
     setRealizationPhotoPreview(null);
@@ -473,11 +490,12 @@ export function VehicleMaintenanceModule({
       setError('Nama Driver wajib diisi.');
       return;
     }
-    if (!realizationOfficerName.trim()) {
+    const isRoutineRealization = getCleaningSlotKeyForRecord(activeWashRealization) === 'R';
+    if (!isRoutineRealization && !realizationOfficerName.trim()) {
       setError('Nama Petugas wajib diisi.');
       return;
     }
-    if (!realizationOfficerSignature) {
+    if (!isRoutineRealization && !realizationOfficerSignature) {
       setError('Paraf Digital Petugas wajib dibubuhkan terlebih dahulu.');
       return;
     }
@@ -486,8 +504,9 @@ export function VehicleMaintenanceModule({
       const realizationPayload: VehicleWashRealizationData = {
         driverName: realizationDriverName.trim(),
         photos: realizationPhotos,
-        officerName: realizationOfficerName.trim(),
+        officerName: realizationOfficerName.trim() || userName || '',
         officerSignatureData: realizationOfficerSignature,
+        notes: realizationNotes.trim(),
         updatedAt: new Date().toISOString(),
       };
       await erpApi.updateVehicleWash(token, activeWashRealization.id, {
@@ -627,29 +646,38 @@ export function VehicleMaintenanceModule({
 
   const handleWashDateChange = (nextDate: string) => {
     setWashDate(nextDate);
-    const slot = getCleaningSlotKeyForDate(nextDate);
-    if (!slot) return;
-    // M1/M2/M3 (tgl 1-21) = Mingguan di Cuci RS; R (tgl 22-31) = Rutin di Car Wash.
-    if (slot === 'R') {
-      setWashType('Rutin');
+  };
+
+  const handleWashTypeChange = (nextType: string) => {
+    setWashType(nextType);
+    if (nextType === 'Rutin') {
       setWashLocation('Car Wash');
-    } else {
-      setWashType('Mingguan');
+    } else if (nextType === 'Mingguan') {
       setWashLocation('Cuci RS');
+    } else {
+      setWashLocation('');
     }
   };
 
   const handleCreateWash = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const slot = getCleaningSlotKeyForDate(washDate);
-    if (!slot) {
-      setError('Tanggal pencucian wajib diisi agar terbaca sebagai M1/M2/M3/R.');
+    if (!washType.trim()) {
+      setError('Jenis pencucian wajib diisi.');
       return;
     }
-    const derivedWashType = slot === 'R' ? 'Rutin' : 'Mingguan';
+    // Mingguan masuk M1/M2/M3 sesuai tanggal; Rutin (1x Perbulan) masuk R.
+    const slot =
+      washType === 'Rutin' ? 'R' : getCleaningSlotKeyForDate(washDate);
+    if (!slot || slot === 'R' && washType === 'Mingguan') {
+      setError(
+        'Jadwal Mingguan hanya untuk tanggal 1-21 (M1/M2/M3). Untuk tanggal 22-31 gunakan Rutin (1x Perbulan).',
+      );
+      return;
+    }
+    const derivedWashType = washType.trim();
     const derivedLocation =
-      washLocation.trim() || (slot === 'R' ? 'Car Wash' : 'Cuci RS');
+      washLocation.trim() || (derivedWashType === 'Rutin' ? 'Car Wash' : 'Cuci RS');
     const cleanNotes = washNotes.trim();
     const taggedNotes = new RegExp(`\\b${slot}\\b`, 'i').test(cleanNotes)
       ? cleanNotes
@@ -673,16 +701,6 @@ export function VehicleMaintenanceModule({
     }
   };
 
-  const handleUpdateWashStatus = async (id: string, status: VehicleWashScheduleRecord['status']) => {
-    setError(null);
-    try {
-      await erpApi.updateVehicleWash(token, id, { status });
-      await load();
-      await onChecklistChanged?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memperbarui status pencucian.');
-    }
-  };
 
   const handleDeleteWash = async (id: string) => {
     setError(null);
@@ -783,11 +801,11 @@ export function VehicleMaintenanceModule({
     return washRecords.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
   }, [washRecords, washPlateFilter]);
 
-  const washPendingCount = washRecords.filter(
-    (w) => w.status === 'Terjadwal' || w.status === 'Belum Terlaksana',
+  const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
+  const washNonCompliantCount = washRecords.filter(
+    (w) => getWashStatusLabel(w) === 'Terlewat',
   ).length;
-  const washNonCompliantCount = washRecords.filter((w) => w.status === 'Tidak Sesuai').length;
-  const washDoneCount = washRecords.filter((w) => w.status === 'Selesai').length;
+  const washDoneCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Selesai').length;
   const currentWeekRange = getCurrentWeekRangeIso();
   const washWeeklyTotalCount = washRecords.filter((w) => {
     const d = (w.washDate || '').slice(0, 10);
@@ -796,7 +814,7 @@ export function VehicleMaintenanceModule({
 
   return (
     <div className="space-y-5">
-      {/* Sub-sub-menu switcher: Servis Kendaraan | Perawatan Kendaraan */}
+      {/* Sub-sub-menu switcher: Servis Kendaraan | Pembersihan Kendaraan */}
       <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
         <button
           type="button"
@@ -820,7 +838,7 @@ export function VehicleMaintenanceModule({
           }`}
         >
           <Droplets className="w-3.5 h-3.5" />
-          Perawatan Kendaraan ({washRecords.length})
+          Pembersihan Kendaraan ({washRecords.length})
         </button>
       </div>
 
@@ -890,7 +908,7 @@ export function VehicleMaintenanceModule({
                       'Jenis Pencucian': w.washType,
                       'Lokasi Pencucian': w.location,
                       'PIC / Driver': w.pic,
-                      Status: getWashStatusLabel(w.status),
+                      Status: getWashStatusLabel(w),
                       Catatan: w.notes,
                     })),
                     { generatedBy: userName },
@@ -943,7 +961,7 @@ export function VehicleMaintenanceModule({
             </div>
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Pengingat Aktif</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
+              <div className="text-2xl font-bold font-mono tabular-nums text-sky-600 mt-1">
                 {activeServiceReminderCount}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
@@ -1163,7 +1181,7 @@ export function VehicleMaintenanceModule({
         </div>
       )}
 
-      {/* ==================== SUB-SUB-MENU 2: PERAWATAN KENDARAAN / PEMBERSIHAN ==================== */}
+      {/* ==================== SUB-SUB-MENU 2: PEMBERSIHAN KENDARAAN ==================== */}
       {subTab === 'pencucian' && (
         <div className="space-y-4">
           <VehicleCleaningMonitorCard
@@ -1176,13 +1194,13 @@ export function VehicleMaintenanceModule({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Total Jadwal Pencucian (1 Minggu)
+                Total Jadwal Pencucian
               </div>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
                 {washWeeklyTotalCount}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {currentWeekRange.startIso} s.d. {currentWeekRange.endIso}
+                {formatDdMmYy(currentWeekRange.startIso)}-{formatDdMmYy(currentWeekRange.endIso)}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
@@ -1192,7 +1210,7 @@ export function VehicleMaintenanceModule({
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Tidak Selesai</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
                 {washNonCompliantCount}
               </div>
@@ -1249,9 +1267,15 @@ export function VehicleMaintenanceModule({
                   </tr>
                 ) : (
                   filteredWashRecords.map((w) => {
-                    const isWeekly = /mingguan/i.test(w.washType || '');
+                    const washSlot = getCleaningSlotKeyForRecord(w);
+                    const washStatusLabel = getWashStatusLabel(w);
                     const isMotor = isMotorWashRecord(w, vehicles);
-                    const totalSlots = isMotor ? MOTOR_WASH_PHOTO_SLOTS.length : ALL_WASH_PHOTO_SLOTS.length;
+                    const totalSlots =
+                      washSlot === 'R'
+                        ? 1
+                        : isMotor
+                          ? MOTOR_WASH_PHOTO_SLOTS.length
+                          : ALL_WASH_PHOTO_SLOTS.length;
                     const uploadedCount = w.realization?.photos
                       ? Object.keys(w.realization.photos).length
                       : 0;
@@ -1269,10 +1293,10 @@ export function VehicleMaintenanceModule({
                         <td className="px-4 py-3 font-mono">{w.washDate}</td>
                         <td className="px-4 py-3 max-w-xs">
                           <div className="text-slate-800 dark:text-slate-100 font-medium">
-                            {w.washType}
-                            {getCleaningSlotKeyForDate(w.washDate) && (
+                            {w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType}
+                            {washSlot && (
                               <span className="ml-2 inline-flex px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-[#0D3B7A] dark:text-sky-300 font-mono text-[10px] font-bold">
-                                {getCleaningSlotKeyForDate(w.washDate)}
+                                {washSlot}
                               </span>
                             )}
                           </div>
@@ -1288,38 +1312,18 @@ export function VehicleMaintenanceModule({
                         <td className="px-4 py-3">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                              w.status === 'Selesai'
+                              washStatusLabel === 'Selesai'
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                : w.status === 'Tidak Sesuai'
+                                : washStatusLabel === 'Terlewat'
                                 ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                                : 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
                             }`}
                           >
-                            {getWashStatusLabel(w.status)}
+                            {washStatusLabel}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
-                            {canEdit && w.status !== 'Selesai' && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateWashStatus(w.id, 'Selesai')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100"
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                                Selesai
-                              </button>
-                            )}
-                            {canEdit && w.status !== 'Tidak Sesuai' && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateWashStatus(w.id, 'Tidak Sesuai')}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-semibold hover:bg-rose-100"
-                              >
-                                <AlertTriangle className="w-3 h-3" />
-                                Tidak Selesai
-                              </button>
-                            )}
                             {canEdit && (
                               <button
                                 type="button"
@@ -1823,13 +1827,17 @@ export function VehicleMaintenanceModule({
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
-                {getCleaningSlotKeyForDate(washDate) && (
+                {washType === 'Rutin' ? (
                   <div className="mt-1.5 text-[11px] font-semibold text-[#0D3B7A] dark:text-sky-300">
-                    Terbaca sebagai {getCleaningSlotKeyForDate(washDate)} (
-                    {getCleaningSlotDateRangeLabel(getCleaningSlotKeyForDate(washDate)!)}) ·{' '}
-                    {getCleaningSlotKeyForDate(washDate) === 'R' ? 'Rutin' : 'Mingguan'}
+                    Masuk kolom R sejak jadwal dimasukkan
                   </div>
-                )}
+                ) : washType === 'Mingguan' && getCleaningSlotKeyForDate(washDate) ? (
+                  <div className="mt-1.5 text-[11px] font-semibold text-[#0D3B7A] dark:text-sky-300">
+                    {getCleaningSlotKeyForDate(washDate) === 'R'
+                      ? 'Tanggal 22-31: gunakan Rutin (1x Perbulan)'
+                      : `Masuk kolom ${getCleaningSlotKeyForDate(washDate)} (${getCleaningSlotDateRangeLabel(getCleaningSlotKeyForDate(washDate)!)})`}
+                  </div>
+                ) : null}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -1853,21 +1861,11 @@ export function VehicleMaintenanceModule({
                 <select
                   required
                   value={washType}
-                  onChange={(e) => {
-                    const nextType = e.target.value;
-                    setWashType(nextType);
-                    if (nextType === 'Rutin') {
-                      setWashLocation('Car Wash');
-                    } else if (nextType === 'Mingguan') {
-                      setWashLocation('Cuci RS');
-                    } else {
-                      setWashLocation('');
-                    }
-                  }}
+                  onChange={(e) => handleWashTypeChange(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
                   <option value="">-- Pilih Jenis Pencucian --</option>
-                  <option value="Rutin">Rutin</option>
+                  <option value="Rutin">Rutin (1x Perbulan)</option>
                   <option value="Mingguan">Mingguan</option>
                 </select>
               </div>
@@ -1920,7 +1918,7 @@ export function VehicleMaintenanceModule({
         </div>
       )}
 
-      {/* ==================== MODAL: REALISASI PEMBERSIHAN KENDARAAN (MINGGUAN) ==================== */}
+      {/* ==================== MODAL: REALISASI PEMBERSIHAN KENDARAAN ==================== */}
       {activeWashRealization && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
@@ -1934,10 +1932,15 @@ export function VehicleMaintenanceModule({
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-                  Pembersihan Kendaraan
+                  {getCleaningSlotKeyForRecord(activeWashRealization) === 'R'
+                    ? 'Realisasi Pembersihan Kendaraan'
+                    : 'Pembersihan Kendaraan'}
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Berlaku untuk Jenis Pencucian Mingguan · Jadwal {activeWashRealization.washDate}
+                  {getCleaningSlotKeyForRecord(activeWashRealization) === 'R'
+                    ? 'Rutin (1x Perbulan)'
+                    : 'Berlaku untuk Jenis Pencucian Mingguan'}{' '}
+                  · Jadwal {activeWashRealization.washDate}
                   {activeWashRealization.location ? ` · ${activeWashRealization.location}` : ''}
                 </p>
               </div>
@@ -1986,8 +1989,87 @@ export function VehicleMaintenanceModule({
               </div>
             </div>
 
-            {/* Slot Foto Area Pembersihan: Layout Khusus Motor (3+2) vs Mobil/Ambulance (17 slot) */}
-            {(() => {
+            {/* Kolom R (Rutin 1x Perbulan): Keterangan + Bukti Dokumentasi */}
+            {getCleaningSlotKeyForRecord(activeWashRealization) === 'R' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Keterangan
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={realizationNotes}
+                    onChange={(e) => setRealizationNotes(e.target.value)}
+                    placeholder="Keterangan realisasi pembersihan rutin..."
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+                  />
+                </div>
+                <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      Bukti Dokumentasi
+                    </span>
+                    {realizationPhotos.documentation && (
+                      <span className="text-[10px] font-mono font-semibold text-[#00A859] shrink-0">
+                        {Math.max(
+                          1,
+                          Math.round((realizationPhotos.documentation.sizeBytes || 0) / 1024),
+                        )}{' '}
+                        KB
+                      </span>
+                    )}
+                  </div>
+                  {realizationPhotos.documentation && (
+                    <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950/90 h-44">
+                      <img
+                        src={realizationPhotos.documentation.dataUrl}
+                        alt="Bukti Dokumentasi"
+                        onClick={() =>
+                          setRealizationPhotoPreview({
+                            label: 'Bukti Dokumentasi',
+                            photo: realizationPhotos.documentation,
+                          })
+                        }
+                        className="w-full h-full object-cover cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRealizationPhotos((prev) => {
+                            const next = { ...prev };
+                            delete next.documentation;
+                            return next;
+                          })
+                        }
+                        title="Hapus foto"
+                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWashCameraSlotKey('documentation')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0D3B7A] hover:bg-[#1D63B8] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      {realizationPhotos.documentation
+                        ? 'Foto Ulang (Kamera)'
+                        : 'Tambah Foto (Kamera)'}
+                    </button>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Auto-compress aktif
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Slot Foto Area Pembersihan M1/M2/M3: Motor (3+2) vs Mobil/Ambulance (17 slot) */}
+            {getCleaningSlotKeyForRecord(activeWashRealization) !== 'R' &&
+              (() => {
               const isActiveMotor = isMotorWashRecord(activeWashRealization, vehicles);
               const renderPhotoSlotCard = (slot: { key: string; label: string }) => {
                 const savedPhoto = realizationPhotos[slot.key];
@@ -2133,9 +2215,11 @@ export function VehicleMaintenanceModule({
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70 dark:border-slate-800">
               <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                 Foto terunggah: {Object.keys(realizationPhotos).length} /{' '}
-                {isMotorWashRecord(activeWashRealization, vehicles)
-                  ? MOTOR_WASH_PHOTO_SLOTS.length
-                  : ALL_WASH_PHOTO_SLOTS.length}{' '}
+                {getCleaningSlotKeyForRecord(activeWashRealization) === 'R'
+                  ? 1
+                  : isMotorWashRecord(activeWashRealization, vehicles)
+                    ? MOTOR_WASH_PHOTO_SLOTS.length
+                    : ALL_WASH_PHOTO_SLOTS.length}{' '}
                 area · Auto-compress JPEG
               </span>
               <div className="flex items-center gap-2">
@@ -2196,8 +2280,10 @@ export function VehicleMaintenanceModule({
       <CameraCaptureModal
         open={Boolean(washCameraSlotKey)}
         title={
-          ALL_KNOWN_WASH_PHOTO_SLOTS.find((s) => s.key === washCameraSlotKey)?.label ||
-          'Ambil Foto Area Pembersihan'
+          washCameraSlotKey === 'documentation'
+            ? 'Bukti Dokumentasi'
+            : ALL_KNOWN_WASH_PHOTO_SLOTS.find((s) => s.key === washCameraSlotKey)?.label ||
+              'Ambil Foto Area Pembersihan'
         }
         subtitle="Foto otomatis dikompresi ke JPEG hemat ruang."
         filePrefix={`cuci_${washCameraSlotKey || 'area'}`}

@@ -1952,7 +1952,9 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
-  // 7. Pencucian Kendaraan (Bulanan: H-7 s/d H-0; Mingguan: muncul pukul 21:00 - 06:00)
+  // 7. Pencucian Kendaraan di notifikasi Operasional Kendaraan (menu Dashboard):
+  //    Mingguan muncul pukul 21.00 pada tanggal jadwalnya (s.d. 06.00 esoknya);
+  //    Rutin/Bulanan (1x Perbulan) muncul mulai H-7 dari tanggal jadwalnya.
   const dailyFindings: FleetFindingItem[] = [];
   const weeklyFindings: FleetFindingItem[] = [];
 
@@ -1967,7 +1969,7 @@ export function buildDashboardSummaryFromLocalDb(
           id: `ok-wash-w-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-          subtitle: `${formatDdMmYyLocal(w.dueDate)} · 21.00-06.00 · Hari ini`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Mingguan · Muncul 21.00 · Hari ini`,
           badgeText: 'Malam Ini',
           severity: 'critical',
           dueDate: w.dueDate,
@@ -1989,13 +1991,20 @@ export function buildDashboardSummaryFromLocalDb(
           targetMenu: 'vehicle-maintenance',
         });
       }
-    } else if (w.daysRemaining >= 0 && w.daysRemaining <= 7) {
+    } else if (w.daysRemaining <= 7) {
+      // Rutin/Bulanan: tampil mulai 7 hari sebelum tanggalnya, tetap tampil
+      // sebagai Terlewat bila tanggalnya sudah lewat dan belum dilaksanakan.
       operasionalKendaraanNotifications.push({
         id: `ok-wash-m-${w.id}`,
         category: 'Pencucian',
         title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-        subtitle: `${formatDdMmYyLocal(w.dueDate)} · ${formatDayCountText(w.daysRemaining)}`,
-        badgeText: w.daysRemaining === 0 ? 'Hari Ini' : `H-${w.daysRemaining}`,
+        subtitle: `${formatDdMmYyLocal(w.dueDate)} · Rutin (1x Perbulan) · ${formatDayCountText(w.daysRemaining)}`,
+        badgeText:
+          w.daysRemaining < 0
+            ? 'Terlewat'
+            : w.daysRemaining === 0
+              ? 'Hari Ini'
+              : `H-${w.daysRemaining}`,
         severity: w.daysRemaining <= 0 ? 'critical' : 'info',
         dueDate: w.dueDate,
         daysRemaining: w.daysRemaining,

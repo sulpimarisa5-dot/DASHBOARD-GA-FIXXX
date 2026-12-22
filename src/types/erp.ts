@@ -680,6 +680,8 @@ export interface VehicleWashRealizationData {
   photos: Record<string, VehicleWashRealizationPhoto>;
   officerName: string;
   officerSignatureData: string;
+  /** Keterangan realisasi (dipakai kartu Rutin / kolom R) */
+  notes?: string;
   updatedAt: string;
 }
 

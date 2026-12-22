@@ -137,7 +137,7 @@ export function TransportationChecklistMonitorCard({
           {(['P', 'S', 'M'] as const).map((sk) => {
             const badgeState = getTransportationShiftBadgeState(sk, unit.shifts[sk], selectedShift, nowTick);
             const badgeTitle =
-              sk === 'P' ? 'Shift Pagi (07.01-14.00)' : sk === 'S' ? 'Shift Siang (14.00-21.00)' : 'Shift Malam (21.00-07.00)';
+              sk === 'P' ? 'Shift Pagi (07.00-14.00)' : sk === 'S' ? 'Shift Siang (14.00-21.00)' : 'Shift Malam (21.00-07.00)';
             const statusText =
               badgeState === 'done'
                 ? 'Sudah Diceklis'

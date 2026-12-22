@@ -95,12 +95,34 @@ function getSlotStatusFromRecord(
   todayIso: string,
 ): CleaningSlotStatus {
   if (!rec) return 'empty';
-  if (rec.status === 'Selesai') return 'done';
+  if (rec.status === 'Selesai' || rec.realization) return 'done';
   const washDateIso = (rec.washDate || '').slice(0, 10);
-  if (washDateIso && washDateIso > todayIso) {
-    return 'upcoming';
+  // Terjadwal (biru) selama belum lewat tanggalnya; Terlewat (merah) setelahnya.
+  if (washDateIso && washDateIso < todayIso) {
+    return 'overdue';
   }
-  return 'overdue';
+  return 'upcoming';
+}
+
+/**
+ * Slot monitoring dari jenis jadwal:
+ * - Mingguan masuk M1/M2/M3 sesuai tanggalnya (1-7 / 8-14 / 15-21).
+ * - Rutin (1x Perbulan) langsung masuk kolom R sejak jadwal dimasukkan,
+ *   berapa pun tanggalnya.
+ */
+export function getCleaningSlotKeyForRecord(
+  record: Pick<VehicleWashScheduleRecord, 'washDate' | 'washType' | 'notes'>,
+): CleaningSlotKey | null {
+  const washType = (record.washType || '').trim();
+  if (/rutin|bulanan/i.test(washType)) return 'R';
+  if (/mingguan/i.test(washType)) {
+    const slot = getCleaningSlotKeyForDate(record.washDate || '');
+    return slot === 'R' ? null : slot;
+  }
+  // Data lama tanpa jenis yang jelas: baca dari tag catatan / tanggal.
+  const tag = (record.notes || '').match(/\b(M1|M2|M3|R)\b/i)?.[1]?.toUpperCase();
+  if (tag === 'M1' || tag === 'M2' || tag === 'M3' || tag === 'R') return tag;
+  return getCleaningSlotKeyForDate(record.washDate || '');
 }
 
 export function buildUnitCleaningMap(
@@ -116,11 +138,10 @@ export function buildUnitCleaningMap(
       (!monthKey || (w.washDate || '').slice(0, 7) === monthKey),
   );
 
-  // Slot ditentukan dari tanggal jadwal (M1: 1-7, M2: 8-14, M3: 15-21, R: 22-31),
-  // bukan dari urutan input / catatan, agar input manual terbaca konsisten.
+  // Mingguan masuk M1/M2/M3 sesuai tanggal; Rutin (1x Perbulan) masuk R.
   const pickSlot = (slot: CleaningSlotKey): VehicleWashScheduleRecord | undefined => {
     const candidates = unitMonthRecords
-      .filter((w) => getCleaningSlotKeyForDate(w.washDate || '') === slot)
+      .filter((w) => getCleaningSlotKeyForRecord(w) === slot)
       .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
     return candidates[candidates.length - 1];
   };
@@ -289,11 +310,11 @@ export function VehicleCleaningMonitorCard({
 
             const statusText =
               st === 'done'
-                ? 'Selesai Dilaksanakan'
+                ? 'Selesai'
                 : st === 'upcoming'
-                  ? `Terjadwal (${scheduleDate}) — Belum Waktunya`
+                  ? `Terjadwal (${scheduleDate})`
                   : st === 'overdue'
-                    ? `Belum Dilaksanakan pada Waktunya (${scheduleDate || '-'})`
+                    ? `Terlewat (${scheduleDate || '-'})`
                     : 'Belum Ada Jadwal';
 
             const badgeCls =
@@ -358,7 +379,7 @@ export function VehicleCleaningMonitorCard({
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white tracking-tight">
-                Pembersihan Kendaraan Monitoring
+                Monitoring Pembersihan Kendaraan
               </h3>
             </div>
           </div>

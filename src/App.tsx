@@ -343,20 +343,33 @@ export default function App() {
 
   const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
 
-  const loadDashboard = useCallback(async (authToken: string, from: string, to: string, mDate?: string) => {
-    setDashboardLoading(true);
-    try {
-      const d = await erpApi.getDashboard(authToken, from || undefined, to || undefined, mDate);
-      setDashboardData(d);
-      if (d.dashboardAccessRules) {
-        setDashboardAccessRules(d.dashboardAccessRules);
+  const loadDashboard = useCallback(
+    async (authToken: string, from: string, to: string, mDate?: string, silent = false) => {
+      if (!silent) setDashboardLoading(true);
+      try {
+        const d = await erpApi.getDashboard(authToken, from || undefined, to || undefined, mDate);
+        setDashboardData(d);
+        if (d.dashboardAccessRules) {
+          setDashboardAccessRules(d.dashboardAccessRules);
+        }
+      } catch {
+        // handled gracefully
+      } finally {
+        if (!silent) setDashboardLoading(false);
       }
-    } catch {
-      // handled gracefully
-    } finally {
-      setDashboardLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
+
+  // Refresh diam-diam tiap menit agar notifikasi terjadwal (mis. pencucian
+  // mingguan pukul 21.00) muncul di Dashboard tanpa perlu reload halaman.
+  useEffect(() => {
+    if (!token || !user) return;
+    const timer = window.setInterval(() => {
+      void loadDashboard(token, dateFrom, dateTo, meetingDate, true);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [token, user, dateFrom, dateTo, meetingDate, loadDashboard]);
 
   const handleDataSynced = useCallback(() => {
     setSyncRefreshKey((k) => k + 1);

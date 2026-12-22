@@ -1472,7 +1472,7 @@ export const TRANSPORTATION_SHIFT_WINDOWS: ReadonlyArray<{
   label: string;
   windowText: string;
 }> = [
-  { key: 'P', label: 'Pagi', windowText: '07.01-14.00' },
+  { key: 'P', label: 'Pagi', windowText: '07.00-14.00' },
   { key: 'S', label: 'Siang', windowText: '14.00-21.00' },
   { key: 'M', label: 'Malam', windowText: '21.00-07.00' },
 ];
