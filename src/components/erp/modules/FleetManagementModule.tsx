@@ -283,8 +283,22 @@ export function FleetManagementModule({
     return tab === 'RFID' ? opt.preset.rfidCard : opt.preset.electronicCard;
   };
 
-  // Sisa saldo terakhir kendaraan untuk tab kartu aktif (saldo akhir transaksi terakhir).
+  // Kartu RFID memakai 1 saldo bersama untuk semua kendaraan & nomor kartu:
+  // saldo akhir transaksi RFID terakhir (top up/pemakaian kendaraan mana pun).
+  const rfidPoolBalance = (): number => {
+    let latest: VehicleCardUsageRecord | undefined;
+    for (const r of cardRecords) {
+      if (r.cardType !== 'RFID') continue;
+      if (!latest || (r.usageDate || '') > (latest.usageDate || '')) {
+        latest = r;
+      }
+    }
+    return latest ? latest.balanceAfter || 0 : 0;
+  };
+
+  // Sisa saldo terakhir untuk tab kartu aktif (saldo akhir transaksi terakhir).
   const latestBalanceForPlate = (plateNumber: string): number => {
+    if (cardTab === 'RFID') return rfidPoolBalance();
     let latest: VehicleCardUsageRecord | undefined;
     for (const r of cardRecords) {
       if (
@@ -508,6 +522,18 @@ export function FleetManagementModule({
 
   const openTopUpForm = () => {
     setError(null);
+    if (cardTab === 'RFID') {
+      // Top Up RFID: 1 saldo untuk semua kendaraan & nomor kartu RFID.
+      setTVehicleId('');
+      setTCardNumber('');
+      setTInitialBalance(String(rfidPoolBalance()));
+      setTDate(getTodayIso());
+      setTTopUpAmount('');
+      setTNotes('');
+      setTEvidencePhotos([]);
+      setTopUpModalOpen(true);
+      return;
+    }
     const filteredOpt =
       cardVehicleFilter !== 'ALL'
         ? cardVehicleOptions.find(
@@ -549,19 +575,20 @@ export function FleetManagementModule({
       return;
     }
     const opt = cardVehicleOptions.find((x) => x.id === tVehicleId);
+    const isRfidPool = cardTab === 'RFID';
     try {
       await erpApi.createVehicleCardUsage(token, {
         cardType: cardTab,
-        cardNumber: tCardNumber.trim(),
-        vehicleId: tVehicleId,
-        vehicleName: opt?.displayName ?? '',
-        plateNumber: opt?.plateNumber ?? '',
-        driver: opt?.driver ?? '',
+        cardNumber: isRfidPool ? 'Semua Kartu RFID' : tCardNumber.trim(),
+        vehicleId: isRfidPool ? '' : tVehicleId,
+        vehicleName: isRfidPool ? 'Semua Kendaraan' : (opt?.displayName ?? ''),
+        plateNumber: isRfidPool ? 'SEMUA KENDARAAN' : (opt?.plateNumber ?? ''),
+        driver: isRfidPool ? '' : (opt?.driver ?? ''),
         user: '',
         usageDate: tDate,
         location: '',
         locations: [],
-        purpose: `Pengisian Kartu ${cardTab}`,
+        purpose: `Top Up Kartu ${cardTab}`,
         fuelLiters: 0,
         fuelCost: 0,
         fuelType: undefined,
@@ -579,7 +606,7 @@ export function FleetManagementModule({
       await load();
       await onChecklistChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan pengisian kartu.');
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan top up kartu.');
     }
   };
 
@@ -602,6 +629,7 @@ export function FleetManagementModule({
   // Sisa Saldo: saldo akhir transaksi terakhir per kendaraan
   // (untuk Semua Kendaraan dijumlahkan dari sisa saldo tiap kendaraan).
   const activeTabRemainingBalance = (() => {
+    if (cardTab === 'RFID') return rfidPoolBalance();
     const latestByPlate = new Map<string, VehicleCardUsageRecord>();
     for (const r of activeCardRecords) {
       const key = normalizePlate(r.plateNumber);
@@ -844,7 +872,7 @@ export function FleetManagementModule({
               </button>
             </div>
 
-          {/* Baris aksi: Catat Pemakaian (kiri), Catat Pengisian (tengah), dropdown Kendaraan (kanan) */}
+          {/* Baris aksi: Catat Pemakaian (kiri), Top Up (tengah), dropdown Kendaraan (kanan) */}
           <div className="flex flex-wrap items-center gap-2">
             {canCreate && (
               <button
@@ -863,7 +891,7 @@ export function FleetManagementModule({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {cardTab === 'RFID' ? 'Catat Pengisian Kartu RFID' : 'Catat Pengisian Kartu Elektronik'}
+                {cardTab === 'RFID' ? 'Top Up Kartu RFID' : 'Top Up Kartu Elektronik'}
               </button>
             )}
             <select
@@ -1460,7 +1488,7 @@ export function FleetManagementModule({
         </div>
       )}
 
-      {/* ==================== MODAL: CATAT PENGISIAN KARTU RFID / ELEKTRONIK ==================== */}
+      {/* ==================== MODAL: TOP UP KARTU RFID / ELEKTRONIK ==================== */}
       {topUpModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
@@ -1473,7 +1501,7 @@ export function FleetManagementModule({
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-                Catat Pengisian Kartu {cardTab}
+                Top Up Kartu {cardTab}
               </h2>
               <button
                 type="button"
@@ -1484,7 +1512,14 @@ export function FleetManagementModule({
               </button>
             </div>
 
+            {cardTab === 'RFID' && (
+              <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                1 saldo untuk semua kendaraan dan nomor kartu RFID. Saldo otomatis terisi dan
+                tersinkronisasi ke seluruh pemakaian Kartu RFID.
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {cardTab !== 'RFID' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Kendaraan
@@ -1502,6 +1537,8 @@ export function FleetManagementModule({
                   ))}
                 </select>
               </div>
+              )}
+              {cardTab !== 'RFID' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Nomor Kartu {cardTab}
@@ -1510,13 +1547,14 @@ export function FleetManagementModule({
                   type="text"
                   value={tCardNumber}
                   onChange={(e) => setTCardNumber(e.target.value)}
-                  placeholder={cardTab === 'RFID' ? 'Contoh: D2CBF932' : 'Contoh: 0145014700028225'}
+                  placeholder="Contoh: 0145014700028225"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                 />
               </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Tanggal Pengisian
+                  Tanggal Top Up
                 </label>
                 <input
                   type="date"
@@ -1546,7 +1584,7 @@ export function FleetManagementModule({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Nominal Pengisian (Rp)
+                  Nominal Top Up (Rp)
                 </label>
                 <input
                   type="text"
@@ -1579,7 +1617,7 @@ export function FleetManagementModule({
                 type="text"
                 value={tNotes}
                 onChange={(e) => setTNotes(e.target.value)}
-                placeholder="Keterangan pengisian"
+                placeholder="Keterangan top up"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               />
             </div>
@@ -1638,7 +1676,7 @@ export function FleetManagementModule({
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm"
               >
-                Simpan Pengisian
+                Simpan Top Up
               </button>
             </div>
           </form>

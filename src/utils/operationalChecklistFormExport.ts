@@ -216,6 +216,14 @@ export function getAllOperationalUnits(): FleetUnitMeta[] {
   return units;
 }
 
+/** Tanggal pengesahan tarikan bulanan: tanggal 1 bulan berikutnya. */
+function jakartaSignDate(monthIso: string): string {
+  const { year, monthIndex } = getMonthParts(monthIso);
+  const nextMonthIndex = monthIndex === 11 ? 0 : monthIndex + 1;
+  const nextYear = monthIndex === 11 ? year + 1 : year;
+  return `Jakarta, 1 ${MONTH_NAMES_ID[nextMonthIndex]} ${nextYear}`;
+}
+
 function getMonthParts(monthIso: string): { year: number; monthIndex: number; monthName: string; daysInMonth: number } {
   const clean = (monthIso || '').trim();
   const match = clean.match(/^(\d{4})-(\d{2})/);
@@ -730,7 +738,7 @@ function populateUnitWorksheet(
   ws.getRow(curRow - 1).height = 10;
 
   const signStartRow = curRow;
-  ws.getCell(signStartRow, 1).value = `Jakarta, ${daysInMonth} ${monthName} ${year}`;
+  ws.getCell(signStartRow, 1).value = jakartaSignDate(monthIso);
   ws.getCell(signStartRow, 1).font = { name: 'Calibri', size: 8.5 };
   ws.mergeCells(signStartRow, 1, signStartRow, 6);
 
@@ -1169,7 +1177,7 @@ export function exportOperationalMonthlyFormPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.2);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Jakarta, ${daysInMonth} ${monthName} ${year}`, marginX, footY);
+    doc.text(jakartaSignDate(options.monthIso), marginX, footY);
     const isAmbulanceUnit = unit.category === 'Ambulance';
     const wetSignBoxW = usableWidth * (isAmbulanceUnit ? 0.145 : 0.17);
     const wetSignBoxH = 24;

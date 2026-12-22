@@ -258,10 +258,6 @@ export function DashboardModule({
   const [exportPdfPeriod, setExportPdfPeriod] = useState<'daily' | 'monthly'>('daily');
   const [exportPdfDate, setExportPdfDate] = useState<string>(() => getOperationalDateIso());
   const [exportExcelMonth, setExportExcelMonth] = useState<string>(() => getOperationalDateIso().slice(0, 7));
-  const [exportExcelStartDate, setExportExcelStartDate] = useState<string>(
-    () => `${getOperationalDateIso().slice(0, 7)}-01`,
-  );
-  const [exportExcelEndDate, setExportExcelEndDate] = useState<string>(() => getOperationalDateIso());
   const [exportingFormat, setExportingFormat] = useState<'pdf' | 'excel' | null>(null);
   const [monthlySubMenu, setMonthlySubMenu] = useState<MonthlyChecklistSubMenu>('kulkas');
   const [weeklySubMenu, setWeeklySubMenu] = useState<'umum' | 'kebersihan-periodik'>('umum');
@@ -370,44 +366,15 @@ export function DashboardModule({
     try {
       const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
       if (!activeChecklistIsHygiene) {
-        let rangeStart = exportExcelStartDate || `${targetMonth}-01`;
-        let rangeEnd = exportExcelEndDate || getLocalIsoDate();
-        if (rangeStart > rangeEnd) {
-          [rangeStart, rangeEnd] = [rangeEnd, rangeStart];
-        }
-        // Collect every YYYY-MM covered by the selected range
-        const months = new Set<string>();
-        const [sy, sm] = rangeStart.slice(0, 7).split('-').map(Number);
-        const [ey, em] = rangeEnd.slice(0, 7).split('-').map(Number);
-        let curY = sy;
-        let curM = sm;
-        while ((curY < ey || (curY === ey && curM <= em)) && months.size < 4) {
-          months.add(`${curY}-${String(curM).padStart(2, '0')}`);
-          curM += 1;
-          if (curM > 12) {
-            curM = 1;
-            curY += 1;
-          }
-        }
-        const mergedById = new Map<string, Awaited<ReturnType<typeof erpApi.getFleetOperationalLogs>>['logs'][number]>();
-        for (const m of months) {
-          const res = await erpApi.getFleetOperationalLogs(token, {
-            month: m,
-            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
-          });
-          for (const log of res.logs) {
-            const d = (log.logDate || '').slice(0, 10);
-            if (d >= rangeStart && d <= rangeEnd) {
-              mergedById.set(log.id, log);
-            }
-          }
-        }
+        // Export to Excel otomatis untuk 1 bulan penuh.
+        const res = await erpApi.getFleetOperationalLogs(token, {
+          month: targetMonth,
+          ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+        });
         await exportOperationalMonthlyFormExcel({
-          monthIso: rangeStart.slice(0, 7),
+          monthIso: targetMonth,
           selectedPlate: exportUnitPlate,
-          logs: Array.from(mergedById.values()),
-          dateStart: rangeStart,
-          dateEnd: rangeEnd,
+          logs: res.logs,
         });
         return;
       }
@@ -2124,41 +2091,17 @@ export function DashboardModule({
                   </button>
                 </div>
 
-                {/* Export to Excel: dd/mm/yy - dd/mm/yy range picker */}
+                {/* Export to Excel otomatis 1 bulan */}
                 <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
-                  {activeChecklistIsHygiene ? (
-                    <input
-                      type="month"
-                      aria-label="Bulan Export Excel"
-                      value={exportExcelMonth}
-                      onChange={(e) => {
-                        if (e.target.value) setExportExcelMonth(e.target.value);
-                      }}
-                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
-                    />
-                  ) : (
-                    <>
-                      <input
-                        type="date"
-                        aria-label="Tanggal Awal Export Excel"
-                        value={exportExcelStartDate}
-                        onChange={(e) => {
-                          if (e.target.value) setExportExcelStartDate(e.target.value);
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
-                      />
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 px-0.5">-</span>
-                      <input
-                        type="date"
-                        aria-label="Tanggal Akhir Export Excel"
-                        value={exportExcelEndDate}
-                        onChange={(e) => {
-                          if (e.target.value) setExportExcelEndDate(e.target.value);
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
-                      />
-                    </>
-                  )}
+                  <input
+                    type="month"
+                    aria-label="Bulan Export Excel"
+                    value={exportExcelMonth}
+                    onChange={(e) => {
+                      if (e.target.value) setExportExcelMonth(e.target.value);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
+                  />
                   <button
                     type="button"
                     disabled={exportingFormat !== null}
