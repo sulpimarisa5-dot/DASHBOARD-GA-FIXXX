@@ -1011,7 +1011,10 @@ export function exportOperationalMonthlyFormPdf(
   const firstHalfDays = sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1);
   const pdfPages = targetUnits.flatMap((unit) => [
     { unit, days: firstHalfDays, part: 1 as const, footer: false },
-    { unit, days: firstHalfDays, part: 2 as const, footer: true },
+    // Lembar 1 (tanggal 1-16) tanpa tanda tangan; tanda tangan hanya
+    // pada lembar tanggal 17-akhir bulan. Jumlah kolom tanggal
+    // menyesuaikan total hari pada bulan tersebut (Januari-Desember).
+    { unit, days: firstHalfDays, part: 2 as const, footer: false },
     { unit, days: sheet2Days, part: 1 as const, footer: false },
     { unit, days: sheet2Days, part: 2 as const, footer: true },
   ]);
