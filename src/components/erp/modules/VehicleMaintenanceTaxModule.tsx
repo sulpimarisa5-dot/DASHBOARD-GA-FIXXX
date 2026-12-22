@@ -270,7 +270,7 @@ export function VehicleMaintenanceModule({
   const [washDate, setWashDate] = useState(() => getTodayIso());
   const [washType, setWashType] = useState('');
   const [washLocation, setWashLocation] = useState('');
-  const [washPic, setWashPic] = useState(userName ?? '');
+  const [washPic, setWashPic] = useState('');
   const [washNotes, setWashNotes] = useState('');
 
   // Modal Realisasi Pembersihan Kendaraan (Khusus Jenis Pencucian Mingguan)
@@ -459,7 +459,7 @@ export function VehicleMaintenanceModule({
     setWashDate(getTodayIso());
     setWashType('');
     setWashLocation('');
-    setWashPic(userName ?? '');
+    setWashPic('');
     setWashNotes('');
     setOpenWashModal(true);
   };
