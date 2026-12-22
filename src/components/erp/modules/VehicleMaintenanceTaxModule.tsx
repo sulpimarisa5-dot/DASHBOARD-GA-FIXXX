@@ -1521,12 +1521,7 @@ export function VehicleMaintenanceModule({
                       ? Object.keys(w.realization.photos).length
                       : 0;
                     return (
-                      <tr
-                        key={w.id}
-                        onClick={() => handleOpenWashRealization(w)}
-                        title="Klik baris untuk membuka pembersihan kendaraan"
-                        className="cursor-pointer hover:bg-sky-50/70 dark:hover:bg-slate-800/60 transition-colors"
-                      >
+                      <tr key={w.id} className="hover:bg-sky-50/70 dark:hover:bg-slate-800/60 transition-colors">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{w.plateNumber}</div>
                           <div className="text-[11px] text-slate-500">{w.vehicleName}</div>
@@ -1588,15 +1583,15 @@ export function VehicleMaintenanceModule({
               ) : (
                 <div className="glass-raised rounded-2xl p-4 space-y-3">
                   <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
-                    Kartu Realisasi Pembersihan {cleaningUnit.plateNumber} — tanggal berjalan{' '}
-                    {getTodayIso()}
+                    Kartu Realisasi Jadwal Pembersihan {cleaningUnit.plateNumber} —{' '}
+                    {currentMonthLabel}
                   </div>
-                  {todayWashRecords.length === 0 ? (
+                  {filteredWashRecords.length === 0 ? (
                     <div className="text-xs text-slate-500 dark:text-slate-400 space-y-2">
                       <p>
-                        Tidak ada kartu pembersihan yang tampil hari ini untuk unit ini. Jadwal
-                        yang belum masuk tanggalnya belum ditampilkan, dan jadwal yang waktunya
-                        sudah terlewat tidak ditampilkan.
+                        Belum ada jadwal pembersihan untuk unit ini pada {currentMonthLabel}.
+                        Tambahkan jadwal terlebih dahulu, sistem akan langsung membacanya tanpa
+                        refresh portal.
                       </p>
                       {canCreate && (
                         <button
@@ -1611,15 +1606,27 @@ export function VehicleMaintenanceModule({
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                      {todayWashRecords.map((w) => {
+                      {filteredWashRecords.map((w) => {
                         const slot = getCleaningSlotKeyForRecord(w);
                         const status = getWashStatusLabel(w);
+                        const isFutureSchedule =
+                          (w.washDate || '').slice(0, 10) > getTodayIso();
                         return (
                           <button
                             key={w.id}
                             type="button"
+                            disabled={isFutureSchedule}
+                            title={
+                              isFutureSchedule
+                                ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
+                                : 'Buka kartu realisasi pembersihan'
+                            }
                             onClick={() => handleOpenWashRealization(w)}
-                            className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 px-3.5 py-3 hover:-translate-y-[1px] hover:shadow-md transition-all cursor-pointer"
+                            className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 px-3.5 py-3 transition-all ${
+                              isFutureSchedule
+                                ? 'opacity-60 cursor-not-allowed'
+                                : 'hover:-translate-y-[1px] hover:shadow-md cursor-pointer'
+                            }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-mono text-xs font-extrabold text-[#0B2C5F] dark:text-sky-300">
@@ -1644,8 +1651,20 @@ export function VehicleMaintenanceModule({
                               {w.washDate}
                               {w.location ? ` · ${w.location}` : ''}
                             </div>
-                            <div className="mt-2 text-[11px] font-bold text-[#00A859]">
-                              Buka Kartu Realisasi
+                            <div
+                              className={`mt-2 text-[11px] font-bold ${
+                                isFutureSchedule
+                                  ? 'text-slate-400 dark:text-slate-500 inline-flex items-center gap-1'
+                                  : 'text-[#00A859]'
+                              }`}
+                            >
+                              {isFutureSchedule ? (
+                                <>
+                                  <Lock className="w-3 h-3" /> Belum Masuk Tanggal Jadwal
+                                </>
+                              ) : (
+                                'Buka Kartu Realisasi'
+                              )}
                             </div>
                           </button>
                         );
