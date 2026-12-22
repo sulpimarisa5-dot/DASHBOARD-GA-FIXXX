@@ -579,6 +579,37 @@ export function FleetOperationalChecklistPanel({
   const activeCameraItem = cameraTargetKey ? itemByKey.get(cameraTargetKey) : null;
   const displayOfficer = driverName.trim() || logByShift[selectedShift]?.driverParaf || '-';
 
+  const keteranganOptionalRow = (
+  <tr className="bg-slate-50/75 dark:bg-slate-800/50">
+    <td className="px-4 py-3 align-middle">
+      <label
+        htmlFor="checklist-keterangan-optional"
+        className="text-xs font-extrabold text-slate-900 dark:text-white"
+      >
+        Keterangan (Optional)
+      </label>
+      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+        Catatan tambahan pemeriksaan {category.toLowerCase()}
+      </div>
+    </td>
+    <td colSpan={4} className="px-3 py-2.5 align-middle">
+      <textarea
+        id="checklist-keterangan-optional"
+        rows={2}
+        disabled={isLocked}
+        value={generalNotes}
+        onChange={(e) => {
+          setGeneralNotes(e.target.value);
+          setDirtyAfterSave(true);
+          setFeedback(null);
+        }}
+        placeholder="Tambahkan keterangan tambahan jika diperlukan (opsional)..."
+        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/85 dark:border-slate-600 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 disabled:opacity-60 resize-y"
+      />
+    </td>
+  </tr>
+  );
+
   return (
     <div className="space-y-5">
       {/* ==================== BANNER HEADER + METADATA "KARTU PEMERIKSAAN MOBIL" ==================== */}
@@ -883,36 +914,10 @@ export function FleetOperationalChecklistPanel({
                             )}
                           </td>
                         </tr>
-                        <tr className="bg-slate-50/75 dark:bg-slate-800/50">
-                          <td className="px-4 py-3 align-middle">
-                            <label
-                              htmlFor="checklist-keterangan-optional"
-                              className="text-xs font-extrabold text-slate-900 dark:text-white"
-                            >
-                              Keterangan (Optional)
-                            </label>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              Catatan tambahan pemeriksaan {category.toLowerCase()}
-                            </div>
-                          </td>
-                          <td colSpan={4} className="px-3 py-2.5 align-middle">
-                            <textarea
-                              id="checklist-keterangan-optional"
-                              rows={2}
-                              disabled={isLocked}
-                              value={generalNotes}
-                              onChange={(e) => {
-                                setGeneralNotes(e.target.value);
-                                setDirtyAfterSave(true);
-                                setFeedback(null);
-                              }}
-                              placeholder="Tambahkan keterangan tambahan jika diperlukan (opsional)..."
-                              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/85 dark:border-slate-600 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 disabled:opacity-60 resize-y"
-                            />
-                          </td>
-                        </tr>
+                        {category !== 'Motor' && keteranganOptionalRow}
                       </>
                     )}
+                    {category === 'Motor' && secIdx === sections.length - 1 && keteranganOptionalRow}
                   </Fragment>
                 );
               })}
