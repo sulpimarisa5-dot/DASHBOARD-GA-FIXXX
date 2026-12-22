@@ -1009,14 +1009,12 @@ export function exportOperationalMonthlyFormPdf(
       ? sheet2DaysFromData
       : Array.from({ length: daysInMonth - 16 }, (_, i) => i + 17);
   const firstHalfDays = sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1);
+  // Export PDF bulanan hanya 2 halaman: halaman 1 tanggal 1-16 tanpa
+  // tanda tangan, halaman 2 tanggal 17-akhir bulan dengan tanda tangan.
+  // Jumlah kolom tanggal menyesuaikan total hari bulan tersebut.
   const pdfPages = targetUnits.flatMap((unit) => [
-    { unit, days: firstHalfDays, part: 1 as const, footer: false },
-    // Lembar 1 (tanggal 1-16) tanpa tanda tangan; tanda tangan hanya
-    // pada lembar tanggal 17-akhir bulan. Jumlah kolom tanggal
-    // menyesuaikan total hari pada bulan tersebut (Januari-Desember).
-    { unit, days: firstHalfDays, part: 2 as const, footer: false },
-    { unit, days: sheet2Days, part: 1 as const, footer: false },
-    { unit, days: sheet2Days, part: 2 as const, footer: true },
+    { unit, days: firstHalfDays, part: 0 as const, footer: false },
+    { unit, days: sheet2Days, part: 0 as const, footer: true },
   ]);
 
   pdfPages.forEach((page, pageIdx) => {
@@ -1063,8 +1061,7 @@ export function exportOperationalMonthlyFormPdf(
     );
     const splitIdx =
       pengecekanIdx > 0 ? pengecekanIdx : Math.ceil(allFormRows.length / 2);
-    const formRows =
-      page.part === 1 ? allFormRows.slice(0, splitIdx) : allFormRows.slice(splitIdx);
+    const formRows = allFormRows;
     // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
       { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
@@ -1180,7 +1177,7 @@ export function exportOperationalMonthlyFormPdf(
       },
     ];
     const parafStartRowIdx = bodyRows.length;
-    for (const pr of page.part === 2 ? parafRows : []) {
+    for (const pr of parafRows) {
       const cells: CellDef[] = [
         {
           content: pr.label,
@@ -1191,7 +1188,7 @@ export function exportOperationalMonthlyFormPdf(
             fillColor: [241, 245, 249],
             textColor: [15, 23, 42],
             fontSize: 5.3,
-            minCellHeight: 30,
+            minCellHeight: 20,
             cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 2 },
           },
         },
@@ -1208,7 +1205,7 @@ export function exportOperationalMonthlyFormPdf(
               fontStyle: 'bold',
               textColor: [13, 59, 122],
               fontSize: 4.6,
-              minCellHeight: 30,
+              minCellHeight: 20,
             },
           });
         }
@@ -1239,7 +1236,7 @@ export function exportOperationalMonthlyFormPdf(
         lineColor: [0, 0, 0],
         lineWidth: 0.35,
         textColor: [15, 23, 42],
-        cellPadding: { top: 1.45, bottom: 1.45, left: 1, right: 1 },
+        cellPadding: { top: 0.9, bottom: 0.9, left: 1, right: 1 },
         valign: 'middle',
         overflow: 'ellipsize',
         font: 'helvetica',
