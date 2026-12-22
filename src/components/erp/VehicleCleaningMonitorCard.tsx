@@ -167,6 +167,7 @@ interface VehicleCleaningMonitorCardProps {
     unit: CleaningMonitorUnit,
     slot: CleaningSlotKey,
     record?: VehicleWashScheduleRecord,
+    source?: 'row' | 'slot',
   ) => void;
 }
 
@@ -249,37 +250,30 @@ export function VehicleCleaningMonitorCard({
           : 'border-slate-200/80 bg-white/75 dark:bg-slate-900/50 dark:border-slate-700/70';
 
     const handleRowActivate = () => {
-      if (!hasAnySchedule || !preferredTarget) return;
-      onSelectUnit(unit, preferredTarget.slot, preferredTarget.entry.record);
+      // Klik plat kendaraan membuka sub menu Pembersihan Kendaraan
+      // (Melihat / Mengisi) untuk unit tersebut.
+      onSelectUnit(
+        unit,
+        preferredTarget?.slot ?? selectedSlot,
+        preferredTarget?.entry.record,
+        'row',
+      );
     };
 
     return (
       <div
         key={unit.plateNumber}
-        role={hasAnySchedule ? 'button' : undefined}
-        tabIndex={hasAnySchedule ? 0 : undefined}
-        aria-disabled={!hasAnySchedule}
-        title={
-          hasAnySchedule
-            ? `Klik untuk membuka jadwal pembersihan ${unit.plateNumber}`
-            : `Belum ada jadwal pembersihan untuk ${unit.plateNumber}`
-        }
-        onClick={hasAnySchedule ? handleRowActivate : undefined}
-        onKeyDown={
-          hasAnySchedule
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleRowActivate();
-                }
-              }
-            : undefined
-        }
-        className={`w-full text-left rounded-2xl px-3.5 py-2.5 backdrop-blur-md transition-all duration-150 flex items-center justify-between gap-2.5 border shadow-[0_4px_14px_-6px_rgba(11,44,95,0.12)] ${
-          hasAnySchedule
-            ? 'hover:-translate-y-[1px] hover:shadow-md cursor-pointer'
-            : 'cursor-default opacity-90'
-        } ${rowBorderCls}`}
+        role="button"
+        tabIndex={0}
+        title={`Klik untuk membuka Pembersihan Kendaraan ${unit.plateNumber} (Melihat / Mengisi)`}
+        onClick={handleRowActivate}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleRowActivate();
+          }
+        }}
+        className={`w-full text-left rounded-2xl px-3.5 py-2.5 backdrop-blur-md transition-all duration-150 flex items-center justify-between gap-2.5 border shadow-[0_4px_14px_-6px_rgba(11,44,95,0.12)] hover:-translate-y-[1px] hover:shadow-md cursor-pointer ${rowBorderCls}`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <div
@@ -341,7 +335,7 @@ export function VehicleCleaningMonitorCard({
                     ? (e) => {
                         e.stopPropagation();
                         onSelectSlot(sl.key);
-                        onSelectUnit(unit, sl.key, entry?.record);
+                        onSelectUnit(unit, sl.key, entry?.record, 'slot');
                       }
                     : undefined
                 }
