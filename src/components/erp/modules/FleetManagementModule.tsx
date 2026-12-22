@@ -1521,16 +1521,21 @@ export function FleetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Saldo Awal (Rp)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Saldo Awal (Rp)
+                  </label>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  Auto-Lock
+                    </span>
+                </div>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  value={formatCurrencyInputValue(tInitialBalance)}
-                  onChange={(e) => setTInitialBalance(parseCurrencyInputDigits(e.target.value))}
-                  placeholder="Rp 0"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  readOnly
+                  tabIndex={-1}
+                  value={formatIdr(Number(tInitialBalance) || 0)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
                 />
               </div>
               <div>
@@ -1838,16 +1843,21 @@ export function FleetManagementModule({
                 {/* Saldo Awal & Saldo Akhir (otomatis: Saldo Awal - BBM = Saldo Akhir) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Saldo Awal (Rp)
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Saldo Awal (Rp)
+                      </label>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
+                      <Lock className="w-2.5 h-2.5" />
+                      Auto-Lock
+                    </span>
+                    </div>
                     <input
                       type="text"
-                      inputMode="numeric"
-                      value={formatCurrencyInputValue(cInitialBalance)}
-                      onChange={(e) => setCInitialBalance(parseCurrencyInputDigits(e.target.value))}
-                      placeholder="Rp 0"
-                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                      readOnly
+                      tabIndex={-1}
+                      value={formatIdr(Number(cInitialBalance) || 0)}
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
                     />
                   </div>
                   <div>
@@ -1887,16 +1897,21 @@ export function FleetManagementModule({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Saldo Awal (Rp)
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Saldo Awal (Rp)
+                      </label>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
+                      <Lock className="w-2.5 h-2.5" />
+                      Auto-Lock
+                    </span>
+                    </div>
                     <input
                       type="text"
-                      inputMode="numeric"
-                      value={formatCurrencyInputValue(cInitialBalance)}
-                      onChange={(e) => setCInitialBalance(parseCurrencyInputDigits(e.target.value))}
-                      placeholder="Rp 0"
-                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300"
+                      readOnly
+                      tabIndex={-1}
+                      value={formatIdr(Number(cInitialBalance) || 0)}
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
                     />
                   </div>
                 </div>
