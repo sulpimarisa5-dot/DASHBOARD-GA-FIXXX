@@ -233,6 +233,7 @@ export function VehicleMaintenanceModule({
   const [openDahisModal, setOpenDahisModal] = useState(false);
   const [openWashModal, setOpenWashModal] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'Jadwal' | 'Dahis'>('Jadwal');
+  const [showUpcomingWash, setShowUpcomingWash] = useState(false);
   const [pendingDahisScheduleId, setPendingDahisScheduleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -960,6 +961,18 @@ export function VehicleMaintenanceModule({
       return d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai';
     }).length;
   })();
+  const upcomingWashRecords = (() => {
+    const todayIso = getTodayIso();
+    const limit = new Date(`${todayIso}T00:00:00`);
+    limit.setMonth(limit.getMonth() + 1);
+    const limitIso = getLocalIsoDate(limit);
+    return washRecords
+      .filter((w) => {
+        const d = (w.washDate || '').slice(0, 10);
+        return d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai';
+      })
+      .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
+  })();
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
   ).length;
@@ -1378,12 +1391,20 @@ export function VehicleMaintenanceModule({
                 {formatDdMmYy(currentWeekRange.startIso)}-{formatDdMmYy(currentWeekRange.endIso)}
               </div>
             </div>
-            <div className="glass-raised rounded-2xl p-4">
+            <button
+              type="button"
+              onClick={() => setShowUpcomingWash((v) => !v)}
+              title="Klik untuk masuk ke riwayat jadwal yang akan datang"
+              className="glass-raised rounded-2xl p-4 text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
+            >
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
                 {washPendingCount}
               </div>
-            </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Klik untuk riwayat jadwal yang akan datang
+              </div>
+            </button>
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
@@ -1397,6 +1418,57 @@ export function VehicleMaintenanceModule({
               </div>
             </div>
           </div>
+
+          {showUpcomingWash && (
+            <div className="glass-raised rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Riwayat Jadwal yang Akan Datang ({upcomingWashRecords.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowUpcomingWash(false)}
+                  className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Tanggal Jadwal</th>
+                      <th className="px-4 py-3 font-semibold">Kendaraan</th>
+                      <th className="px-4 py-3 font-semibold">Jenis Pencucian</th>
+                      <th className="px-4 py-3 font-semibold">Lokasi</th>
+                      <th className="px-4 py-3 font-semibold">PIC / Driver</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {upcomingWashRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                          Belum ada jadwal pencucian 1 bulan yang akan datang.
+                        </td>
+                      </tr>
+                    ) : (
+                      upcomingWashRecords.map((w) => (
+                        <tr key={w.id}>
+                          <td className="px-4 py-3 font-mono">{formatDdMmYy((w.washDate || '').slice(0, 10))}</td>
+                          <td className="px-4 py-3 font-semibold">{w.plateNumber} · {w.vehicleName}</td>
+                          <td className="px-4 py-3">{w.washType}</td>
+                          <td className="px-4 py-3">{w.location || '-'}</td>
+                          <td className="px-4 py-3">{w.pic || '-'}</td>
+                          <td className="px-4 py-3 font-semibold text-amber-600">{getWashStatusLabel(w)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Monitoring Pembersihan Kendaraan di bawah highlight */}
           <VehicleCleaningMonitorCard
