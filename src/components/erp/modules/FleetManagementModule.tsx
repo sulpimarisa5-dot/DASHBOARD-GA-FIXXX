@@ -1864,20 +1864,8 @@ export function FleetManagementModule({
 
             {cardTab === 'RFID' ? (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {purposeField}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Lokasi SPBU / Pengisian
-                    </label>
-                    <input
-                      type="text"
-                      value={cLocation}
-                      onChange={(e) => setCLocation(e.target.value)}
-                      placeholder="SPBU Pertamina Kuningan"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
                   <div>
                     <label
                       htmlFor="rfid-fuel-type-select"
