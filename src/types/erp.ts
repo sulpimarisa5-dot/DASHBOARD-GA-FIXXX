@@ -487,7 +487,7 @@ export interface AssetRecord {
   departmentName: string;
   purchaseDate: string;
   purchaseValue: number;
-  condition: 'Baik' | 'Perlu Perbaikan' | 'Rusak';
+  condition: 'Baru' | 'Baik' | 'Perlu Perbaikan' | 'Rusak';
   responsiblePerson: string;
   status: 'Aktif' | 'Pemeliharaan' | 'Dipindahkan' | 'Dihapuskan';
   photoUrl: string;

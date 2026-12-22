@@ -141,7 +141,7 @@ export function AssetManagementModule({
   const [departmentName, setDepartmentName] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => getTodayIso());
   const [condition, setCondition] = useState<AssetRecord['condition']>('Baik');
-  const [responsiblePerson, setResponsiblePerson] = useState(userName);
+  const [responsiblePerson, setResponsiblePerson] = useState('');
   const [description, setDescription] = useState('');
   const [assetType, setAssetType] = useState('');
   const [specification, setSpecification] = useState('');
@@ -291,7 +291,7 @@ export function AssetManagementModule({
     setDepartmentName('');
     setPurchaseDate(getTodayIso());
     setCondition('Baik');
-    setResponsiblePerson(userName);
+    setResponsiblePerson('');
     setDescription('');
     setAssetType('');
     setSpecification('');
@@ -868,22 +868,6 @@ export function AssetManagementModule({
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setTransferTarget(a);
-                                      setToLocation(
-                                        ASSET_FLOOR_LOCATIONS.includes(a.locationName as (typeof ASSET_FLOOR_LOCATIONS)[number])
-                                          ? a.locationName
-                                          : ASSET_FLOOR_LOCATIONS[0],
-                                      );
-                                      setToDepartment(a.departmentName ?? '');
-                                    }}
-                                    title="Mutasi / Transfer Aset"
-                                    className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  >
-                                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
                                     onClick={() => setMaintTarget(a)}
                                     title="Catat Pemeliharaan Aset"
                                     className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -954,6 +938,7 @@ export function AssetManagementModule({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
               <tr>
+                <th className="px-4 py-3 font-semibold">Kode</th>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
                 <th className="px-4 py-3 font-semibold">Aset</th>
                 <th className="px-4 py-3 font-semibold">Dari Lokasi / Unit</th>
@@ -965,15 +950,16 @@ export function AssetManagementModule({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {transfers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat mutasi aset.
                   </td>
                 </tr>
               ) : (
                 transfers.map((t) => (
                   <tr key={t.id}>
+                    <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{t.transferDate}</td>
-                    <td className="px-4 py-3 font-semibold">{t.assetCode} · {t.assetName}</td>
+                    <td className="px-4 py-3 font-semibold">{t.assetName}</td>
                     <td className="px-4 py-3">{t.fromLocation} ({t.fromDepartment})</td>
                     <td className="px-4 py-3 font-medium text-blue-600">{t.toLocation} ({t.toDepartment})</td>
                     <td className="px-4 py-3">{t.transferredBy}</td>
@@ -1004,6 +990,7 @@ export function AssetManagementModule({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
               <tr>
+                <th className="px-4 py-3 font-semibold">Kode</th>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
                 <th className="px-4 py-3 font-semibold">Aset</th>
                 <th className="px-4 py-3 font-semibold">Jenis Pemeliharaan</th>
@@ -1016,15 +1003,16 @@ export function AssetManagementModule({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {maintenance.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat pemeliharaan aset.
                   </td>
                 </tr>
               ) : (
                 maintenance.map((m) => (
                   <tr key={m.id}>
+                    <td className="px-4 py-3 font-mono font-semibold">{m.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{m.maintenanceDate}</td>
-                    <td className="px-4 py-3 font-semibold">{m.assetCode} · {m.assetName}</td>
+                    <td className="px-4 py-3 font-semibold">{m.assetName}</td>
                     <td className="px-4 py-3">{m.maintenanceType}</td>
                     <td className="px-4 py-3">{m.vendor || '-'}</td>
                     <td className="px-4 py-3 font-mono">{formatIdr(m.cost)}</td>
@@ -1038,13 +1026,6 @@ export function AssetManagementModule({
         </div>
         </div>
       )}
-
-      <FacilityTourHistoryPanel
-        token={token}
-        divisionFilter="Aset Non Medis"
-        userName={userName}
-        title="Riwayat Penyelesaian Facility Tour — Aset Non Medis"
-      />
 
       {/* Create Asset Modal */}
       {createOpen && (
@@ -1060,7 +1041,7 @@ export function AssetManagementModule({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Nama Aset</label>
                 <input
@@ -1068,6 +1049,16 @@ export function AssetManagementModule({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Nama aset non medis"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Kode Aset</label>
+                <input
+                  type="text"
+                  value={assetCode}
+                  onChange={(e) => setAssetCode(e.target.value)}
+                  placeholder="Masukkan kode aset / inventaris"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
@@ -1159,6 +1150,7 @@ export function AssetManagementModule({
                   onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
+                  <option value="Baru">Baru</option>
                   <option value="Baik">Baik</option>
                   <option value="Perlu Perbaikan">Perlu Perbaikan</option>
                   <option value="Rusak">Rusak</option>

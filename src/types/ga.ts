@@ -183,7 +183,7 @@ export interface AsetRecord {
   nama: string;
   bagian: BagianId;
   lokasi: string;
-  kondisi: 'Baik' | 'Perlu Servis' | 'Rusak';
+  kondisi: 'Baru' | 'Baik' | 'Perlu Servis' | 'Rusak';
   tanggalAudit: string;
 }
 
