@@ -471,6 +471,14 @@ export interface AssetRecord {
   name: string;
   categoryId: string;
   categoryName: string;
+  /** Tipe aset (form Registrasi Aset Baru) */
+  assetType?: string;
+  /** Spesifikasi aset */
+  specification?: string;
+  /** Supplier aset */
+  supplier?: string;
+  /** No. seri aset (form serah terima / mutasi) */
+  serialNumber?: string;
   description: string;
   locationId: string;
   locationName: string;
