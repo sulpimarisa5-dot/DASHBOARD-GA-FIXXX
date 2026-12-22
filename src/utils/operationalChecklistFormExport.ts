@@ -1015,12 +1015,33 @@ export function exportOperationalMonthlyFormPdf(
   // 3) tgl 17-akhir bulan item Ketersediaan Aset, Tes Fungsi, Pengecekan
   // 4) tgl 17-akhir bulan item Pengecekan Lainnya + Paraf + tanda tangan
   // Jumlah kolom tanggal menyesuaikan total hari bulan Januari-Desember.
-  const pdfPages = targetUnits.flatMap((unit) => [
-    { unit, days: firstHalfDays, part: 1 as const, footer: false },
-    { unit, days: firstHalfDays, part: 2 as const, footer: false },
-    { unit, days: sheet2Days, part: 1 as const, footer: false },
-    { unit, days: sheet2Days, part: 2 as const, footer: true },
-  ]);
+  const allDays = [...firstHalfDays, ...sheet2Days];
+  const pdfPages: Array<{
+    unit: FleetUnitMeta;
+    days: number[];
+    part: 0 | 1 | 2;
+    footer: boolean;
+  }> = targetUnits.flatMap((unit): Array<{ unit: FleetUnitMeta; days: number[]; part: 0 | 1 | 2; footer: boolean }> => {
+    if (kind === 'hygiene' && unit.category === 'Mobil') {
+      // Kartu pembersihan Mobil: 2 halaman, semua item.
+      // Halaman 1 tanggal 1-16, halaman 2 tanggal 17-akhir bulan.
+      return [
+        { unit, days: firstHalfDays, part: 0 as const, footer: false },
+        { unit, days: sheet2Days, part: 0 as const, footer: true },
+      ];
+    }
+    if (kind === 'hygiene') {
+      // Kartu pembersihan Ambulance & Motor: 1 halaman, semua item,
+      // semua tanggal 1-akhir bulan.
+      return [{ unit, days: allDays, part: 0 as const, footer: true }];
+    }
+    return [
+      { unit, days: firstHalfDays, part: 1 as const, footer: false },
+      { unit, days: firstHalfDays, part: 2 as const, footer: false },
+      { unit, days: sheet2Days, part: 1 as const, footer: false },
+      { unit, days: sheet2Days, part: 2 as const, footer: true },
+    ];
+  });
 
   pdfPages.forEach((page, pageIdx) => {
     const unit = page.unit;
@@ -1086,9 +1107,11 @@ export function exportOperationalMonthlyFormPdf(
       splitIdx = sectionIdxs.length > 0 ? sectionIdxs[sectionIdxs.length - 1] : Math.ceil(allFormRows.length / 2);
     }
     const formRows =
-      page.part === 1
-        ? allFormRows.slice(0, splitIdx)
-        : [...part2Prefix, ...allFormRows.slice(splitIdx)];
+      page.part === 0
+        ? allFormRows
+        : page.part === 1
+          ? allFormRows.slice(0, splitIdx)
+          : [...part2Prefix, ...allFormRows.slice(splitIdx)];
     // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
       { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
@@ -1204,7 +1227,7 @@ export function exportOperationalMonthlyFormPdf(
       },
     ];
     const parafStartRowIdx = bodyRows.length;
-    for (const pr of page.part === 2 ? parafRows : []) {
+    for (const pr of page.part === 1 ? [] : parafRows) {
       const cells: CellDef[] = [
         {
           content: pr.label,
