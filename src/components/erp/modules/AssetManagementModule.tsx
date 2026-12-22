@@ -171,7 +171,9 @@ export function AssetManagementModule({
     { no: '', text: '' },
   ]);
   const [senderSignature, setSenderSignature] = useState('');
+  const [senderSignName, setSenderSignName] = useState('');
   const [receiverSignature, setReceiverSignature] = useState('');
+  const [receiverSignName, setReceiverSignName] = useState('');
   const [approverName, setApproverName] = useState('');
   const [approverSignature, setApproverSignature] = useState('');
   const [signDate, setSignDate] = useState(() => getTodayIso());
@@ -396,7 +398,9 @@ export function AssetManagementModule({
     setMutasiPhotos([]);
     setSerahTerimaNotes([{ no: '', text: '' }]);
     setSenderSignature('');
+    setSenderSignName(userName);
     setReceiverSignature('');
+    setReceiverSignName('');
     setApproverName('');
     setApproverSignature('');
     setSignDate(getTodayIso());
@@ -479,6 +483,8 @@ export function AssetManagementModule({
         item.notes.trim() ? `Keterangan: ${item.notes.trim()}` : '',
         catatanText ? `Catatan/Kelengkapan: ${catatanText}` : '',
         mutasiPhotos.length > 0 ? `Bukti dokumentasi: ${mutasiPhotos.length} foto` : '',
+        senderSignName.trim() ? `TTD Yang Menyerahkan: ${senderSignName.trim()}` : '',
+        receiverSignName.trim() ? `TTD Yang Menerima: ${receiverSignName.trim()}` : '',
         approverName.trim() ? `Mengetahui: ${approverName.trim()}` : '',
         `Tanggal tanda tangan: ${signDate}`,
       ]
@@ -1391,7 +1397,7 @@ export function AssetManagementModule({
                     <option value="Rusak">Rusak</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold mb-1">Keterangan</label>
                   <input
                     type="text"
@@ -1401,10 +1407,8 @@ export function AssetManagementModule({
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                   />
                 </div>
-              </div>
-
-              {/* Bukti Dokumentasi */}
-              <div className="mt-3">
+                {/* Bukti Dokumentasi di sebelah kanan Keterangan */}
+                <div>
                 <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi</label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1446,6 +1450,7 @@ export function AssetManagementModule({
                     ))}
                   </div>
                 )}
+                </div>
               </div>
             </div>
 
@@ -1522,10 +1527,10 @@ export function AssetManagementModule({
                     value={senderSignature}
                     onChange={setSenderSignature}
                     height={96}
+                    nameValue={senderSignName}
+                    onNameChange={setSenderSignName}
+                    namePlaceholder="Nama yang menyerahkan"
                   />
-                  <div className="text-[11px] text-slate-500">
-                    Nama &amp; Tanda Tangan: {senderParty.name || '-'}
-                  </div>
                 </div>
                 <div className="space-y-2">
                   <SignaturePad
@@ -1533,10 +1538,10 @@ export function AssetManagementModule({
                     value={receiverSignature}
                     onChange={setReceiverSignature}
                     height={96}
+                    nameValue={receiverSignName}
+                    onNameChange={setReceiverSignName}
+                    namePlaceholder="Nama yang menerima"
                   />
-                  <div className="text-[11px] text-slate-500">
-                    Nama &amp; Tanda Tangan: {receiverParty.name || '-'}
-                  </div>
                 </div>
                 <div className="space-y-2">
                   <SignaturePad
@@ -1544,13 +1549,9 @@ export function AssetManagementModule({
                     value={approverSignature}
                     onChange={setApproverSignature}
                     height={96}
-                  />
-                  <input
-                    type="text"
-                    value={approverName}
-                    onChange={(e) => setApproverName(e.target.value)}
-                    placeholder="Nama GA/Atasan/Asset Management"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    nameValue={approverName}
+                    onNameChange={setApproverName}
+                    namePlaceholder="Nama GA/Atasan/Asset Management"
                   />
                 </div>
               </div>

@@ -1991,7 +1991,21 @@ export function buildDashboardSummaryFromLocalDb(
           targetMenu: 'vehicle-maintenance',
         });
       }
-    } else if (w.daysRemaining <= 7) {
+    } else {
+      // Realisasi pembersihan Rutin yang terlewat juga masuk Temuan Weekly.
+      if (w.daysRemaining < 0) {
+        weeklyFindings.push({
+          id: `find-w-wash-${w.id}`,
+          period: 'weekly',
+          category: 'Pencucian Kendaraan',
+          date: w.dueDate,
+          plateNumber: w.plateNumber,
+          vehicleLabel: w.vehicleName || w.plateNumber,
+          detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${Math.abs(w.daysRemaining)} hari).`,
+          targetMenu: 'vehicle-maintenance',
+        });
+      }
+      if (w.daysRemaining <= 7) {
       // Rutin/Bulanan: tampil mulai 7 hari sebelum tanggalnya, tetap tampil
       // sebagai Terlewat bila tanggalnya sudah lewat dan belum dilaksanakan.
       operasionalKendaraanNotifications.push({
@@ -2011,6 +2025,7 @@ export function buildDashboardSummaryFromLocalDb(
         plateNumber: w.plateNumber,
         targetMenu: 'vehicle-maintenance',
       });
+      }
     }
   }
 

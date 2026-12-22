@@ -44,7 +44,7 @@ import {
   getCurrentTransportationShift,
   hasModulePermission,
 } from '../../../utils/erpLogic';
-import { exportRowsToExcel } from '../../../utils/exportUtils';
+import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import type { CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
@@ -2214,6 +2214,11 @@ function FleetFindingsSection({
   const [tab, setTab] = useState<'daily' | 'weekly'>('daily');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const nowForFindings = new Date();
+  const [findingMonth, setFindingMonth] = useState(
+    String(nowForFindings.getMonth() + 1).padStart(2, '0'),
+  );
+  const [findingYear, setFindingYear] = useState(String(nowForFindings.getFullYear()));
 
   const visibleDaily = useMemo(
     () => dailyFindings.filter((item) => !dismissedIds.has(item.id)),
@@ -2223,7 +2228,37 @@ function FleetFindingsSection({
     () => weeklyFindings.filter((item) => !dismissedIds.has(item.id)),
     [weeklyFindings, dismissedIds],
   );
-  const activeList = tab === 'daily' ? visibleDaily : visibleWeekly;
+  const findingYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    for (const item of [...dailyFindings, ...weeklyFindings]) {
+      const y = (item.date || '').slice(0, 4);
+      if (y) years.add(y);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [dailyFindings, weeklyFindings]);
+  const activeListAll = tab === 'daily' ? visibleDaily : visibleWeekly;
+  const activeList = activeListAll.filter(
+    (item) => (item.date || '').slice(0, 7) === `${findingYear}-${findingMonth}`,
+  );
+  const FINDING_MONTH_LABELS = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ];
+  const handleExportFindingsPdf = () => {
+    const periodLabel = `${FINDING_MONTH_LABELS[Number(findingMonth) - 1]} ${findingYear}`;
+    exportRowsToPdf(
+      `Riwayat_Temuan_${tab === 'daily' ? 'Daily' : 'Weekly'}_${findingYear}-${findingMonth}`,
+      `Riwayat Temuan ${tab === 'daily' ? 'Daily — Checklist Monitoring Kendaraan' : 'Weekly — Pencucian Kendaraan'}`,
+      ['Tanggal', 'Kendaraan & Plat', 'Kategori', 'Keterangan'],
+      activeList.map((item) => ({
+        Tanggal: formatDdMmYy(item.date),
+        'Kendaraan & Plat': `${item.vehicleLabel} (${item.plateNumber})`,
+        Kategori: item.category,
+        Keterangan: item.detail,
+      })),
+      { subtitle: `Periode: ${periodLabel} · ${activeList.length} riwayat` },
+    );
+  };
 
   const handleDeleteFinding = (id: string) => {
     setDismissedIds((prev) => {
@@ -2327,15 +2362,49 @@ function FleetFindingsSection({
               </p>
             </div>
           </div>
-          <span
-            className={`px-3 py-1 rounded-full text-xs font-mono font-bold ${
-              activeList.length > 0
-                ? 'bg-[#DC2626] text-white'
-                : 'bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300'
-            }`}
-          >
-            {activeList.length} Riwayat
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Pilih bulan temuan"
+              value={findingMonth}
+              onChange={(e) => setFindingMonth(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
+            >
+              {FINDING_MONTH_LABELS.map((label, idx) => (
+                <option key={label} value={String(idx + 1).padStart(2, '0')}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Pilih tahun temuan"
+              value={findingYear}
+              onChange={(e) => setFindingYear(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100"
+            >
+              {findingYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleExportFindingsPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export PDF
+            </button>
+            <span
+              className={`px-3 py-1 rounded-full text-xs font-mono font-bold ${
+                activeList.length > 0
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300'
+              }`}
+            >
+              {activeList.length} Riwayat
+            </span>
+          </div>
         </div>
 
         {activeList.length === 0 ? (

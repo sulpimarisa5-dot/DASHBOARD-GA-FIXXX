@@ -7,6 +7,9 @@ interface SignaturePadProps {
   disabled?: boolean;
   label?: string;
   height?: number;
+  nameValue?: string;
+  onNameChange?: (name: string) => void;
+  namePlaceholder?: string;
 }
 
 export function SignaturePad({
@@ -15,6 +18,9 @@ export function SignaturePad({
   disabled = false,
   label = 'Tanda Tangan Digital',
   height = 132,
+  nameValue,
+  onNameChange,
+  namePlaceholder = 'Nama',
 }: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
@@ -128,6 +134,17 @@ export function SignaturePad({
           </button>
         </div>
       </div>
+
+      {onNameChange && (
+        <input
+          type="text"
+          value={nameValue ?? ''}
+          onChange={(e) => onNameChange(e.target.value)}
+          placeholder={namePlaceholder}
+          aria-label={`Nama ${label}`}
+          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+        />
+      )}
 
       <div
         className={`relative rounded-xl bg-[#F1F5F9] dark:bg-slate-900/80 border border-slate-200/85 dark:border-slate-700/75 overflow-hidden ${

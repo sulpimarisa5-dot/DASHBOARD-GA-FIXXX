@@ -795,11 +795,16 @@ export function VehicleMaintenanceModule({
   }, [vehicles, records, maxChecklistOdoByPlate, currentMonthKey]);
   const dahisCount = records.filter((r) => r.serviceCategory === 'Dahis').length;
 
+  // Riwayat Pencucian menampilkan list 1 bulan berjalan; masuk bulan
+  // berikutnya, riwayat otomatis diperbarui untuk bulan tersebut.
   const filteredWashRecords = useMemo(() => {
-    if (!washPlateFilter) return washRecords;
+    const currentMonth = washRecords.filter(
+      (w) => (w.washDate || '').slice(0, 7) === currentMonthKey,
+    );
+    if (!washPlateFilter) return currentMonth;
     const norm = washPlateFilter.trim().toUpperCase();
-    return washRecords.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
-  }, [washRecords, washPlateFilter]);
+    return currentMonth.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
+  }, [washRecords, washPlateFilter, currentMonthKey]);
 
   const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
   const washNonCompliantCount = washRecords.filter(
@@ -1225,7 +1230,7 @@ export function VehicleMaintenanceModule({
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
-              Riwayat Pencucian Kendaraan ({filteredWashRecords.length})
+              Riwayat Pencucian Kendaraan — {currentMonthLabel} ({filteredWashRecords.length})
               {washPlateFilter && (
                 <span className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#0D3B7A]/10 text-[#0D3B7A] dark:text-sky-300 font-mono text-[11px]">
                   {washPlateFilter}
