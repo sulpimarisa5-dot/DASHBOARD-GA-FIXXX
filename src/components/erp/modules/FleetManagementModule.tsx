@@ -236,10 +236,8 @@ export function FleetManagementModule({
   >('Perkendaraan');
 
   // Periode Export Excel Rekap Pemakaian Kartu (RFID & Elektronik)
-  const [usageExportScope, setUsageExportScope] = useState<'ALL' | 'WEEK' | 'MONTH' | 'YEAR'>('ALL');
-  const [usageExportDate, setUsageExportDate] = useState(() => getTodayIso());
-  const [usageExportMonth, setUsageExportMonth] = useState(() => getTodayIso().slice(0, 7));
-  const [usageExportYear, setUsageExportYear] = useState(() => getTodayIso().slice(0, 4));
+  const [usageExportFrom, setUsageExportFrom] = useState('');
+  const [usageExportTo, setUsageExportTo] = useState('');
 
   const canCreate = hasModulePermission(roleCode, permissions, 'fleet', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'fleet', 'edit');
@@ -759,15 +757,13 @@ export function FleetManagementModule({
   // Analitik Penggunaan Kendaraan (dari seluruh rekap Kartu RFID & Elektronik)
   const filteredAnalyticsRecords = useMemo(() => {
     return cardRecords.filter((r) => {
-      if (fltVeh !== 'ALL' && r.vehicleId !== fltVeh) return false;
-      if (fltDriver !== 'ALL' && r.driver !== fltDriver) return false;
-      if (fltCardType !== 'ALL' && r.cardType !== fltCardType) return false;
+      if (r.cardType !== cardTab) return false;
       const d = (r.usageDate || '').slice(0, 10);
       if (fltDateFrom && d && d < fltDateFrom) return false;
       if (fltDateTo && d && d > fltDateTo) return false;
       return true;
     });
-  }, [cardRecords, fltVeh, fltDriver, fltCardType, fltDateFrom, fltDateTo]);
+  }, [cardRecords, cardTab, fltDateFrom, fltDateTo]);
 
   const getWeekBucket = (isoDate: string): { key: string; label: string } => {
     const clean = (isoDate || '').slice(0, 10);
@@ -1078,67 +1074,36 @@ export function FleetManagementModule({
           {/* Export di atas riwayat */}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Periode export pemakaian kartu"
-                value={usageExportScope}
-                onChange={(e) =>
-                  setUsageExportScope(e.target.value as 'ALL' | 'WEEK' | 'MONTH' | 'YEAR')
-                }
-                className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
-              >
-                <option value="ALL">Export: Semua</option>
-                <option value="WEEK">Export: Perminggu</option>
-                <option value="MONTH">Export: Bulan</option>
-                <option value="YEAR">Export: Tahun</option>
-              </select>
-              {usageExportScope === 'WEEK' && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
+                <Calendar className="w-3.5 h-3.5 text-[#1D63B8] dark:text-sky-400 shrink-0" />
                 <input
                   type="date"
-                  aria-label="Pilih tanggal minggu export"
-                  value={usageExportDate}
-                  onChange={(e) => setUsageExportDate(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                  aria-label="Tanggal mulai export (dd/mm/yy)"
+                  value={usageExportFrom}
+                  onChange={(e) => setUsageExportFrom(e.target.value)}
+                  className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
                 />
-              )}
-              {usageExportScope === 'MONTH' && (
+                <span className="text-[10px] text-slate-400">-</span>
                 <input
-                  type="month"
-                  aria-label="Pilih bulan export"
-                  value={usageExportMonth}
-                  onChange={(e) => setUsageExportMonth(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                  type="date"
+                  aria-label="Tanggal akhir export (dd/mm/yy)"
+                  value={usageExportTo}
+                  onChange={(e) => setUsageExportTo(e.target.value)}
+                  className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
                 />
-              )}
-              {usageExportScope === 'YEAR' && (
-                <select
-                  aria-label="Pilih tahun export"
-                  value={usageExportYear}
-                  onChange={(e) => setUsageExportYear(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold"
-                >
-                  {availableUsageYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
-                </select>
-              )}
+              </div>
               <button
                 type="button"
                 disabled={exportingExcel}
                 onClick={async () => {
-                  const targetWeekKey = getWeekBucket(usageExportDate).key;
+                  const fmtDdMmYy = (iso: string) => {
+                    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso;
+                  };
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
                     const d = (r.usageDate || '').slice(0, 10);
-                    if (usageExportScope === 'WEEK') {
-                      return getWeekBucket(d).key === targetWeekKey;
-                    }
-                    if (usageExportScope === 'MONTH') {
-                      return d.slice(0, 7) === usageExportMonth;
-                    }
-                    if (usageExportScope === 'YEAR') {
-                      return d.slice(0, 4) === usageExportYear;
-                    }
+                    if (usageExportFrom && d < usageExportFrom) return false;
+                    if (usageExportTo && d > usageExportTo) return false;
                     return true;
                   };
 
@@ -1146,22 +1111,13 @@ export function FleetManagementModule({
                   const filteredElec = electronicRecords.filter(matchPeriod);
 
                   const periodLabel =
-                    usageExportScope === 'WEEK'
-                      ? `Mingguan (${getWeekBucket(usageExportDate).label})`
-                      : usageExportScope === 'MONTH'
-                        ? `Bulan ${formatMonthShortLabel(usageExportMonth)}`
-                        : usageExportScope === 'YEAR'
-                          ? `Tahun ${usageExportYear}`
-                          : 'Semua Periode';
-
+                    usageExportFrom || usageExportTo
+                      ? `${usageExportFrom ? fmtDdMmYy(usageExportFrom) : 'Awal'}-${usageExportTo ? fmtDdMmYy(usageExportTo) : 'Sekarang'}`
+                      : 'Semua Periode';
                   const periodFileToken =
-                    usageExportScope === 'WEEK'
-                      ? `Minggu_${targetWeekKey}`
-                      : usageExportScope === 'MONTH'
-                        ? `Bulan_${usageExportMonth}`
-                        : usageExportScope === 'YEAR'
-                          ? `Tahun_${usageExportYear}`
-                          : 'Semua_Periode';
+                    usageExportFrom || usageExportTo
+                      ? `${usageExportFrom || 'awal'}_${usageExportTo || 'sekarang'}`
+                      : 'Semua_Periode';
 
                   setExportingExcel(true);
                   setError(null);
@@ -1193,82 +1149,53 @@ export function FleetManagementModule({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Kode</th>
+                  <th className="px-4 py-3 font-semibold">Tanggal</th>
                   <th className="px-4 py-3 font-semibold">Kendaraan</th>
-                  <th className="px-4 py-3 font-semibold">Nomor Kartu, Driver &amp; User</th>
-                  <th className="px-4 py-3 font-semibold">
-                    {cardTab === 'RFID' ? 'Tanggal & Lokasi SPBU' : 'Tanggal & Gerbang Tol / Parkir'}
-                  </th>
+                  <th className="px-4 py-3 font-semibold">Nomor Kartu</th>
                   <th className="px-4 py-3 font-semibold">Keperluan &amp; Catatan/Bukti</th>
-                  <th className="px-4 py-3 font-semibold">
-                    {cardTab === 'RFID' ? 'BBM & Saldo Awal/Akhir' : 'Saldo Awal & Akhir'}
-                  </th>
-                  <th className="px-4 py-3 font-semibold">Portal</th>
+                  <th className="px-4 py-3 font-semibold">BBM (L)</th>
+                  <th className="px-4 py-3 font-semibold">Saldo Awal</th>
+                  <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
+                  <th className="px-4 py-3 font-semibold">User</th>
+                  <th className="px-4 py-3 font-semibold">Driver</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {activeCardRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={10} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada catatan pemakaian Kartu {cardTab}. Klik tombol &ldquo;Catat Pemakaian Kartu {cardTab}&rdquo; untuk menambahkan data.
                     </td>
                   </tr>
                 ) : (
                   activeCardRecords.map((r) => {
                     const saldoAwal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
+                    const dm = (r.usageDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    const tanggal = dm ? `${dm[3]}/${dm[2]}/${dm[1].slice(2)}` : r.usageDate || '-';
                     const locList =
-                      r.locations && r.locations.length > 0
-                        ? r.locations
-                        : r.location
-                        ? [r.location]
-                        : [];
+                      r.tollEntries && r.tollEntries.length > 0
+                        ? r.tollEntries.map((e) => e.location).filter(Boolean)
+                        : r.locations && r.locations.length > 0
+                          ? r.locations
+                          : r.location
+                            ? [r.location]
+                            : [];
                     return (
                       <tr key={r.id} className="hover:bg-white/60 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3 font-mono font-semibold text-[#1D63B8] dark:text-sky-400">
-                          {r.recordCode}
-                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-800 dark:text-slate-100">{tanggal}</td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{r.plateNumber}</div>
                           <div className="text-[11px] text-slate-500">{r.vehicleName}</div>
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="font-mono font-semibold text-slate-800 dark:text-slate-100">
-                            {r.cardNumber || '-'}
-                          </div>
-                          <div className="text-[11px] text-slate-500">Driver: {r.driver || '-'}</div>
-                          {r.user && <div className="text-[11px] text-slate-500">User: {r.user}</div>}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-mono text-slate-800 dark:text-slate-100">{r.usageDate}</div>
-                          {cardTab === 'Elektronik' && r.tollEntries && r.tollEntries.length > 0 ? (
-                            <div className="mt-0.5 space-y-0.5">
-                              {r.tollEntries.map((entry, idx) => (
-                                <div key={idx} className="text-[11px] text-slate-600 dark:text-slate-300">
-                                  {r.tollEntries!.length > 1 ? `${idx + 1}. ` : ''}
-                                  {entry.location || '-'}
-                                  {entry.amount > 0 ? (
-                                    <span className="font-mono font-semibold text-[#0077B6] dark:text-sky-300 ml-1">
-                                      ({formatIdr(entry.amount)})
-                                    </span>
-                                  ) : null}
-                                </div>
-                              ))}
-                            </div>
-                          ) : locList.length === 0 ? (
-                            <div className="text-[11px] text-slate-500">-</div>
-                          ) : (
-                            <div className="mt-0.5 space-y-0.5">
-                              {locList.map((loc, idx) => (
-                                <div key={idx} className="text-[11px] text-slate-600 dark:text-slate-300">
-                                  {locList.length > 1 ? `${idx + 1}. ${loc}` : loc}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-800 dark:text-slate-100">
+                          {r.cardNumber || '-'}
                         </td>
                         <td className="px-4 py-3 max-w-xs">
                           <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
+                          {locList.length > 0 && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">{locList.join(' • ')}</div>
+                          )}
                           {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
                           {r.evidencePhotos && r.evidencePhotos.length > 0 && (
                             <button
@@ -1281,49 +1208,39 @@ export function FleetManagementModule({
                             </button>
                           )}
                         </td>
-                        <td className="px-4 py-3 font-mono">
+                        <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
                           {cardTab === 'RFID' ? (
-                            <div className="space-y-0.5">
-                              {r.fuelType && (
-                                <div className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-[#16803C] dark:text-emerald-300 text-[10px] font-sans font-bold">
+                            <>
+                              {r.fuelLiters} L
+                              {r.fuelType ? (
+                                <div className="text-[10px] font-sans font-bold text-[#16803C] dark:text-emerald-300">
                                   {r.fuelType}
                                 </div>
-                              )}
-                              <div className="text-[#0077B6] dark:text-sky-400 font-semibold">
-                                {r.fuelLiters} L
-                                {(r.fuelCost ?? 0) > 0 ? ` · ${formatIdr(r.fuelCost!)}` : ''}
-                              </div>
-                            </div>
+                              ) : null}
+                            </>
                           ) : (
-                            <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
-                              Terpakai: {formatIdr(getUsageSpendAmount(r))}
-                            </div>
+                            '-'
                           )}
-                          <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
-                            Awal: {formatIdr(saldoAwal)}
-                          </div>
-                          <div className="font-semibold text-[#0D3B7A] dark:text-sky-300">
-                            Akhir: {formatIdr(r.balanceAfter)}
-                          </div>
                         </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                            {r.portal || '-'}
-                          </span>
+                        <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                          {formatIdr(saldoAwal)}
                         </td>
+                        <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                          {formatIdr(r.balanceAfter)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
                         <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {canEdit && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCardUsage(r.id)}
-                                title="Hapus catatan"
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCardUsage(r.id)}
+                              title="Hapus catatan"
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1345,50 +1262,13 @@ export function FleetManagementModule({
                     Analitik Penggunaan Kendaraan
                   </h2>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Ringkasan akumulasi pemakaian Kartu RFID &amp; Kartu Elektronik seluruh armada operasional.
+                    Ringkasan akumulasi pemakaian Kartu {cardTab} seluruh armada operasional.
                   </p>
                 </div>
               </div>
 
               {/* Filter Dropdowns + Kontrol Tanggal & Unduh Laporan */}
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Filter kendaraan"
-                  value={fltVeh}
-                  onChange={(e) => setFltVeh(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
-                >
-                  <option value="ALL">Semua Kendaraan</option>
-                  {cardVehicleOptions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plateNumber} — {v.displayName}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter driver"
-                  value={fltDriver}
-                  onChange={(e) => setFltDriver(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
-                >
-                  <option value="ALL">Semua Pengemudi</option>
-                  {driverFilterOptions.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter jenis kartu"
-                  value={fltCardType}
-                  onChange={(e) => setFltCardType(e.target.value as 'ALL' | 'RFID' | 'Elektronik')}
-                  className="px-3 py-2 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xs"
-                >
-                  <option value="ALL">Semua Jenis Kartu</option>
-                  <option value="RFID">Kartu RFID</option>
-                  <option value="Elektronik">Kartu Elektronik</option>
-                </select>
-
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-white/70 dark:border-slate-700 bg-white/85 dark:bg-slate-900/90 backdrop-blur-md shadow-xs">
                   <Calendar className="w-3.5 h-3.5 text-[#1D63B8] dark:text-sky-400 shrink-0" />
                   <input
@@ -1464,37 +1344,15 @@ export function FleetManagementModule({
               </div>
             </div>
 
-            {/* 3 Kartu Ringkasan KPI */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total Transaksi Pemakaian</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-[#0D3B7A] dark:text-white mt-1">
-                  {filteredAnalyticsRecords.length} Transaksi
-                </div>
-              </div>
-              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total Volume BBM (RFID)</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-[#1D63B8] dark:text-sky-400 mt-1">
-                  {analyticsTotalFuel.toLocaleString('id-ID')} Liter
-                </div>
-              </div>
-              <div className="glass-raised rounded-2xl p-4 border border-white/80 dark:border-slate-800">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total Biaya Pemakaian Kartu</div>
-                <div className="text-2xl font-bold font-mono tabular-nums text-[#16803C] dark:text-emerald-400 mt-1">
-                  {formatIdr(analyticsTotalCost)}
-                </div>
-              </div>
-            </div>
-
             {/* 1 Tab Grafik Batang Gabungan: Pemakaian Kartu Elektronik (Biru) vs Kartu RFID (Hijau) */}
             <div className="glass-raised rounded-2xl p-5 border border-white/80 dark:border-slate-800 flex flex-col justify-between gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-[#0D3B7A] dark:text-white">
-                    Pemakaian Kartu Elektronik vs Kartu RFID
+                    Pemakaian Kartu {cardTab}
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Perbandingan akumulasi pemakaian (Rp) berdasarkan tampilan{' '}
+                    Akumulasi pemakaian (Rp) berdasarkan tampilan{' '}
                     <span className="font-semibold text-[#1D63B8] dark:text-sky-400">
                       {costPeriodMode}
                     </span>
@@ -1504,12 +1362,8 @@ export function FleetManagementModule({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl glass-sunken text-[11px] font-semibold">
                     <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-sm bg-[#1D63B8]" />
-                      Kartu Elektronik
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-sm bg-[#16803C]" />
-                      Kartu RFID
+                      <span className={`w-2.5 h-2.5 rounded-sm ${cardTab === 'RFID' ? 'bg-[#16803C]' : 'bg-[#1D63B8]'}`} />
+                      Kartu {cardTab}
                     </span>
                   </div>
 
@@ -1603,6 +1457,7 @@ export function FleetManagementModule({
                             : String(_label ?? '');
                         }}
                       />
+                      {cardTab === 'Elektronik' && (
                       <Bar
                         dataKey="elektronik"
                         name="Pemakaian Kartu Elektronik"
@@ -1610,6 +1465,8 @@ export function FleetManagementModule({
                         radius={[8, 8, 0, 0]}
                         maxBarSize={38}
                       />
+                      )}
+                      {cardTab === 'RFID' && (
                       <Bar
                         dataKey="rfid"
                         name="Pemakaian Kartu RFID"
@@ -1617,6 +1474,7 @@ export function FleetManagementModule({
                         radius={[8, 8, 0, 0]}
                         maxBarSize={38}
                       />
+                      )}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
