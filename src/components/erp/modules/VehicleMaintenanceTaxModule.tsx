@@ -948,9 +948,18 @@ export function VehicleMaintenanceModule({
       { generatedBy: userName },
     );
 
-  // Highlight Terjadwal = total jadwal yang ada di riwayat (bukan akumulasi
-  // Total Jadwal Pencucian + Terlewat + Selesai).
-  const washPendingCount = washRecords.filter((w) => (w.washDate || '').slice(0, 7) === currentMonthKey).length;
+  // Highlight Terjadwal = total jadwal untuk 1 bulan yang akan datang
+  // (hari ini s.d. 1 bulan ke depan, belum selesai).
+  const washPendingCount = (() => {
+    const todayIso = getTodayIso();
+    const limit = new Date(`${todayIso}T00:00:00`);
+    limit.setMonth(limit.getMonth() + 1);
+    const limitIso = getLocalIsoDate(limit);
+    return washRecords.filter((w) => {
+      const d = (w.washDate || '').slice(0, 10);
+      return d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai';
+    }).length;
+  })();
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
   ).length;
@@ -1372,7 +1381,7 @@ export function VehicleMaintenanceModule({
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
-                {''}
+                {washPendingCount}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
