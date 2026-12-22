@@ -75,6 +75,7 @@ import {
 import {
   clearActiveSession,
   DATA_MUTATED_EVENT,
+  invalidateLocalErpDbCache,
   loadActiveSession,
   saveActiveSession,
 } from './utils/localErpStore';
@@ -361,15 +362,45 @@ export default function App() {
     [],
   );
 
-  // Refresh diam-diam tiap menit agar notifikasi terjadwal (mis. pencucian
-  // mingguan pukul 21.00) muncul di Dashboard tanpa perlu reload halaman.
+  // Seluruh database portal tersinkronisasi otomatis saat penginputan,
+  // pengguna tidak perlu refresh: setiap perubahan data langsung dibaca
+  // ulang, perubahan dari tab lain langsung dimuat, dan ada refresh
+  // berkala diam-diam sebagai pengaman.
   useEffect(() => {
     if (!token || !user) return;
-    const timer = window.setInterval(() => {
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const refreshSilent = () => {
       void loadDashboard(token, dateFrom, dateTo, meetingDate, true);
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [token, user, dateFrom, dateTo, meetingDate, loadDashboard]);
+      loadMasterData(token);
+    };
+    const onMutated = () => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(refreshSilent, 300);
+    };
+    const onStorage = (e: StorageEvent) => {
+      // Perubahan database dari tab/jendela lain.
+      if (e.key && !e.key.includes('erp') && !e.key.includes('mhkn')) return;
+      invalidateLocalErpDbCache();
+      refreshSilent();
+      setSyncRefreshKey((k) => k + 1);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshSilent();
+    };
+    const timer = window.setInterval(refreshSilent, 15_000);
+    window.addEventListener(DATA_MUTATED_EVENT, onMutated);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', refreshSilent);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (debounce) clearTimeout(debounce);
+      window.clearInterval(timer);
+      window.removeEventListener(DATA_MUTATED_EVENT, onMutated);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', refreshSilent);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [token, user, dateFrom, dateTo, meetingDate, loadDashboard, loadMasterData]);
 
   const handleDataSynced = useCallback(() => {
     setSyncRefreshKey((k) => k + 1);

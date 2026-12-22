@@ -187,6 +187,10 @@ export interface ActiveSessionPayload {
 
 let inMemoryDbCache: LocalErpDatabase | null = null;
 
+export function invalidateLocalErpDbCache(): void {
+  inMemoryDbCache = null;
+}
+
 export function notifyLocalDataMutated(source: string): void {
   if (typeof window === 'undefined') return;
   try {
