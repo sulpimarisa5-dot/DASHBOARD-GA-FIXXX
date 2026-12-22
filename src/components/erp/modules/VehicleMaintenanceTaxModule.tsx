@@ -1372,7 +1372,7 @@ export function VehicleMaintenanceModule({
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
-                {washPendingCount}
+                {''}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
