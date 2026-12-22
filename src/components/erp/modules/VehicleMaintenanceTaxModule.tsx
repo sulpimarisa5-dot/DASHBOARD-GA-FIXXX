@@ -232,7 +232,8 @@ export function VehicleMaintenanceModule({
   const [openServisModal, setOpenServisModal] = useState(false);
   const [openDahisModal, setOpenDahisModal] = useState(false);
   const [openWashModal, setOpenWashModal] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState<'Semua' | 'Jadwal' | 'Dahis'>('Semua');
+  const [categoryFilter, setCategoryFilter] = useState<'Jadwal' | 'Dahis'>('Jadwal');
+  const [pendingDahisScheduleId, setPendingDahisScheduleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Form Tambah Jadwal Servis Kendaraan (Service Rutin Auto Lock, tanpa Biaya & tanpa Bengkel)
@@ -416,6 +417,7 @@ export function VehicleMaintenanceModule({
   // Kartu Tambah Dahis dibuka dari riwayat servis berstatus "Selesai".
   const handleOpenDahisModal = (record?: VehicleMaintenanceRecord) => {
     setError(null);
+    setPendingDahisScheduleId(record && record.serviceCategory !== 'Dahis' ? record.id : null);
     if (record) {
       const linkedVehicle =
         vehicles.find((v) => v.id === record.vehicleId) ??
@@ -638,7 +640,12 @@ export function VehicleMaintenanceModule({
         evidenceCompressedBytes: dahisEvidence?.compressedBytes,
         notes: dahisNotes.trim(),
       });
+      if (pendingDahisScheduleId) {
+        await erpApi.updateVehicleMaintenance(token, pendingDahisScheduleId, { status: 'Sudah Servis' });
+        setPendingDahisScheduleId(null);
+      }
       setOpenDahisModal(false);
+      setCategoryFilter('Dahis');
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -799,7 +806,6 @@ export function VehicleMaintenanceModule({
     vehicles.map((v) => [v.plateNumber.trim().toUpperCase(), v]),
   );
   const filteredServiceRecords = useMemo(() => {
-    if (categoryFilter === 'Semua') return records;
     return records.filter((r) => (r.serviceCategory ?? 'Jadwal') === categoryFilter);
   }, [records, categoryFilter]);
   const monthlyServiceCount = useMemo(
@@ -1042,20 +1048,14 @@ export function VehicleMaintenanceModule({
       {/* ==================== SUB-SUB-MENU 1: SERVIS KENDARAAN ==================== */}
       {subTab === 'servis' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Total Servis Kendaraan</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Total Jadwal Servis</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
                 {monthlyServiceCount}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Bulan {currentMonthLabel}
-              </div>
-            </div>
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Jatuh Tempo / Belum Terlaksana</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
-                {records.filter((r) => !isMaintenanceCompletedStatus(r.status)).length}
               </div>
             </div>
             <div className="glass-raised rounded-2xl p-4">
@@ -1067,12 +1067,6 @@ export function VehicleMaintenanceModule({
                 Jadwal aktif &amp; odo (Mobil/Amb: 9.000 km · Motor: 1.000 km)
               </div>
             </div>
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Dahis Servis</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
-                {dahisCount}
-              </div>
-            </div>
           </div>
 
           {/* Filter Kategori Riwayat Servis */}
@@ -1081,7 +1075,7 @@ export function VehicleMaintenanceModule({
               Riwayat Servis Kendaraan ({filteredServiceRecords.length})
             </div>
             <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70">
-              {(['Semua', 'Jadwal', 'Dahis'] as const).map((opt) => (
+              {(['Jadwal', 'Dahis'] as const).map((opt) => (
                 <button
                   key={opt}
                   type="button"
@@ -1108,26 +1102,7 @@ export function VehicleMaintenanceModule({
                   <th className="px-4 py-3 font-semibold">Jenis Servis &amp; Bengkel</th>
                   <th className="px-4 py-3 font-semibold">Target Odo Berikutnya</th>
                   <th className="px-4 py-3 font-semibold">Pengingat</th>
-                  <th className="px-4 py-3 font-semibold">
-                    <span className="inline-flex items-center gap-1">
-                      Status
-                      <select
-                        aria-label="Filter Status Riwayat Pencucian"
-                        value={washStatusFilter}
-                        onChange={(e) =>
-                          setWashStatusFilter(
-                            e.target.value as 'Semua' | 'Terjadwal' | 'Terlewat' | 'Selesai',
-                          )
-                        }
-                        className="rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0.5 text-[11px] font-semibold cursor-pointer"
-                      >
-                        <option value="Semua">Semua</option>
-                        <option value="Terjadwal">Terjadwal</option>
-                        <option value="Terlewat">Terlewat</option>
-                        <option value="Selesai">Selesai</option>
-                      </select>
-                    </span>
-                  </th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
@@ -1270,7 +1245,7 @@ export function VehicleMaintenanceModule({
                             {canEdit && !isCompleted && (
                               <button
                                 type="button"
-                                onClick={() => handleMarkServisDone(r.id)}
+                                onClick={() => handleOpenDahisModal(r)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
                               >
                                 <CheckCircle2 className="w-3 h-3" />
