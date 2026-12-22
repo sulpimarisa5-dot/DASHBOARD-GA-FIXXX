@@ -971,6 +971,8 @@ export async function exportVehicleCardUsageExcel({
   eSumTot.getCell(4).numFmt = '#,##0';
   for (let c = 5; c <= 8; c++) eSumTot.getCell(c).numFmt = '"Rp "#,##0';
 
+  applySignatureFooter(wsElec, elecSumTotalRowNum);
+
   if (onlyTab === 'Elektronik') {
     wb.removeWorksheet(wsRfid.id);
   }
