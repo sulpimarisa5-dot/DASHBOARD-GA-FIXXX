@@ -474,13 +474,16 @@ export function VehicleMaintenanceModule({
     setSubTab('pencucian');
     setWashPlateFilter(unit.plateNumber);
     if (source === 'slot' && existingRecord) {
-      // Klik kolom M1/M2/M3/R: langsung kartu realisasi sesuai jadwal.
+      // Klik kolom M1/M2/M3/R: kartu realisasi hanya tampil pada tanggal
+      // jadwalnya; belum masuk tanggal / sudah terlewat tidak ditampilkan.
       setCleaningUnit({
         plateNumber: unit.plateNumber,
         vehicleLabel: unit.vehicleLabel,
         mode: 'mengisi',
       });
-      handleOpenWashRealization(existingRecord);
+      if ((existingRecord.washDate || '').slice(0, 10) === getTodayIso()) {
+        handleOpenWashRealization(existingRecord);
+      }
       return;
     }
     // Klik plat kendaraan: tampilkan sub menu Melihat / Mengisi.
@@ -858,27 +861,28 @@ export function VehicleMaintenanceModule({
     return currentMonth.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
   }, [washRecords, washPlateFilter, currentMonthKey]);
 
-  // Mengisi: sistem membaca otomatis jadwal sesuai tanggal hari ini
-  // (slot M1/M2/M3/R bulan berjalan) dan membuka kartu realisasinya.
+  // Mengisi: hanya tab kartu sesuai tanggal yang sedang berjalan (hari ini).
+  // Jadwal yang belum masuk tanggalnya tidak ditampilkan, dan jadwal yang
+  // waktunya sudah terlewat juga tidak ditampilkan.
+  const todayWashRecords = useMemo(
+    () =>
+      filteredWashRecords.filter(
+        (w) => (w.washDate || '').slice(0, 10) === getTodayIso(),
+      ),
+    [filteredWashRecords],
+  );
+
   useEffect(() => {
     if (!cleaningUnit || cleaningUnit.mode !== 'mengisi') return;
-    const key = `${cleaningUnit.plateNumber}|${currentMonthKey}`;
+    const key = `${cleaningUnit.plateNumber}|${getTodayIso()}`;
     if (autoOpenedCleaningRef.current === key) return;
-    if (filteredWashRecords.length === 0) return;
-    const todayIso = getTodayIso();
-    const todaySlot = getCleaningSlotKeyForDate(todayIso);
-    const target =
-      filteredWashRecords.find((w) => (w.washDate || '').slice(0, 10) === todayIso) ??
-      filteredWashRecords.find((w) => getCleaningSlotKeyForRecord(w) === todaySlot) ??
-      filteredWashRecords.find((w) => getWashStatusLabel(w) === 'Terlewat') ??
-      filteredWashRecords.find((w) => getWashStatusLabel(w) === 'Terjadwal') ??
-      filteredWashRecords[0];
+    const target = todayWashRecords[0];
     if (target) {
       autoOpenedCleaningRef.current = key;
       handleOpenWashRealization(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleaningUnit, filteredWashRecords, currentMonthKey]);
+  }, [cleaningUnit, todayWashRecords]);
 
   const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
   const washNonCompliantCount = washRecords.filter(
@@ -1584,15 +1588,15 @@ export function VehicleMaintenanceModule({
               ) : (
                 <div className="glass-raised rounded-2xl p-4 space-y-3">
                   <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
-                    Kartu Realisasi Pembersihan sesuai jadwal {cleaningUnit.plateNumber} —{' '}
-                    {currentMonthLabel}
+                    Kartu Realisasi Pembersihan {cleaningUnit.plateNumber} — tanggal berjalan{' '}
+                    {getTodayIso()}
                   </div>
-                  {filteredWashRecords.length === 0 ? (
+                  {todayWashRecords.length === 0 ? (
                     <div className="text-xs text-slate-500 dark:text-slate-400 space-y-2">
                       <p>
-                        Belum ada jadwal pembersihan untuk unit ini pada {currentMonthLabel}.
-                        Tambahkan jadwal terlebih dahulu, sistem akan langsung membacanya tanpa
-                        refresh portal.
+                        Tidak ada kartu pembersihan yang tampil hari ini untuk unit ini. Jadwal
+                        yang belum masuk tanggalnya belum ditampilkan, dan jadwal yang waktunya
+                        sudah terlewat tidak ditampilkan.
                       </p>
                       {canCreate && (
                         <button
@@ -1607,7 +1611,7 @@ export function VehicleMaintenanceModule({
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                      {filteredWashRecords.map((w) => {
+                      {todayWashRecords.map((w) => {
                         const slot = getCleaningSlotKeyForRecord(w);
                         const status = getWashStatusLabel(w);
                         return (
