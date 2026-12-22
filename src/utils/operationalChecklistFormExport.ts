@@ -1009,12 +1009,17 @@ export function exportOperationalMonthlyFormPdf(
       ? sheet2DaysFromData
       : Array.from({ length: daysInMonth - 16 }, (_, i) => i + 17);
   const firstHalfDays = sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1);
-  // Export PDF bulanan hanya 2 halaman: halaman 1 tanggal 1-16 tanpa
-  // tanda tangan, halaman 2 tanggal 17-akhir bulan dengan tanda tangan.
-  // Jumlah kolom tanggal menyesuaikan total hari bulan tersebut.
+  // Export PDF bulanan hanya 4 halaman:
+  // 1) tgl 1-16 item Ketersediaan Aset, Tes Fungsi, Pengecekan
+  // 2) tgl 1-16 item Pengecekan Lainnya + Paraf, tanpa tanda tangan
+  // 3) tgl 17-akhir bulan item Ketersediaan Aset, Tes Fungsi, Pengecekan
+  // 4) tgl 17-akhir bulan item Pengecekan Lainnya + Paraf + tanda tangan
+  // Jumlah kolom tanggal menyesuaikan total hari bulan Januari-Desember.
   const pdfPages = targetUnits.flatMap((unit) => [
-    { unit, days: firstHalfDays, part: 0 as const, footer: false },
-    { unit, days: sheet2Days, part: 0 as const, footer: true },
+    { unit, days: firstHalfDays, part: 1 as const, footer: false },
+    { unit, days: firstHalfDays, part: 2 as const, footer: false },
+    { unit, days: sheet2Days, part: 1 as const, footer: false },
+    { unit, days: sheet2Days, part: 2 as const, footer: true },
   ]);
 
   pdfPages.forEach((page, pageIdx) => {
@@ -1056,12 +1061,34 @@ export function exportOperationalMonthlyFormPdf(
     // ==================== TABLE HEADER (2 ROWS) ====================
     const totalShiftCols = periodDays * 3;
     const allFormRows = getMonthlyFormRows(unit, kind);
-    const pengecekanIdx = allFormRows.findIndex(
-      (r) => r.type === 'section' && /PENGECEKAN/i.test(r.label),
+    // Pisah item: bagian 1 Ketersediaan Aset/Tes Fungsi/Pengecekan,
+    // bagian 2 Pengecekan Lainnya (+ Paraf).
+    let splitIdx = allFormRows.findIndex(
+      (r) => r.type === 'section' && /PENGECEKAN LAINNYA/i.test(r.label),
     );
-    const splitIdx =
-      pengecekanIdx > 0 ? pengecekanIdx : Math.ceil(allFormRows.length / 2);
-    const formRows = allFormRows;
+    let part2Prefix: FormRowDefinition[] = [];
+    if (splitIdx <= 0) {
+      const oliIdx = allFormRows.findIndex(
+        (r) => r.type === 'item' && /^Oli Mesin$/i.test(r.label),
+      );
+      if (oliIdx > 0) {
+        splitIdx = oliIdx;
+        part2Prefix = [
+          { type: 'section', label: 'PENGECEKAN LAINNYA', sectionKind: 'func' },
+        ];
+      }
+    }
+    if (splitIdx <= 0) {
+      // Kartu pembersihan: bagian 2 mulai section terakhir.
+      const sectionIdxs = allFormRows
+        .map((r, i) => (r.type === 'section' ? i : -1))
+        .filter((i) => i > 0);
+      splitIdx = sectionIdxs.length > 0 ? sectionIdxs[sectionIdxs.length - 1] : Math.ceil(allFormRows.length / 2);
+    }
+    const formRows =
+      page.part === 1
+        ? allFormRows.slice(0, splitIdx)
+        : [...part2Prefix, ...allFormRows.slice(splitIdx)];
     // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
       { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
@@ -1177,7 +1204,7 @@ export function exportOperationalMonthlyFormPdf(
       },
     ];
     const parafStartRowIdx = bodyRows.length;
-    for (const pr of parafRows) {
+    for (const pr of page.part === 2 ? parafRows : []) {
       const cells: CellDef[] = [
         {
           content: pr.label,
