@@ -315,6 +315,15 @@ export function VehicleMaintenanceModule({
 
   useEffect(() => {
     load();
+    // Sinkron otomatis: riwayat yang dihapus/diinput langsung tercermin
+    // pada highlight (mis. Terjadwal menjadi 0) tanpa refresh.
+    const onMutated = () => { void load(); };
+    window.addEventListener('mhkn-ga-data-mutated', onMutated);
+    const timer = window.setInterval(() => { void load(); }, 10000);
+    return () => {
+      window.removeEventListener('mhkn-ga-data-mutated', onMutated);
+      window.clearInterval(timer);
+    };
   }, [load]);
 
   const computeNextServiceDate = useCallback(
@@ -941,7 +950,7 @@ export function VehicleMaintenanceModule({
 
   // Highlight Terjadwal = total jadwal yang ada di riwayat (bukan akumulasi
   // Total Jadwal Pencucian + Terlewat + Selesai).
-  const washPendingCount = washRecords.length;
+  const washPendingCount = washRecords.filter((w) => (w.washDate || '').slice(0, 7) === currentMonthKey).length;
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
   ).length;
