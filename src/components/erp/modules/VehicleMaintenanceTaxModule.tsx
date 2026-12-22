@@ -46,6 +46,7 @@ import {
   isServiceReminderActive,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
+import { exportWashRiwayatPdf } from '../../../utils/washRiwayatPdf';
 import {
   compressImageFileToJpeg,
   compressServiceEvidenceFile,
@@ -1614,34 +1615,21 @@ export function VehicleMaintenanceModule({
                       <button
                         type="button"
                         onClick={() =>
-                          exportRowsToExcel(
-                            `Riwayat-Pencucian-${cleaningUnit.plateNumber.replace(/\s+/g, '-')}`,
-                            `Riwayat Pencucian ${cleaningUnit.plateNumber}`,
-                            ['Tanggal Pencucian', 'Kendaraan', 'Lokasi', 'Jenis Pencucian', 'Tanggal & Jam Realisasi', 'Driver', 'Status'],
-                            filteredWashRecords
-                              .filter((w) => {
-                                const d = (w.washDate || '').slice(0, 10);
-                                if (washExportFrom && d < washExportFrom) return false;
-                                if (washExportTo && d > washExportTo) return false;
-                                return true;
-                              })
-                              .map((w) => ({
-                                'Tanggal Pencucian': formatDdMmYy((w.washDate || '').slice(0, 10)),
-                                Kendaraan: `${w.plateNumber} ${w.vehicleName}`.trim(),
-                                Lokasi: w.location || '-',
-                                'Jenis Pencucian':
-                                  w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType,
-                                'Tanggal & Jam Realisasi': formatDdMmYyTime(w.realization?.updatedAt),
-                                Driver: w.realization?.driverName || w.pic || '-',
-                                Status: getWashStatusLabel(w),
-                              })),
-                            { generatedBy: userName },
+                          exportWashRiwayatPdf(
+                            cleaningUnit.plateNumber,
+                            filteredWashRecords.filter((w) => {
+                              const d = (w.washDate || '').slice(0, 10);
+                              if (washExportFrom && d < washExportFrom) return false;
+                              if (washExportTo && d > washExportTo) return false;
+                              return true;
+                            }),
+                            getWashStatusLabel,
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Export to Excel
+                        Export to PDF
                       </button>
                     </div>
                   </div>
