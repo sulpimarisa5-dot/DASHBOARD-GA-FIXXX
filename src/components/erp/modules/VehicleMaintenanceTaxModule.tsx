@@ -219,6 +219,7 @@ export function VehicleMaintenanceModule({
     vehicleLabel: string;
     mode: 'melihat' | 'mengisi';
   } | null>(null);
+  const autoOpenedCleaningRef = useRef<string>('');
   const [records, setRecords] = useState<VehicleMaintenanceRecord[]>([]);
   const [washRecords, setWashRecords] = useState<VehicleWashScheduleRecord[]>([]);
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
@@ -858,6 +859,28 @@ export function VehicleMaintenanceModule({
     return currentMonth.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
   }, [washRecords, washPlateFilter, currentMonthKey]);
 
+  // Mengisi: sistem membaca otomatis jadwal sesuai tanggal hari ini
+  // (slot M1/M2/M3/R bulan berjalan) dan membuka kartu realisasinya.
+  useEffect(() => {
+    if (!cleaningUnit || cleaningUnit.mode !== 'mengisi') return;
+    const key = `${cleaningUnit.plateNumber}|${currentMonthKey}`;
+    if (autoOpenedCleaningRef.current === key) return;
+    if (filteredWashRecords.length === 0) return;
+    const todayIso = getTodayIso();
+    const todaySlot = getCleaningSlotKeyForDate(todayIso);
+    const target =
+      filteredWashRecords.find((w) => (w.washDate || '').slice(0, 10) === todayIso) ??
+      filteredWashRecords.find((w) => getCleaningSlotKeyForRecord(w) === todaySlot) ??
+      filteredWashRecords.find((w) => getWashStatusLabel(w) === 'Terlewat') ??
+      filteredWashRecords.find((w) => getWashStatusLabel(w) === 'Terjadwal') ??
+      filteredWashRecords[0];
+    if (target) {
+      autoOpenedCleaningRef.current = key;
+      handleOpenWashRealization(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleaningUnit, filteredWashRecords, currentMonthKey]);
+
   const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
@@ -871,6 +894,8 @@ export function VehicleMaintenanceModule({
 
   return (
     <div className="space-y-5">
+      {!cleaningUnit && (
+        <>
       {/* Sub-sub-menu switcher: Servis Kendaraan | Pembersihan Kendaraan */}
       <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
         <button
@@ -990,6 +1015,9 @@ export function VehicleMaintenanceModule({
           )}
         </div>
       </div>
+
+        </>
+      )}
 
       {error && (
         <div className="p-3 rounded-xl glass-raised border border-red-300/80 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
@@ -1241,6 +1269,8 @@ export function VehicleMaintenanceModule({
       {/* ==================== SUB-SUB-MENU 2: PEMBERSIHAN KENDARAAN ==================== */}
       {subTab === 'pencucian' && (
         <div className="space-y-4">
+          {!cleaningUnit && (
+            <>
           {/* Highlight di atas */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="glass-raised rounded-2xl p-4">
@@ -1282,11 +1312,36 @@ export function VehicleMaintenanceModule({
             onSelectUnit={handleSelectCleaningUnit}
           />
 
-          {/* Sub menu Pembersihan Kendaraan per plat (desain ceklist operasional) */}
+            </>
+          )}
+
+          {/* Halaman baru sub-sub menu Pembersihan Kendaraan per plat
+              (logika & tampilan sama seperti Checklist Operasional GA) */}
           {cleaningUnit && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              <div className="glass-raised rounded-3xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCleaningUnit(null);
+                      setWashPlateFilter(null);
+                      autoOpenedCleaningRef.current = '';
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-[#0D3B7A] dark:text-sky-300 shadow-sm hover:brightness-[1.03] cursor-pointer"
+                  >
+                    ← Back
+                  </button>
+                  <span className="text-slate-500 dark:text-slate-400 font-medium">
+                    GA Operations <span className="mx-1">›</span> Perawatan Kendaraan{' '}
+                    <span className="mx-1">›</span>{' '}
+                    <span className="font-bold text-[#0D3B7A] dark:text-sky-300">
+                      Pembersihan Kendaraan
+                    </span>
+                  </span>
+                </div>
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-base sm:text-lg font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
                   Pembersihan Kendaraan — {cleaningUnit.vehicleLabel}{' '}
                   <span className="font-mono">{cleaningUnit.plateNumber}</span>
                 </h2>
@@ -1311,7 +1366,10 @@ export function VehicleMaintenanceModule({
                     <button
                       type="button"
                       aria-pressed={cleaningUnit.mode === 'mengisi'}
-                      onClick={() => setCleaningUnit({ ...cleaningUnit, mode: 'mengisi' })}
+                      onClick={() => {
+                        autoOpenedCleaningRef.current = '';
+                        setCleaningUnit({ ...cleaningUnit, mode: 'mengisi' });
+                      }}
                       className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
                         cleaningUnit.mode === 'mengisi'
                           ? 'bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] text-white shadow-sm'
@@ -1322,17 +1380,12 @@ export function VehicleMaintenanceModule({
                     </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCleaningUnit(null);
-                    setWashPlateFilter(null);
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1 rounded-xl glass-raised text-xs font-semibold text-[#0B2C5F] dark:text-sky-300 hover:brightness-[1.03] cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                  Tutup
-                </button>
+              </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {cleaningUnit.mode === 'melihat'
+                    ? `Riwayat pencucian ${cleaningUnit.plateNumber} jadwal 1 bulan (${currentMonthLabel}).`
+                    : 'Kartu realisasi pembersihan terbaca otomatis sesuai tanggal dan jadwal M1/M2/M3/R.'}
+                </p>
               </div>
 
               {cleaningUnit.mode === 'melihat' ? (
