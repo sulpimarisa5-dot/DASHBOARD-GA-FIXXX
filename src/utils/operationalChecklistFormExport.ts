@@ -27,7 +27,7 @@ function safeMergeCells(ws: ExcelJS.Worksheet, r1: number, c1: number, r2: numbe
   if (c2 <= c1 && r2 <= r1) return;
   if (c1 < 1 || c2 < c1) return;
   try {
-    safeMergeCells(ws, r1, c1, r2, c2);
+    ws.mergeCells(r1, c1, r2, c2);
   } catch {
     // Abaikan merge yang tumpang tindih agar export tidak gagal.
   }
@@ -980,9 +980,12 @@ export function exportOperationalMonthlyFormPdf(
     sheet2DaysFromData.length > 0
       ? sheet2DaysFromData
       : Array.from({ length: daysInMonth - 16 }, (_, i) => i + 17);
+  const firstHalfDays = sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1);
   const pdfPages = targetUnits.flatMap((unit) => [
-    { unit, days: sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1), footer: false },
-    { unit, days: sheet2Days, footer: true },
+    { unit, days: firstHalfDays, part: 1 as const, footer: false },
+    { unit, days: firstHalfDays, part: 2 as const, footer: true },
+    { unit, days: sheet2Days, part: 1 as const, footer: false },
+    { unit, days: sheet2Days, part: 2 as const, footer: true },
   ]);
 
   pdfPages.forEach((page, pageIdx) => {
@@ -1023,7 +1026,14 @@ export function exportOperationalMonthlyFormPdf(
 
     // ==================== TABLE HEADER (2 ROWS) ====================
     const totalShiftCols = periodDays * 3;
-    const formRows = getMonthlyFormRows(unit, kind);
+    const allFormRows = getMonthlyFormRows(unit, kind);
+    const pengecekanIdx = allFormRows.findIndex(
+      (r) => r.type === 'section' && /PENGECEKAN/i.test(r.label),
+    );
+    const splitIdx =
+      pengecekanIdx > 0 ? pengecekanIdx : Math.ceil(allFormRows.length / 2);
+    const formRows =
+      page.part === 1 ? allFormRows.slice(0, splitIdx) : allFormRows.slice(splitIdx);
     // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
       { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
@@ -1139,7 +1149,7 @@ export function exportOperationalMonthlyFormPdf(
       },
     ];
     const parafStartRowIdx = bodyRows.length;
-    for (const pr of parafRows) {
+    for (const pr of page.part === 2 ? parafRows : []) {
       const cells: CellDef[] = [
         {
           content: pr.label,
