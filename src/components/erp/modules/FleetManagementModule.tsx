@@ -608,7 +608,6 @@ export function FleetManagementModule({
     (s, r) => s + getUsageSpendAmount(r),
     0,
   );
-  const activeTabBalanceAfterTotal = activeCardRecords.reduce((s, r) => s + r.balanceAfter, 0);
   const activeTabFuel = activeCardRecords.reduce((s, r) => s + r.fuelLiters, 0);
   // Sisa Saldo: saldo akhir transaksi terakhir per kendaraan
   // (untuk Semua Kendaraan dijumlahkan dari sisa saldo tiap kendaraan).
@@ -892,27 +891,20 @@ export function FleetManagementModule({
           </div>
 
           {/* Ringkasan KPI untuk Sub-Sub-Menu Kartu Aktif (per kendaraan) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 gap-3 ${cardTab === 'RFID' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Sisa Saldo</div>
               <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
                 {formatIdr(activeTabRemainingBalance)}
               </div>
             </div>
-            {cardTab === 'RFID' ? (
+            {cardTab === 'RFID' && (
               <div className="glass-raised rounded-2xl p-4">
                 <div className="text-xs text-slate-500 dark:text-slate-400">
                   Total Pemakaian BBM (RFID)
                 </div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
                   {activeTabFuel.toLocaleString('id-ID')} L
-                </div>
-              </div>
-            ) : (
-              <div className="glass-raised rounded-2xl p-4">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total Saldo Akhir</div>
-                <div className="text-xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
-                  {formatIdr(activeTabBalanceAfterTotal)}
                 </div>
               </div>
             )}
