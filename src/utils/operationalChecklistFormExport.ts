@@ -23,6 +23,16 @@ export const HYGIENE_FORM_TITLE =
 export type MonthlyCardKind = 'operational' | 'hygiene';
 export type MonthlyCardLogRecord = FleetOperationalLogRecord | VehicleHygieneLogRecord;
 
+function safeMergeCells(ws: ExcelJS.Worksheet, r1: number, c1: number, r2: number, c2: number): void {
+  if (c2 <= c1 && r2 <= r1) return;
+  if (c1 < 1 || c2 < c1) return;
+  try {
+    safeMergeCells(ws, r1, c1, r2, c2);
+  } catch {
+    // Abaikan merge yang tumpang tindih agar export tidak gagal.
+  }
+}
+
 function staffGaParafName(log: MonthlyCardLogRecord): string {
   const paraf = (log as FleetOperationalLogRecord).staffGaParaf;
   if (paraf && paraf.trim()) return paraf;
@@ -516,13 +526,13 @@ function populateUnitWorksheet(
 
   for (const mr of metaRows) {
     ws.getRow(mr.row).height = 17;
-    ws.mergeCells(mr.row, 1, mr.row, 2);
+    safeMergeCells(ws, mr.row, 1, mr.row, 2);
     const labelCell = ws.getCell(mr.row, 1);
     labelCell.value = mr.label;
     labelCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
     labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
 
-    ws.mergeCells(mr.row, 3, mr.row, 8);
+    safeMergeCells(ws, mr.row, 3, mr.row, 8);
     const valCell = ws.getCell(mr.row, 3);
     valCell.value = mr.value;
     valCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
@@ -533,7 +543,7 @@ function populateUnitWorksheet(
   ws.getRow(5).height = 18;
   ws.getRow(6).height = 15;
 
-  ws.mergeCells(5, 1, 6, 1);
+  safeMergeCells(ws, 5, 1, 6, 1);
   const noHdr = ws.getCell(5, 1);
   noHdr.value = 'NO';
   noHdr.font = { name: 'Calibri', size: 8.5, bold: true };
@@ -542,7 +552,7 @@ function populateUnitWorksheet(
   ws.getCell(5, 1).border = THIN_BLACK_BORDER;
   ws.getCell(6, 1).border = THIN_BLACK_BORDER;
 
-  ws.mergeCells(5, 2, 6, 2);
+  safeMergeCells(ws, 5, 2, 6, 2);
   const itemHdr = ws.getCell(5, 2);
   itemHdr.value = 'ITEM';
   itemHdr.font = { name: 'Calibri', size: 8.5, bold: true };
@@ -554,7 +564,7 @@ function populateUnitWorksheet(
   dateColumns.forEach((dateIso, dIdx) => {
     const startCol = 3 + dIdx * 3;
     const endCol = startCol + 2;
-    ws.mergeCells(5, startCol, 5, endCol);
+    safeMergeCells(ws, 5, startCol, 5, endCol);
     const dayCell = ws.getCell(5, startCol);
     dayCell.value = multiMonthRange
       ? `${dateIso.slice(8, 10)}/${dateIso.slice(5, 7)}`
@@ -584,7 +594,7 @@ function populateUnitWorksheet(
 
     if (rowDef.type === 'section') {
       rowObj.height = 16;
-      ws.mergeCells(curRow, 1, curRow, lastColIdx);
+      safeMergeCells(ws, curRow, 1, curRow, lastColIdx);
       const secCell = ws.getCell(curRow, 1);
       secCell.value = rowDef.label;
       secCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
@@ -631,7 +641,7 @@ function populateUnitWorksheet(
       const startCol = 3 + dIdx * 3;
       if (rowDef.mergeDaily) {
         const endCol = startCol + 2;
-        ws.mergeCells(curRow, startCol, curRow, endCol);
+        safeMergeCells(ws, curRow, startCol, curRow, endCol);
         const code = resolveDailyMergedCodeByDate(byDateShift, dateIso, rowDef.keys, rowDef.sectionKind);
         const cell = ws.getCell(curRow, startCol);
         cell.value = code;
@@ -691,7 +701,7 @@ function populateUnitWorksheet(
 
   for (const pr of parafRows) {
     ws.getRow(curRow).height = 42;
-    ws.mergeCells(curRow, 1, curRow, 2);
+    safeMergeCells(ws, curRow, 1, curRow, 2);
     const lbl = ws.getCell(curRow, 1);
     lbl.value = pr.label;
     lbl.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF0F172A' } };
@@ -746,11 +756,11 @@ function populateUnitWorksheet(
   signStartRow = curRow;
   ws.getCell(signStartRow, 1).value = jakartaSignDate(monthIso);
   ws.getCell(signStartRow, 1).font = { name: 'Calibri', size: 8.5 };
-  ws.mergeCells(signStartRow, 1, signStartRow, 6);
+  safeMergeCells(ws, signStartRow, 1, signStartRow, 6);
 
   ws.getCell(signStartRow + 1, 1).value = 'Menyetujui,';
   ws.getCell(signStartRow + 1, 1).font = { name: 'Calibri', size: 8.5, bold: true };
-  ws.mergeCells(signStartRow + 1, 1, signStartRow + 1, 6);
+  safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, 6);
 
   // Signature spacing rows (space for wet/digital signature above names)
   ws.getRow(signStartRow + 2).height = 20;
@@ -762,7 +772,7 @@ function populateUnitWorksheet(
   // dimerge sebagai ruang tanda tangan. Ambulance ditambah blok
   // KADEPT EMERGENCY AND CRITICAL dengan keterangan Mengetahui.
   const isAmbulanceUnit = unit.category === 'Ambulance';
-  const signBlockWidth = Math.max(10, Math.floor(lastColIdx * (isAmbulanceUnit ? 0.145 : 0.17)));
+  const signBlockWidth = Math.max(4, Math.floor(lastColIdx * (isAmbulanceUnit ? 0.145 : 0.17)));
   const wetSignBlocks = isAmbulanceUnit
     ? [
         { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
@@ -787,24 +797,24 @@ function populateUnitWorksheet(
   if (isAmbulanceUnit) {
     // Menyetujui di atas KANIT GA & KANIT IGD; Mengetahui di atas KADEPT.
     ws.unMergeCells(signStartRow + 1, 1, signStartRow + 1, 6);
-    ws.mergeCells(signStartRow + 1, 1, signStartRow + 1, signBlockWidth * 2);
+    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signBlockWidth * 2);
     const menyetujuiCell = ws.getCell(signStartRow + 1, 1);
     menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    ws.mergeCells(signStartRow + 1, signBlockWidth * 2 + 1, signStartRow + 1, signBlockWidth * 4);
+    safeMergeCells(ws, signStartRow + 1, signBlockWidth * 2 + 1, signStartRow + 1, signBlockWidth * 4);
     const mengetahuiCell = ws.getCell(signStartRow + 1, signBlockWidth * 2 + 1);
     mengetahuiCell.value = 'Mengetahui.';
     mengetahuiCell.font = { name: 'Calibri', size: 8.5, bold: true };
     mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
   }
   for (const block of wetSignBlocks) {
-    ws.mergeCells(signStartRow + 2, block.startCol, signStartRow + 3, block.endCol);
-    ws.mergeCells(signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
+    safeMergeCells(ws, signStartRow + 2, block.startCol, signStartRow + 3, block.endCol);
+    safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
     const nameCell = ws.getCell(signStartRow + 4, block.startCol);
     nameCell.value = block.name;
     nameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
     nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
-    ws.mergeCells(signStartRow + 5, block.startCol, signStartRow + 5, block.endCol);
+    safeMergeCells(ws, signStartRow + 5, block.startCol, signStartRow + 5, block.endCol);
     const roleCell = ws.getCell(signStartRow + 5, block.startCol);
     roleCell.value = block.role;
     roleCell.font = { name: 'Calibri', size: 8.5, bold: true };
@@ -813,13 +823,13 @@ function populateUnitWorksheet(
 
   // Right bottom: KETERANGAN & FORM CODE
   const noteStartCol = Math.max(signBlockWidth * (isAmbulanceUnit ? 4 : 3) + 2, Math.floor(lastColIdx * 0.61));
-  ws.mergeCells(signStartRow, noteStartCol, signStartRow, lastColIdx);
+  safeMergeCells(ws, signStartRow, noteStartCol, signStartRow, lastColIdx);
   const ketHdr = ws.getCell(signStartRow, noteStartCol);
   ketHdr.value = 'KETERANGAN :';
   ketHdr.font = { name: 'Calibri', size: 8.5, bold: true };
   ketHdr.alignment = { vertical: 'middle', horizontal: 'left' };
 
-  ws.mergeCells(signStartRow + 1, noteStartCol, signStartRow + 1, lastColIdx);
+  safeMergeCells(ws, signStartRow + 1, noteStartCol, signStartRow + 1, lastColIdx);
   const ket1 = ws.getCell(signStartRow + 1, noteStartCol);
   ket1.value =
     kind === 'hygiene'
@@ -828,13 +838,13 @@ function populateUnitWorksheet(
   ket1.font = { name: 'Calibri', size: 8 };
   ket1.alignment = { vertical: 'middle', horizontal: 'left' };
 
-  ws.mergeCells(signStartRow + 2, noteStartCol, signStartRow + 2, lastColIdx);
+  safeMergeCells(ws, signStartRow + 2, noteStartCol, signStartRow + 2, lastColIdx);
   const ket2 = ws.getCell(signStartRow + 2, noteStartCol);
   ket2.value = '2. Ceklis dilakukan setiap hari dan setiap shift (P = Pagi, S = Siang, M = Malam)';
   ket2.font = { name: 'Calibri', size: 8 };
   ket2.alignment = { vertical: 'middle', horizontal: 'left' };
 
-  ws.mergeCells(signStartRow + 5, noteStartCol, signStartRow + 5, lastColIdx);
+  safeMergeCells(ws, signStartRow + 5, noteStartCol, signStartRow + 5, lastColIdx);
   const docCodeFoot = ws.getCell(signStartRow + 5, noteStartCol);
   docCodeFoot.value = FORM_DOC_CODE;
   docCodeFoot.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF0F172A' } };
