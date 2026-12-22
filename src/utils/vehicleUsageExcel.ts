@@ -151,6 +151,44 @@ export interface ExportVehicleUsageExcelOptions {
   electronicRecords: VehicleCardUsageRecord[];
   periodLabel: string;
   periodFileToken?: string;
+  /** Worksheet yang dicetak hanya tab aktif (RFID saja / Elektronik saja). */
+  onlyTab?: 'RFID' | 'Elektronik';
+}
+
+function applySignatureFooter(
+  ws: ExcelJS.Worksheet,
+  startRow: number,
+): void {
+  const now = new Date();
+  const months = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  const dateRow = startRow + 2;
+  ws.getCell(`A${dateRow}`).value = `Jakarta, ${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
+  ws.getCell(`A${dateRow}`).font = { name: 'Calibri', size: 10, color: { argb: COLORS.textDark } };
+  const labelRow = dateRow + 1;
+  const blocks = [
+    { cols: 'A:C', label: 'Mengetahui,', name: 'Diah Novita Sari', title: 'Staff GA' },
+    { cols: 'D:F', label: '', name: 'Uly Puspita Sari', title: 'Kanit GA' },
+    { cols: 'G:J', label: 'Menyetujui,', name: 'Suwari', title: 'KADEPT FMSGA' },
+  ];
+  for (const b of blocks) {
+    const [c1, c2] = b.cols.split(':');
+    ws.mergeCells(`${c1}${labelRow}:${c2}${labelRow}`);
+    const lc = ws.getCell(`${c1}${labelRow}`);
+    lc.value = b.label;
+    lc.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.textDark } };
+    lc.alignment = { horizontal: 'center' };
+    const nameRow = labelRow + 4;
+    ws.mergeCells(`${c1}${nameRow}:${c2}${nameRow}`);
+    const nc = ws.getCell(`${c1}${nameRow}`);
+    nc.value = b.name;
+    nc.font = { name: 'Calibri', size: 10, bold: true, underline: true, color: { argb: COLORS.textDark } };
+    nc.alignment = { horizontal: 'center' };
+    ws.mergeCells(`${c1}${nameRow + 1}:${c2}${nameRow + 1}`);
+    const tc = ws.getCell(`${c1}${nameRow + 1}`);
+    tc.value = b.title;
+    tc.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.textDark } };
+    tc.alignment = { horizontal: 'center' };
+  }
 }
 
 /**
@@ -163,6 +201,7 @@ export async function exportVehicleCardUsageExcel({
   electronicRecords,
   periodLabel,
   periodFileToken,
+  onlyTab,
 }: ExportVehicleUsageExcelOptions): Promise<string> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'GA Operations — Mayapada Hospital Kuningan';
@@ -513,6 +552,26 @@ export async function exportVehicleCardUsageExcel({
   rSumTot.getCell(5).numFmt = '0.00';
   rSumTot.getCell(6).numFmt = '"Rp "#,##0';
 
+  applySignatureFooter(wsRfid, rfidSumTotalRowNum);
+
+  if (onlyTab === 'RFID') {
+    const fileToken = sanitizeFileSegment(periodFileToken || periodLabel);
+    const fileName = `Rekap_Pemakaian_Kartu_RFID_MHKN_${fileToken}.xlsx`;
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return fileName;
+  }
+
   // =========================================================================
   // SHEET 2: "Rekap Kartu Elektronik"
   // =========================================================================
@@ -535,7 +594,34 @@ export async function exportVehicleCardUsageExcel({
   applyLetterhead(wsElec, 'I', periodLabel, 'Kartu Elektronik / E-Toll & Parkir');
 
   const elecDataStart = 9;
-  const elecDataEnd = sortedElec.length > 0 ? elecDataStart + sortedElec.length - 1 : elecDataStart;
+  // Inputan Gerbang Tol/Parkir lebih dari 1 masuk baris bawah berikutnya.
+  const elecDisplayRows: Array<{
+    record: VehicleCardUsageRecord;
+    entryIndex: number;
+    location: string;
+    nominal: number;
+  }> = [];
+  for (const r of sortedElec) {
+    if (r.tollEntries && r.tollEntries.length > 0) {
+      r.tollEntries.forEach((entry, entryIndex) => {
+        elecDisplayRows.push({
+          record: r,
+          entryIndex,
+          location: entry.location || '-',
+          nominal: Number(entry.amount) || 0,
+        });
+      });
+    } else {
+      elecDisplayRows.push({
+        record: r,
+        entryIndex: 0,
+        location: formatLocationDisplay(r),
+        nominal: getSpendAmount(r),
+      });
+    }
+  }
+  const elecDataEnd =
+    elecDisplayRows.length > 0 ? elecDataStart + elecDisplayRows.length - 1 : elecDataStart;
 
   const elecTotalNominal = sortedElec.reduce((s, r) => s + getSpendAmount(r), 0);
   const elecTotalInitial = sortedElec.reduce(
@@ -656,26 +742,28 @@ export async function exportVehicleCardUsageExcel({
       cell.alignment = { vertical: 'middle', horizontal: c === 4 ? 'left' : 'center' };
     }
   } else {
-    sortedElec.forEach((r, i) => {
+    elecDisplayRows.forEach((display, i) => {
+      const r = display.record;
       const rowNum = elecDataStart + i;
       const row = wsElec.getRow(rowNum);
       row.height = 22;
       const isZebra = i % 2 === 1;
       const rowFill = solidFill(isZebra ? COLORS.zebraBg : COLORS.white);
       const vehicleLabel = [r.vehicleName, r.plateNumber].filter(Boolean).join(' - ') || '-';
-      const nominal = getSpendAmount(r);
-      const topUp = Number(r.topUp) || 0;
+      const nominal = display.nominal;
+      const isFirstEntry = display.entryIndex === 0;
+      const topUp = isFirstEntry ? Number(r.topUp) || 0 : 0;
       const balAfter = Number(r.balanceAfter) || 0;
 
-      row.getCell(1).value = i + 1;
-      row.getCell(2).value = parseIsoDateToExcelDate(r.usageDate);
-      row.getCell(3).value = r.cardNumber || '-';
-      row.getCell(4).value = vehicleLabel;
-      row.getCell(5).value = r.driver || '-';
-      row.getCell(6).value = formatLocationDisplay(r);
+      row.getCell(1).value = isFirstEntry ? sortedElec.indexOf(r) + 1 : '';
+      row.getCell(2).value = isFirstEntry ? parseIsoDateToExcelDate(r.usageDate) : '';
+      row.getCell(3).value = isFirstEntry ? r.cardNumber || '-' : '';
+      row.getCell(4).value = isFirstEntry ? vehicleLabel : '';
+      row.getCell(5).value = isFirstEntry ? r.driver || '-' : '';
+      row.getCell(6).value = display.location;
       row.getCell(7).value = nominal;
       row.getCell(8).value = topUp;
-      row.getCell(9).value = balAfter;
+      row.getCell(9).value = isFirstEntry ? balAfter : '';
 
       for (let c = 1; c <= 9; c++) {
         const cell = row.getCell(c);
@@ -882,6 +970,10 @@ export async function exportVehicleCardUsageExcel({
   }
   eSumTot.getCell(4).numFmt = '#,##0';
   for (let c = 5; c <= 8; c++) eSumTot.getCell(c).numFmt = '"Rp "#,##0';
+
+  if (onlyTab === 'Elektronik') {
+    wb.removeWorksheet(wsRfid.id);
+  }
 
   // Generate buffer and trigger download
   const fileToken = sanitizeFileSegment(periodFileToken || periodLabel);

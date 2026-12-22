@@ -1127,6 +1127,7 @@ export function FleetManagementModule({
                       electronicRecords: filteredElec,
                       periodLabel,
                       periodFileToken,
+                      onlyTab: cardTab,
                     });
                   } catch (err) {
                     setError(
@@ -1258,7 +1259,15 @@ export function FleetManagementModule({
                               )}
                             </td>
                             <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
-                              {locList.length > 0 ? locList.join(' • ') : '-'}
+                              {locList.length > 0 ? (
+                                <div className="space-y-1">
+                                  {locList.map((loc, idx) => (
+                                    <div key={idx}>{loc}</div>
+                                  ))}
+                                </div>
+                              ) : (
+                                '-'
+                              )}
                             </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
                               {formatIdr(getUsageSpendAmount(r))}
