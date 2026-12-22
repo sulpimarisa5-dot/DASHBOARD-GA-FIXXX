@@ -2122,7 +2122,7 @@ export function FleetManagementModule({
               {cardTab === 'RFID' ? (
                 <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Catatan/Bukti Dokumentasi
+                      Catatan/Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
                     </label>
                     <textarea
                       rows={2}
@@ -2135,7 +2135,7 @@ export function FleetManagementModule({
               ) : (
                 <>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Catatan/Bukti Dokumentasi
+                    Catatan/Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
                   </label>
                   <textarea
                     rows={2}
@@ -2199,7 +2199,16 @@ export function FleetManagementModule({
               >
                 Batal
               </button>
-              <button type="submit" className="btn-ocean px-4 py-2 rounded-xl text-xs font-semibold">
+              <button
+                type="submit"
+                disabled={cEvidencePhotos.length === 0}
+                title={
+                  cEvidencePhotos.length === 0
+                    ? 'Ambil foto dari kamera terlebih dahulu (wajib) sebelum menyimpan'
+                    : 'Simpan pemakaian'
+                }
+                className="btn-ocean px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 Simpan Pemakaian
               </button>
             </div>
