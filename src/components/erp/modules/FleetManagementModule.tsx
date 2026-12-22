@@ -1848,10 +1848,12 @@ export function FleetManagementModule({
                   Portal
                 </label>
                 <input
-                  type="text"
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
                   value={cPortal}
-                  onChange={(e) => setCPortal(e.target.value)}
-                  placeholder="Nama / referensi portal"
+                  onChange={(e) => setCPortal(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Nomor portal"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
