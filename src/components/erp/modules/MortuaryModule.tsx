@@ -1876,31 +1876,6 @@ export function MortuaryModule({
       ) : (
         /* ==================== SECTION MODE: HISTORY (TERPADU LOGBOOK & CEKLIST APD) ==================== */
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="glass-raised rounded-2xl p-4">
-                  <div className="text-xs text-slate-500">Total Catatan</div>
-                  <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white mt-1">{records.length}</div>
-                </div>
-                <div className="glass-raised rounded-2xl p-4">
-                  <div className="text-xs text-slate-500">Dalam Penanganan</div>
-                  <div className="text-2xl font-bold font-mono text-[#1D63B8] mt-1">
-                    {records.filter((r) => r.status === 'Dalam Penanganan' || r.status === 'Menunggu').length}
-                  </div>
-                </div>
-                <div className="glass-raised rounded-2xl p-4">
-                  <div className="text-xs text-slate-500">Siap Serah Terima</div>
-                  <div className="text-2xl font-bold font-mono text-amber-600 mt-1">
-                    {records.filter((r) => r.status === 'Siap Serah Terima').length}
-                  </div>
-                </div>
-                <div className="glass-raised rounded-2xl p-4">
-                  <div className="text-xs text-slate-500">Selesai</div>
-                  <div className="text-2xl font-bold font-mono text-[#00A859] mt-1">
-                    {records.filter((r) => r.completionStatus === 'Selesai').length}
-                  </div>
-                </div>
-              </div>
-
               <div className="rounded-2xl p-4 bg-gradient-to-r from-[#0B2C5F] via-[#0E5A8A] to-[#00A859] border border-white/25 shadow-lg shadow-[#0B2C5F]/15 flex flex-wrap items-center gap-3">
                 <div className="relative flex-1 min-w-[220px]">
                   <Search className="w-4 h-4 text-[#0B2C5F] dark:text-sky-300 absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
