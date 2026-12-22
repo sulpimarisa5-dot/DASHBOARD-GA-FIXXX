@@ -40,19 +40,47 @@ function staffGaParafName(log: MonthlyCardLogRecord): string {
 }
 
 function getMonthlyFormRows(unit: FleetUnitMeta, kind: MonthlyCardKind): FormRowDefinition[] {
-  if (kind === 'operational') return OPERATIONAL_FORM_ROWS;
+  // Item tarikan PDF/Excel mengikuti persis isian ceklist kartu pemeriksaan /
+  // pembersihan per kategori kendaraan (Mobil, Ambulance, Motor).
+  const sections =
+    kind === 'operational'
+      ? getOperationalTemplateSections(unit.category)
+      : getTemplateSectionsForCategory(unit.category);
   const rows: FormRowDefinition[] = [];
-  for (const section of getTemplateSectionsForCategory(unit.category)) {
-    rows.push({ type: 'section', label: section.section, sectionKind: 'func' });
+  let counter = 0;
+  for (const section of sections) {
+    const sectionLabel = section.section.replace(/^PEMERIKSAAN\s+/i, '');
+    const sectionKind = isAssetAvailabilitySection(section.section) ? 'asset' : 'func';
+    rows.push({ type: 'section', label: sectionLabel, sectionKind });
+    let lastParent = '';
     for (const item of section.items) {
-      const match = item.label.match(/^(\d+)\.\s*(.*)$/);
-      rows.push({
-        type: 'item',
-        no: match ? match[1] : '',
-        label: match ? match[2] : item.label,
-        sectionKind: 'func',
-        keys: [item.key],
-      });
+      const raw = item.label.replace(/^\d+\.\s*/, '');
+      const dash = raw.split(/\s+[\u2013-]\s+/);
+      if (dash.length > 1) {
+        const parent = dash[0].trim();
+        const sub = dash.slice(1).join(' - ').trim();
+        if (parent !== lastParent) {
+          counter += 1;
+          rows.push({ type: 'parent', no: String(counter), label: parent, sectionKind });
+          lastParent = parent;
+        }
+        rows.push({
+          type: 'subitem',
+          label: sub.startsWith('Bagian') ? sub : `- ${sub}`,
+          sectionKind,
+          keys: [item.key],
+        });
+      } else {
+        lastParent = '';
+        counter += 1;
+        rows.push({
+          type: 'item',
+          no: String(counter),
+          label: raw,
+          sectionKind,
+          keys: [item.key],
+        });
+      }
     }
   }
   return rows;
