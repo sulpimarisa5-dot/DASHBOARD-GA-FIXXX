@@ -166,7 +166,7 @@ function applySignatureFooter(
   ws.getCell(`A${dateRow}`).font = { name: 'Calibri', size: 10, color: { argb: COLORS.textDark } };
   const labelRow = dateRow + 1;
   const blocks = [
-    { cols: 'A:C', label: 'Mengetahui,', name: 'Diah Novita Sari', title: 'Staff GA' },
+    { cols: 'A:C', label: 'Membuat', name: 'Diah Novita Sari', title: 'Staff GA' },
     { cols: 'D:F', label: '', name: 'Uly Puspita Sari', title: 'Kanit GA' },
     { cols: 'G:J', label: 'Menyetujui,', name: 'Suwari', title: 'KADEPT FMSGA' },
   ];
