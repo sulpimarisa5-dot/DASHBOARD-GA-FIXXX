@@ -41,6 +41,7 @@ import type {
   MeetingRoomBookingItem,
   MonthlyRiskRecord,
   MonthlyWorkProgramRecord,
+  OperasionalKendaraanCategory,
   OperationalChecklistMonitorRecord,
   RolePermissionEntry,
   SelectedChecklistVehicle,
@@ -63,9 +64,9 @@ import {
   formatShortIdr,
   getAllowedDashboardMenus,
   getCurrentTransportationShift,
+  getOperationalDateIso,
   getDefaultDashboardAccessRules,
   getLocalIsoDate,
-  hasModulePermission,
   isMeetingBookingActiveNow,
   isMeetingRoomUsedForDate,
   normalizeFacilityTourDivisionScope,
@@ -80,6 +81,11 @@ import {
   exportRowsToExcel,
 } from '../../../utils/exportUtils';
 import {
+  exportOperationalDailyPortalPdf,
+  exportOperationalMonthlyFormExcel,
+  exportOperationalMonthlyFormPdf,
+} from '../../../utils/operationalChecklistFormExport';
+import {
   compressImageFileToJpeg,
   type CompressedCameraPhoto,
 } from '../../../utils/imageCompress';
@@ -89,7 +95,6 @@ import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { FleetOperationalChecklistPanel } from '../FleetOperationalChecklistPanel';
 import { MeetingRoomQrDropdown } from '../MeetingRoomQrDropdown';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
-import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
 import { VehicleHygieneChecklistPanel } from '../VehicleHygieneChecklistPanel';
 
 interface DashboardModuleProps {
@@ -123,8 +128,8 @@ const SUBMENU_HEADERS: Record<DashboardSubMenuId, { title: string; subtitle: str
     subtitle: '',
   },
   'dashboard-rapor-kendaraan': {
-    title: 'Rapor Kendaraan',
-    subtitle: 'Pemantauan jadwal Servis Kendaraan, Uji Kendaraan (Uji KIR), dan Pajak Kendaraan yang terintegrasi dengan modul Driver & Transport.',
+    title: 'Operasional Kendaraan',
+    subtitle: 'Notifikasi pekerjaan terpadu Driver & Transport dan Perizinan Kendaraan.',
   },
   'dashboard-facility-tour': {
     title: 'Facility Tour Monitoring',
@@ -240,12 +245,24 @@ export function DashboardModule({
     if (!selectedChecklistVehicle) return;
     setOperationalCategory(selectedChecklistVehicle.category);
     setHygieneCategory(selectedChecklistVehicle.category);
+    setExportUnitPlate(selectedChecklistVehicle.plateNumber);
     setDailySubMenu('kendaraan-operasional');
     setChecklistCadence('Harian');
   }, [selectedChecklistVehicle]);
 
-  const [exportPdfDate, setExportPdfDate] = useState<string>(() => getLocalIsoDate());
-  const [exportExcelMonth, setExportExcelMonth] = useState<string>(() => getLocalIsoDate().slice(0, 7));
+  const [exportUnitPlate, setExportUnitPlate] = useState<string>(
+    () => selectedChecklistVehicle?.plateNumber ?? 'ALL',
+  );
+  const [activeCardPlate, setActiveCardPlate] = useState<string>(
+    () => selectedChecklistVehicle?.plateNumber ?? '',
+  );
+  const [exportPdfPeriod, setExportPdfPeriod] = useState<'daily' | 'monthly'>('daily');
+  const [exportPdfDate, setExportPdfDate] = useState<string>(() => getOperationalDateIso());
+  const [exportExcelMonth, setExportExcelMonth] = useState<string>(() => getOperationalDateIso().slice(0, 7));
+  const [exportExcelStartDate, setExportExcelStartDate] = useState<string>(
+    () => `${getOperationalDateIso().slice(0, 7)}-01`,
+  );
+  const [exportExcelEndDate, setExportExcelEndDate] = useState<string>(() => getOperationalDateIso());
   const [exportingFormat, setExportingFormat] = useState<'pdf' | 'excel' | null>(null);
   const [monthlySubMenu, setMonthlySubMenu] = useState<MonthlyChecklistSubMenu>('kulkas');
   const [weeklySubMenu, setWeeklySubMenu] = useState<'umum' | 'kebersihan-periodik'>('umum');
@@ -263,27 +280,72 @@ export function DashboardModule({
     setExportingFormat('pdf');
     setActionError(null);
     try {
-      const targetDate = exportPdfDate || getLocalIsoDate();
-      const res = activeChecklistIsHygiene
-        ? await erpApi.getVehicleHygieneLogs(token, {
-            logDate: targetDate,
-            category: activeChecklistCategory,
-          })
-        : await erpApi.getFleetOperationalLogs(token, {
-            logDate: targetDate,
-            category: activeChecklistCategory,
-          });
+      if (!activeChecklistIsHygiene && exportPdfPeriod === 'monthly') {
+        const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
+        const res = await erpApi.getFleetOperationalLogs(token, {
+          month: targetMonth,
+          ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+        });
+        exportOperationalMonthlyFormPdf({
+          monthIso: targetMonth,
+          selectedPlate: exportUnitPlate,
+          logs: res.logs,
+        });
+        return;
+      }
+
+      const targetDate = exportPdfDate || getOperationalDateIso();
+      const targetPlate =
+        activeCardPlate ||
+        selectedChecklistVehicle?.plateNumber ||
+        (exportUnitPlate !== 'ALL' ? exportUnitPlate : '');
+
+      if (!activeChecklistIsHygiene) {
+        const res = await erpApi.getFleetOperationalLogs(token, {
+          logDate: targetDate,
+          ...(targetPlate
+            ? { plateNumber: targetPlate }
+            : { category: activeChecklistCategory }),
+        });
+        const normTarget = targetPlate.trim().toUpperCase();
+        const plateOnlyLogs = normTarget
+          ? res.logs.filter((l) => l.plateNumber.trim().toUpperCase() === normTarget)
+          : res.logs;
+        exportOperationalDailyPortalPdf({
+          dateIso: targetDate,
+          category: activeChecklistCategory,
+          selectedPlate: targetPlate || 'ALL',
+          generatedBy: userName,
+          logs: plateOnlyLogs,
+        });
+        return;
+      }
+
+      const res = await erpApi.getVehicleHygieneLogs(token, {
+        logDate: targetDate,
+        category: activeChecklistCategory,
+        ...(targetPlate ? { plateNumber: targetPlate } : {}),
+      });
+      const normTarget = targetPlate.trim().toUpperCase();
+      const plateOnlyLogs = normTarget
+        ? res.logs.filter((l) => l.plateNumber.trim().toUpperCase() === normTarget)
+        : res.logs;
       exportChecklistDailyPdf({
-        title: activeChecklistIsHygiene
-          ? 'Checklist Kebersihan Kendaraan Operasional'
-          : 'Checklist Kendaraan Operasional',
+        title: 'Checklist Kebersihan Kendaraan Operasional',
         categoryLabel: activeChecklistCategory,
         dateIso: targetDate,
         generatedBy: userName,
-        logs: res.logs,
+        plateNumber: targetPlate || undefined,
+        logs: plateOnlyLogs,
       });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal mengekspor laporan PDF harian.');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : exportPdfPeriod === 'monthly'
+            ? 'Gagal mengekspor laporan PDF bulanan.'
+            : 'Gagal mengekspor laporan PDF harian.',
+      );
     } finally {
       setExportingFormat(null);
     }
@@ -294,26 +356,62 @@ export function DashboardModule({
     setActionError(null);
     try {
       const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
-      const res = activeChecklistIsHygiene
-        ? await erpApi.getVehicleHygieneLogs(token, {
-            month: targetMonth,
-            category: activeChecklistCategory,
-          })
-        : await erpApi.getFleetOperationalLogs(token, {
-            month: targetMonth,
-            category: activeChecklistCategory,
+      if (!activeChecklistIsHygiene) {
+        let rangeStart = exportExcelStartDate || `${targetMonth}-01`;
+        let rangeEnd = exportExcelEndDate || getLocalIsoDate();
+        if (rangeStart > rangeEnd) {
+          [rangeStart, rangeEnd] = [rangeEnd, rangeStart];
+        }
+        // Collect every YYYY-MM covered by the selected range
+        const months = new Set<string>();
+        const [sy, sm] = rangeStart.slice(0, 7).split('-').map(Number);
+        const [ey, em] = rangeEnd.slice(0, 7).split('-').map(Number);
+        let curY = sy;
+        let curM = sm;
+        while ((curY < ey || (curY === ey && curM <= em)) && months.size < 4) {
+          months.add(`${curY}-${String(curM).padStart(2, '0')}`);
+          curM += 1;
+          if (curM > 12) {
+            curM = 1;
+            curY += 1;
+          }
+        }
+        const mergedById = new Map<string, Awaited<ReturnType<typeof erpApi.getFleetOperationalLogs>>['logs'][number]>();
+        for (const m of months) {
+          const res = await erpApi.getFleetOperationalLogs(token, {
+            month: m,
+            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
           });
+          for (const log of res.logs) {
+            const d = (log.logDate || '').slice(0, 10);
+            if (d >= rangeStart && d <= rangeEnd) {
+              mergedById.set(log.id, log);
+            }
+          }
+        }
+        await exportOperationalMonthlyFormExcel({
+          monthIso: rangeStart.slice(0, 7),
+          selectedPlate: exportUnitPlate,
+          logs: Array.from(mergedById.values()),
+          dateStart: rangeStart,
+          dateEnd: rangeEnd,
+        });
+        return;
+      }
+
+      const res = await erpApi.getVehicleHygieneLogs(token, {
+        month: targetMonth,
+        category: activeChecklistCategory,
+      });
       exportChecklistMonthlyExcel({
-        title: activeChecklistIsHygiene
-          ? 'Checklist Kebersihan Kendaraan Operasional'
-          : 'Checklist Kendaraan Operasional',
+        title: 'Checklist Kebersihan Kendaraan Operasional',
         categoryLabel: activeChecklistCategory,
         monthIso: targetMonth,
         generatedBy: userName,
         logs: res.logs,
       });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal mengekspor laporan Excel bulanan.');
+      setActionError(err instanceof Error ? err.message : 'Gagal mengekspor laporan Excel.');
     } finally {
       setExportingFormat(null);
     }
@@ -1945,130 +2043,121 @@ export function DashboardModule({
 
               {/* Export Panel */}
               <div className="flex flex-wrap items-center gap-2.5">
-                {/* Export to PDF + Daily Real-Time Date Picker (3 Shift Columns: Pagi / Siang / Malam) */}
-                <div className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
-                  <input
-                    type="date"
-                    aria-label="Tanggal Harian Export PDF"
-                    value={exportPdfDate}
-                    onChange={(e) => {
-                      if (e.target.value) setExportPdfDate(e.target.value);
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
-                  />
+                {/* Export to PDF: Date picker (Harian) / Month picker (Bulanan) */}
+                <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
+                  {!activeChecklistIsHygiene && (
+                    <div
+                      role="group"
+                      aria-label="Periode Export PDF"
+                      className="inline-flex items-center rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 p-0.5 text-[11px] font-bold"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExportPdfPeriod('daily')}
+                        className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                          exportPdfPeriod === 'daily'
+                            ? 'bg-[#0D3B7A] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Harian
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExportPdfPeriod('monthly')}
+                        className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                          exportPdfPeriod === 'monthly'
+                            ? 'bg-[#0D3B7A] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Bulanan
+                      </button>
+                    </div>
+                  )}
+                  {activeChecklistIsHygiene || exportPdfPeriod === 'daily' ? (
+                    <input
+                      type="date"
+                      aria-label="Tanggal Harian Export PDF"
+                      value={exportPdfDate}
+                      onChange={(e) => {
+                        if (e.target.value) setExportPdfDate(e.target.value);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
+                    />
+                  ) : (
+                    <input
+                      type="month"
+                      aria-label="Bulan & Tahun Export PDF"
+                      value={exportExcelMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setExportExcelMonth(e.target.value);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
+                    />
+                  )}
                   <button
                     type="button"
                     disabled={exportingFormat !== null}
                     onClick={handleExportChecklistPdf}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50"
-                    title="Ekspor laporan harian ke PDF (3 kolom shift: Pagi, Siang, Malam)"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                    title={
+                      !activeChecklistIsHygiene && exportPdfPeriod === 'monthly'
+                        ? 'Ekspor formulir bulanan FRM/MHKN/GA/012-01 ke PDF (Landscape)'
+                        : 'Ekspor laporan harian 1 halaman ke PDF (A & B kiri, C & D kanan)'
+                    }
                   >
                     <FileText className="w-3.5 h-3.5" />
                     {exportingFormat === 'pdf' ? 'Menyiapkan PDF...' : 'Export to PDF'}
                   </button>
                 </div>
 
-                {/* Export to Excel + Monthly Picker (3 Shift Columns: P / S / M) */}
-                <div className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
-                  <input
-                    type="month"
-                    aria-label="Bulan Export Excel"
-                    value={exportExcelMonth}
-                    onChange={(e) => {
-                      if (e.target.value) setExportExcelMonth(e.target.value);
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
-                  />
+                {/* Export to Excel: dd/mm/yy - dd/mm/yy range picker */}
+                <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
+                  {activeChecklistIsHygiene ? (
+                    <input
+                      type="month"
+                      aria-label="Bulan Export Excel"
+                      value={exportExcelMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setExportExcelMonth(e.target.value);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
+                    />
+                  ) : (
+                    <>
+                      <input
+                        type="date"
+                        aria-label="Tanggal Awal Export Excel"
+                        value={exportExcelStartDate}
+                        onChange={(e) => {
+                          if (e.target.value) setExportExcelStartDate(e.target.value);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
+                      />
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 px-0.5">-</span>
+                      <input
+                        type="date"
+                        aria-label="Tanggal Akhir Export Excel"
+                        value={exportExcelEndDate}
+                        onChange={(e) => {
+                          if (e.target.value) setExportExcelEndDate(e.target.value);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
+                      />
+                    </>
+                  )}
                   <button
                     type="button"
                     disabled={exportingFormat !== null}
                     onClick={handleExportChecklistExcel}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00A859] to-[#059669] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50"
-                    title="Ekspor rekap bulanan ke Excel (3 kolom shift: P, S, M)"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00A859] to-[#059669] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                    title="Ekspor formulir standar RS FRM/MHKN/GA/012-01 ke Excel (.xlsx)"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     {exportingFormat === 'excel' ? 'Menyiapkan Excel...' : 'Export to Excel'}
                   </button>
                 </div>
-              </div>
-            </div>
-
-            {/* ==================== TWO PRIMARY NAVIGATION TABS (WITH CATEGORY DROPDOWN) ==================== */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              {/* Tab 1: Checklist Kendaraan Operasional + Category Dropdown */}
-              <div
-                className={`rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2 border transition-all ${
-                  !activeChecklistIsHygiene
-                    ? 'bg-gradient-to-r from-[#0D3B7A]/10 via-[#1D63B8]/10 to-[#00A859]/10 border-[#1D63B8]/40 shadow-sm'
-                    : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/70'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setDailySubMenu('kendaraan-operasional')}
-                  className={`flex-1 text-left px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all ${
-                    !activeChecklistIsHygiene
-                      ? 'bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-700/70'
-                  }`}
-                >
-                  Checklist Kendaraan Operasional
-                </button>
-                <select
-                  aria-label="Kategori Checklist Kendaraan Operasional"
-                  value={operationalCategory}
-                  onChange={(e) => {
-                    const nextCat = e.target.value as VehicleHygieneCategory;
-                    setOperationalCategory(nextCat);
-                    if (selectedChecklistVehicle && selectedChecklistVehicle.category !== nextCat) {
-                      onSelectChecklistVehicle?.(null);
-                    }
-                    setDailySubMenu('kendaraan-operasional');
-                  }}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/90 dark:border-slate-600 text-xs font-extrabold text-[#0D3B7A] dark:text-sky-300 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 shrink-0"
-                >
-                  <option value="Mobil">Mobil</option>
-                  <option value="Motor">Motor</option>
-                  <option value="Ambulance">Ambulance</option>
-                </select>
-              </div>
-
-              {/* Tab 2: Checklist Kebersihan Kendaraan Operasional + Category Dropdown */}
-              <div
-                className={`rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2 border transition-all ${
-                  activeChecklistIsHygiene
-                    ? 'bg-gradient-to-r from-[#00A859]/12 via-[#1D63B8]/10 to-[#0D3B7A]/10 border-[#00A859]/45 shadow-sm'
-                    : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/70'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setDailySubMenu('kebersihan-operasional')}
-                  className={`flex-1 text-left px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all ${
-                    activeChecklistIsHygiene
-                      ? 'bg-gradient-to-r from-[#00A859] to-[#059669] text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-700/70'
-                  }`}
-                >
-                  Checklist Kebersihan Kendaraan Operasional
-                </button>
-                <select
-                  aria-label="Kategori Checklist Kebersihan Kendaraan Operasional"
-                  value={hygieneCategory}
-                  onChange={(e) => {
-                    const nextCat = e.target.value as VehicleHygieneCategory;
-                    setHygieneCategory(nextCat);
-                    if (selectedChecklistVehicle && selectedChecklistVehicle.category !== nextCat) {
-                      onSelectChecklistVehicle?.(null);
-                    }
-                    setDailySubMenu('kebersihan-operasional');
-                  }}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/90 dark:border-slate-600 text-xs font-extrabold text-[#00A859] dark:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-[#00A859]/40 shrink-0"
-                >
-                  <option value="Mobil">Mobil</option>
-                  <option value="Motor">Motor</option>
-                  <option value="Ambulance">Ambulance</option>
-                </select>
               </div>
             </div>
           </div>
@@ -2079,7 +2168,7 @@ export function DashboardModule({
               <FleetOperationalChecklistPanel
                 token={token}
                 userName={userName}
-                mode={operationalCategory === 'Ambulance' ? 'ambulance' : 'operational'}
+                mode="operational"
                 controlledCategory={operationalCategory}
                 onCategoryChange={setOperationalCategory}
                 selectedPlateNumber={
@@ -2087,6 +2176,7 @@ export function DashboardModule({
                     ? selectedChecklistVehicle.plateNumber
                     : undefined
                 }
+                onPlateChange={setActiveCardPlate}
                 controlledDate={exportPdfDate}
                 onDateChange={setExportPdfDate}
                 controlledShift={overviewShift}
@@ -2107,8 +2197,11 @@ export function DashboardModule({
                     ? selectedChecklistVehicle.plateNumber
                     : undefined
                 }
+                onPlateChange={setActiveCardPlate}
                 controlledDate={exportPdfDate}
                 onDateChange={setExportPdfDate}
+                controlledShift={overviewShift}
+                onShiftChange={setOverviewShift}
                 readOnlyMode={activeChecklistMode === 'view'}
                 onSaved={onRefreshDashboard}
               />
@@ -3264,51 +3357,11 @@ export function DashboardModule({
 
       {/* ==================== DEFAULT OVERVIEW: TATA LETAK BARIS PER BARIS MAYAPADA (PUTIH-HIJAU-BIRU GLASS) ==================== */}
       {subMenu === 'dashboard' && (() => {
-        const compliance = operationalChecklistMonitor.fleetComplianceSummary ?? {
-          servis: {
-            kind: 'Servis' as const,
-            title: 'Servis Kendaraan',
-            vehicleLabel: '',
-            plateNumber: '',
-            dueDate: '',
-            daysRemaining: 999,
-            statusLabel: 'Belum Ada Jadwal',
-            targetMenu: 'vehicle-maintenance' as const,
-          },
-          kir: {
-            kind: 'KIR' as const,
-            title: 'Uji KIR',
-            vehicleLabel: '',
-            plateNumber: '',
-            dueDate: '',
-            daysRemaining: 999,
-            statusLabel: 'Belum Ada Jadwal',
-            targetMenu: 'vehicle-tax' as const,
-          },
-          pajak: {
-            kind: 'Pajak' as const,
-            title: 'Pajak Kendaraan',
-            vehicleLabel: '',
-            plateNumber: '',
-            dueDate: '',
-            daysRemaining: 999,
-            statusLabel: 'Belum Ada Jadwal',
-            targetMenu: 'vehicle-tax' as const,
-          },
-        };
-
-        const fleetDaily = operationalChecklistMonitor.fleetDailyStatus;
-
         const showFacilityTourCard = visiblePanels.some((p) => p.id === 'dashboard-facility-tour');
         const showWorkProgramCard = visiblePanels.some((p) => p.id === 'dashboard-work-program');
         const showRiskCard = visiblePanels.some((p) => p.id === 'dashboard-risk-register');
-        const showChecklistCard = visiblePanels.some((p) => p.id === 'dashboard-operational-checklist');
         const showMeetingRoomCard = visiblePanels.some((p) => p.id === 'dashboard-meeting-room');
         const showBudgetCard = visiblePanels.some((p) => p.id === 'dashboard-budget-monitoring');
-        const showWarningListCard =
-          roleCode === 'SUPER_ADMIN' ||
-          !(permissions ?? []).some((p) => p.moduleKey === 'dashboard-warning-list') ||
-          hasModulePermission(roleCode, permissions ?? [], 'dashboard-warning-list', 'view');
 
         const physicalOverviewRooms = meetingRooms.rooms.filter((r) => r.id !== 'mr-waiting');
         const totalRoomCount = physicalOverviewRooms.length || 4;
@@ -3319,272 +3372,123 @@ export function DashboardModule({
         ).length;
         const availableRoomCount = Math.max(0, totalRoomCount - usedRoomCount);
 
-        const pencucianTile = compliance.pencucian ?? {
-          kind: 'Pencucian' as const,
-          title: 'Pencucian',
-          vehicleLabel: '',
-          plateNumber: '',
-          dueDate: '',
-          daysRemaining: 999,
-          scheduledCount: 0,
-          statusLabel: 'Rutin',
-          targetMenu: 'vehicle-maintenance' as const,
-        };
-        const gpsTile = compliance.gps ?? {
-          kind: 'GPS' as const,
-          title: 'GPS',
-          vehicleLabel: '',
-          plateNumber: '',
-          dueDate: '',
-          daysRemaining: 999,
-          scheduledCount: 0,
-          statusLabel: 'Aktif',
-          targetMenu: 'vehicle-tax' as const,
-        };
+        const allNotifications = operationalChecklistMonitor.operasionalKendaraanNotifications ?? [];
+        const nextMonthLabel = formatIndonesianMonthYear(workPrograms.nextMonth);
 
-        const formatDdMmYy = (iso: string | null | undefined): string => {
-          if (!iso) return '-';
+        const formatDdMmYyCard = (iso: string | undefined): string => {
+          if (!iso) return '';
           const parts = iso.slice(0, 10).split('-');
           return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
         };
 
-        const complianceTiles = [
-          {
-            key: 'servis',
-            title: 'Servis',
-            tile: compliance.servis,
-            targetMenu: 'vehicle-maintenance' as const,
-            icon: Wrench,
-            iconCls: 'bg-[#0077B6]/15 text-[#0077B6] dark:text-sky-300',
-          },
-          {
-            key: 'pencucian',
-            title: 'Pencucian',
-            tile: pencucianTile,
-            targetMenu: 'vehicle-maintenance' as const,
-            icon: Droplets,
-            iconCls: 'bg-[#0EA5E9]/15 text-[#0284C7] dark:text-sky-300',
-          },
-          {
-            key: 'kir',
-            title: 'Uji KIR',
-            tile: compliance.kir,
-            targetMenu: 'vehicle-tax' as const,
-            icon: ClipboardCheck,
-            iconCls: 'bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300',
-          },
-          {
-            key: 'pajak',
-            title: 'Pajak',
-            tile: compliance.pajak,
-            targetMenu: 'vehicle-tax' as const,
-            icon: Receipt,
-            iconCls: 'bg-[#0077B6]/12 text-[#0077B6] dark:text-sky-300',
-          },
-          {
-            key: 'gps',
-            title: 'GPS',
-            tile: gpsTile,
-            targetMenu: 'vehicle-tax' as const,
-            icon: Navigation,
-            iconCls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
-          },
-          {
-            key: 'sim',
-            title: 'SIM',
-            tile: gpsTile,
-            targetMenu: 'driver-sim' as const,
-            icon: CreditCard,
-            iconCls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
-          },
-        ] as const;
-
-        const nextMonthLabel = formatIndonesianMonthYear(workPrograms.nextMonth);
+        const renderCategoryIcon = (cat: OperasionalKendaraanCategory) => {
+          switch (cat) {
+            case 'Checklist':
+              return <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />;
+            case 'Servis':
+              return <Wrench className="w-3.5 h-3.5 shrink-0" />;
+            case 'Pencucian':
+              return <Droplets className="w-3.5 h-3.5 shrink-0" />;
+            case 'Pajak':
+              return <Receipt className="w-3.5 h-3.5 shrink-0" />;
+            case 'Uji KIR':
+              return <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />;
+            case 'GPS':
+              return <Navigation className="w-3.5 h-3.5 shrink-0" />;
+            case 'SIM':
+              return <CreditCard className="w-3.5 h-3.5 shrink-0" />;
+          }
+        };
 
         return (
           <div className="space-y-5">
-            {/* ==================== TOP FULL-WIDTH: KARTU RAPOR KENDARAAN (6 KOLOM KOMPAK) ==================== */}
-            <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3.5 border border-white/90 dark:border-sky-400/20">
-              <div className="flex items-center gap-3">
+            {/* ==================== TOP FULL-WIDTH: KARTU OPERASIONAL KENDARAAN (GABUNGAN RAPOR & CHECKLIST MONITORING) ==================== */}
+            <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3 border border-white/90 dark:border-sky-400/20">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-xl glass-ocean-header flex items-center justify-center shrink-0 text-white shadow-sm">
                   <Car className="w-4 h-4" />
                 </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    Rapor Kendaraan
-                  </h2>
-                </div>
+                <h2 className="text-sm sm:text-base font-bold text-[#0D3B7A] dark:text-white truncate">
+                  Operasional Kendaraan
+                </h2>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 items-stretch">
-                {complianceTiles.map(({ key, title, tile, targetMenu, icon: TileIcon, iconCls }) => {
-                  const scheduledCount = tile.scheduledCount ?? (tile.plateNumber || tile.dueDate ? 1 : 0);
-                  const hasSchedule = scheduledCount > 0 && Boolean(tile.plateNumber || tile.dueDate);
-                  const isOverdue = hasSchedule && (tile.daysRemaining < 0 || tile.statusLabel === 'Overdue' || tile.statusLabel === 'Terlambat');
-
-                  let badgeLabel = 'Kosong';
-                  let badgeCls = 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300';
-                  let line1 = 'Belum ada jadwal';
-                  let line2 = 'Semua unit aman';
-                  let hasActiveData = hasSchedule;
-
-                  if (key === 'pencucian') {
-                    badgeLabel = !hasSchedule ? 'Rutin' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
-                    badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
-                    line1 = hasSchedule
-                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Jadwal pencucian mingguan'
-                      : 'Jadwal pencucian mingguan';
-                    line2 = hasSchedule && tile.dueDate ? formatIdShortDate(tile.dueDate) : 'Jadwal pencucian rutin';
-                    hasActiveData = true;
-                  } else if (key === 'gps') {
-                    badgeLabel = !hasSchedule ? 'Aktif' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
-                    badgeCls = isOverdue ? 'bg-[#FF0000]/15 text-[#FF0000]' : 'bg-[#00A859]/15 text-[#00A859]';
-                    line1 = hasSchedule
-                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Perpanjangan Aktif'
-                      : 'Perpanjangan Aktif';
-                    line2 = formatDdMmYy(tile.dueDate || getLocalIsoDate(nowTick));
-                    hasActiveData = true;
-                  } else if (key === 'sim') {
-                    const simList = compliance.simRenewalAlerts ?? [];
-                    const nearestSim = simList[0];
-                    const hasExpiredSim = simList.some((s) => s.daysRemaining < 0 || s.statusLabel === 'Tidak Aktif');
-                    badgeLabel = simList.length === 0 ? 'Aktif' : hasExpiredSim ? 'Expired' : `${simList.length} Perlu`;
-                    badgeCls = simList.length === 0
-                      ? 'bg-[#00A859]/15 text-[#00A859]'
-                      : hasExpiredSim
-                        ? 'bg-[#FF0000]/15 text-[#FF0000]'
-                        : 'bg-amber-500/20 text-amber-700 dark:text-amber-300';
-                    line1 = nearestSim
-                      ? `${nearestSim.driverName} · ${nearestSim.simType}`
-                      : 'Semua SIM aktif';
-                    line2 = nearestSim
-                      ? `s/d ${formatDdMmYy(nearestSim.expiryDate)}`
-                      : 'Monitoring H-90';
-                    hasActiveData = true;
-                  } else {
-                    badgeLabel = !hasSchedule ? 'Kosong' : isOverdue ? 'Terlambat' : `${scheduledCount} Jadwal`;
-                    badgeCls = !hasSchedule
-                      ? 'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300'
-                      : isOverdue
-                        ? 'bg-[#FF0000]/15 text-[#FF0000]'
-                        : 'bg-[#00A859]/15 text-[#00A859]';
-                    line1 = hasSchedule
-                      ? [tile.vehicleLabel, tile.plateNumber].filter(Boolean).join(' ') || 'Terjadwal'
-                      : 'Belum ada jadwal';
-                    line2 = hasSchedule && tile.dueDate ? formatIdShortDate(tile.dueDate) : 'Semua unit aman';
-                  }
-
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => onNavigate(targetMenu)}
-                      className="text-left rounded-[12px] glass-sunken p-3 border border-white/80 dark:border-slate-700/60 hover:brightness-[1.03] transition-all flex items-start gap-2.5 h-full min-w-0 cursor-pointer"
-                    >
-                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${iconCls}`}>
-                        <TileIcon className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                            {title}
-                          </span>
-                          <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${badgeCls}`}>
-                            {badgeLabel}
-                          </span>
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div
-                            className={`text-xs font-semibold truncate line-clamp-1 ${
-                              hasActiveData ? 'text-[#0077B6] dark:text-sky-300' : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                            title={line1}
-                          >
-                            {line1}
-                          </div>
-                          <div
-                            className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate line-clamp-1"
-                            title={line2}
-                          >
-                            {line2}
-                          </div>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {(compliance.simRenewalAlerts ?? []).length > 0 && (
-                <div className="rounded-[12px] glass-sunken p-3 border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/25 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
-                      <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                      <span>Notifikasi Perpanjangan SIM Driver (≤ 90 Hari)</span>
+              {/* Daftar Notifikasi Aktif (Grid Kompak, Tanpa Badge) */}
+              {allNotifications.length === 0 ? (
+                <div className="rounded-xl p-4 border border-emerald-500/30 bg-[#16A34A] text-white flex items-center gap-3">
+                  <CheckCircle2 className="w-5 h-5 shrink-0 text-white" />
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-white">
+                      Tidak ada pekerjaan tertunda
                     </div>
-                    <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300">
-                      {compliance.simRenewalAlerts!.length} Driver
-                    </span>
+                    <div className="text-[11px] text-white/90">
+                      Semua jadwal checklist, servis, pencucian, pajak, uji KIR, GPS, dan SIM dalam kondisi aman atau sudah selesai.
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-                    {compliance.simRenewalAlerts!.slice(0, 6).map((sim) => {
-                      const isExpired = sim.daysRemaining < 0 || sim.statusLabel === 'Tidak Aktif';
-                      return (
-                        <button
-                          key={sim.id}
-                          type="button"
-                          onClick={() => onNavigate('driver-sim')}
-                          className="text-left rounded-xl bg-white/85 dark:bg-slate-900/70 border border-amber-200/80 dark:border-amber-800/50 px-3 py-2 hover:brightness-[0.98] transition-all flex items-center justify-between gap-2 min-w-0 cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                              {sim.driverName} · {sim.simType}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-0.5">
+                  {allNotifications.map((item) => {
+                    const isDueNow =
+                      item.category === 'Checklist' ||
+                      item.severity === 'critical' ||
+                      item.daysRemaining === undefined ||
+                      item.daysRemaining <= 0;
+                    const cardBgCls = isDueNow
+                      ? 'bg-[#EF4444] hover:bg-[#DC2626] border-[#DC2626] text-white'
+                      : 'bg-[#16A34A] hover:bg-[#15803D] border-[#15803D] text-white';
+                    const formattedDate = formatDdMmYyCard(item.dueDate);
+                    const metaText = (() => {
+                      if (item.category === 'Checklist') {
+                        return item.subtitle;
+                      }
+                      if (item.daysRemaining !== undefined) {
+                        const dayText =
+                          item.daysRemaining === 0
+                            ? 'Hari ini'
+                            : item.daysRemaining < 0
+                              ? `Terlambat ${Math.abs(item.daysRemaining)} hari`
+                              : `${item.daysRemaining} hari lagi`;
+                        return formattedDate ? `${formattedDate} · ${dayText}` : dayText;
+                      }
+                      return item.subtitle;
+                    })();
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          if (item.shiftKey) {
+                            setOverviewShift(item.shiftKey);
+                            setDailySubMenu('kendaraan-operasional');
+                            setOperationalCategory('Mobil');
+                            setChecklistCadence('Harian');
+                          }
+                          onNavigate(item.targetMenu);
+                        }}
+                        className={`text-left rounded-xl px-3 py-2.5 border shadow-sm hover:-translate-y-[1px] hover:shadow-md transition-all flex items-center justify-between gap-2 min-w-0 cursor-pointer ${cardBgCls}`}
+                      >
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0 mt-0.5 text-white">
+                            {renderCategoryIcon(item.category)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-bold text-white leading-snug truncate">
+                              {item.title}
                             </div>
-                            <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                              s/d {formatDdMmYy(sim.expiryDate)}
+                            <div className="text-[10px] font-mono text-white/95 truncate mt-0.5">
+                              {metaText}
                             </div>
                           </div>
-                          <span
-                            className={`text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
-                              isExpired ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300'
-                            }`}
-                          >
-                            {isExpired ? 'Tidak Aktif' : `Perpanjangan · H-${sim.daysRemaining}`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        <ChevronRight className="w-3.5 h-3.5 text-white/85 shrink-0" />
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </section>
-
-            {/* ==================== BARIS 1: OPERATIONAL CHECKLIST MONITORING (3 Pill Status Shift Sejajar di Bawah) ==================== */}
-            {showChecklistCard && (
-              <TransportationChecklistMonitorCard
-                variant="dashboard"
-                fleetDaily={fleetDaily}
-                selectedShift={overviewShift}
-                onSelectShift={(nextShift) => {
-                  const activeShiftNow = getCurrentTransportationShift();
-                  if (nextShift !== activeShiftNow) return;
-                  setOverviewShift(nextShift);
-                  setDailySubMenu('kendaraan-operasional');
-                  setOperationalCategory('Mobil');
-                  setChecklistCadence('Harian');
-                  if (selectedChecklistVehicle && selectedChecklistVehicle.category !== 'Mobil') {
-                    onSelectChecklistVehicle?.(null);
-                  }
-                  onNavigate('dashboard-operational-checklist');
-                }}
-                onOpenChecklist={() => {
-                  setDailySubMenu('kendaraan-operasional');
-                  setOperationalCategory('Mobil');
-                  setChecklistCadence('Harian');
-                  onNavigate('dashboard-operational-checklist');
-                }}
-              />
-            )}
 
             {/* ==================== BARIS 2: FACILITY TOUR MONITORING (KIRI) | MONTHLY WORK PROGRAM (KANAN) ==================== */}
             {(showFacilityTourCard || showWorkProgramCard) && (
@@ -4081,103 +3985,6 @@ export function DashboardModule({
                 )}
               </div>
             )}
-
-            {/* ==================== BARIS 4: KARTU WARNING LIST (NOTIFIKASI PEKERJAAN BELUM TERLAKSANA / TIDAK SESUAI) ==================== */}
-            {showWarningListCard && (() => {
-              const warningItems = data.warningList ?? [];
-              return (
-                <section
-                  data-testid="dashboard-warning-list-card"
-                  className={`glass-raised rounded-2xl p-5 space-y-4 border ${
-                    warningItems.length > 0
-                      ? 'border-rose-300/75 dark:border-rose-500/35'
-                      : 'border-white/90 dark:border-sky-400/20'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 border backdrop-blur-md bg-gradient-to-br from-amber-400/20 to-rose-500/20 text-[#DC2626] dark:text-rose-300 border-rose-400/30">
-                        <AlertTriangle className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white tracking-tight">
-                          Warning List
-                        </h3>
-                        <span
-                          className={`inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-bold font-mono border ${
-                            warningItems.length > 0
-                              ? 'bg-rose-500/15 text-[#DC2626] dark:text-rose-300 border-rose-400/30'
-                              : 'bg-emerald-500/15 text-[#00A859] dark:text-emerald-300 border-emerald-400/30'
-                          }`}
-                        >
-                          {warningItems.length} Notifikasi Aktif
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {warningItems.length === 0 ? (
-                    <div className="min-h-[110px] rounded-[22px] glass-sunken border border-white/75 dark:border-slate-700/60 flex items-center justify-center px-4 text-center">
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Belum ada peringatan aktif — seluruh pekerjaan operasional &amp; formulir logbook telah sesuai atau diselesaikan.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                      {warningItems.map((warn) => {
-                        const isCritical = warn.severity === 'critical';
-                        return (
-                          <button
-                            key={warn.id}
-                            type="button"
-                            onClick={() => onNavigate(warn.targetMenu)}
-                            className={`w-full text-left rounded-[22px] p-4 border transition-all hover:brightness-[1.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer ${
-                              isCritical
-                                ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-300/75 dark:border-rose-700/50'
-                                : 'bg-amber-50/80 dark:bg-amber-950/25 border-amber-300/75 dark:border-amber-700/50'
-                            }`}
-                          >
-                            <div className="min-w-0 flex items-start gap-3">
-                              <AlertTriangle
-                                className={`w-4 h-4 mt-0.5 shrink-0 ${
-                                  isCritical ? 'text-[#DC2626] dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'
-                                }`}
-                              />
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
-                                      isCritical
-                                        ? 'bg-rose-600 text-white'
-                                        : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                                    }`}
-                                  >
-                                    {warn.ruleLabel}
-                                  </span>
-                                  <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-white/85 dark:bg-slate-900/70 text-[#0D3B7A] dark:text-sky-300 border border-slate-200/80 dark:border-slate-700">
-                                    {warn.category}
-                                  </span>
-                                </div>
-                                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                                  {warn.title}
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                                  {warn.detail}
-                                </div>
-                              </div>
-                            </div>
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0077B6] dark:text-sky-300 whitespace-nowrap shrink-0">
-                              Tindak Lanjuti
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              );
-            })()}
           </div>
         );
       })()}

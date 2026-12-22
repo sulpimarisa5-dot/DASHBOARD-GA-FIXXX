@@ -120,6 +120,7 @@ function getActorFromToken(db: LocalErpDatabase, token?: string | null): ErpUser
   if (token.includes('security')) return db.users.find((u) => u.pinProfileKey === 'security') ?? null;
   if (token.includes('linen')) return db.users.find((u) => u.pinProfileKey === 'linen') ?? null;
   if (token.includes('cleaning')) return db.users.find((u) => u.pinProfileKey === 'cleaning') ?? null;
+  if (token.includes('all-input')) return db.users.find((u) => u.pinProfileKey === 'all_input') ?? null;
   return db.users[0] ?? null;
 }
 
@@ -192,7 +193,7 @@ export const erpApi = {
     if (!resolved) {
       return Promise.reject(
         new ErpApiError(
-          'PIN 4-digit tidak sesuai. Gunakan 1111 (Security), 2222 (Linen), 3333 (Cleaning Service), atau 6666 (Admin GA).',
+          'PIN 4-digit tidak sesuai. Gunakan 0000 (User Semua Bagian), 1111 (Security), 2222 (Linen), 3333 (Cleaning Service), atau 6666 (Admin GA).',
           401,
         ),
       );
@@ -1984,7 +1985,11 @@ export const erpApi = {
     const db = loadLocalErpDb();
     const id = uid('usr');
     const role = db.roles.find((r) => r.id === body.roleId || r.code === body.roleCode) ?? db.roles[2];
-    const dept = db.departments.find((d) => d.id === body.departmentId);
+    const requestedBagian = String(body.departmentName || body.bagian || '').trim();
+    const dept = db.departments.find(
+      (d) => d.id === body.departmentId || (requestedBagian && d.name.toLowerCase() === requestedBagian.toLowerCase()),
+    );
+    const savedBagian = requestedBagian || dept?.name || null;
     db.users.push({
       id,
       name: String(body.name || 'User Baru'),
@@ -1994,8 +1999,8 @@ export const erpApi = {
       roleCode: role.code,
       roleName: role.name,
       departmentId: dept?.id ?? null,
-      departmentName: dept?.name ?? null,
-      divisionScope: String(body.divisionScope || dept?.name || 'Semua Bagian'),
+      departmentName: savedBagian,
+      divisionScope: String(body.divisionScope || savedBagian || 'Semua Bagian'),
       subDivisionScope: String(body.subDivisionScope || 'Seluruh Sub-Bagian'),
       status: 'Aktif',
       createdAt: new Date().toISOString(),
@@ -2396,6 +2401,8 @@ export const erpApi = {
       driverParaf?: string;
       staffGaName?: string;
       staffGaSignatureData?: string;
+      igdParaf?: string;
+      igdSignatureData?: string;
       picName?: string;
       notes?: string;
     },
@@ -2421,6 +2428,8 @@ export const erpApi = {
       driverParaf: body.driverParaf,
       staffGaName: body.staffGaName,
       staffGaSignatureData: body.staffGaSignatureData,
+      igdParaf: body.igdParaf,
+      igdSignatureData: body.igdSignatureData,
       picName: body.picName ?? '',
       notes: body.notes,
       updatedAt: new Date().toISOString(),
@@ -2460,10 +2469,12 @@ export const erpApi = {
       staffGaParaf?: string;
       staffGaSignatureData?: string;
       igdParaf?: string;
+      igdSignatureData?: string;
       picName?: string;
       signatureData?: string;
       odometer?: number;
       notes?: string;
+      generalNotes?: string;
       photoAttachments?: Array<{ attachmentId: string; fileName: string }>;
     },
   ) => {
@@ -2490,10 +2501,12 @@ export const erpApi = {
       staffGaParaf: body.staffGaParaf ?? '',
       staffGaSignatureData: body.staffGaSignatureData,
       igdParaf: body.igdParaf ?? '',
+      igdSignatureData: body.igdSignatureData,
       picName: body.picName ?? '',
       signatureData: body.signatureData ?? '',
       odometer: cleanOdo,
       notes: body.notes ?? '',
+      generalNotes: body.generalNotes ?? '',
       photoAttachments: body.photoAttachments,
       updatedAt: new Date().toISOString(),
     };

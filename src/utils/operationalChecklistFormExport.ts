@@ -1,0 +1,1557 @@
+import ExcelJS from 'exceljs';
+import jsPDF from 'jspdf';
+import autoTable, { type RowInput, type CellDef } from 'jspdf-autotable';
+import type { FleetOperationalLogRecord, VehicleHygieneCategory } from '../types/erp';
+import {
+  FLEET_HYGIENE_UNITS,
+  getOperationalTemplateSections,
+  isAssetAvailabilitySection,
+  type FleetUnitMeta,
+} from './vehicleHygieneTemplates';
+
+export const FORM_DOC_CODE = 'FRM/MHKN/GA/012-01';
+export const FORM_TITLE = 'CEKLIS KENDARAAN MOBIL OPERASIONAL MAYAPADA HOSPITAL KUNINGAN';
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const SHIFTS = ['P', 'S', 'M'] as const;
+type ShiftKey = (typeof SHIFTS)[number];
+
+export interface FormRowDefinition {
+  type: 'section' | 'item' | 'parent' | 'subitem';
+  no?: string;
+  label: string;
+  sectionKind?: 'asset' | 'func';
+  /** Primary & fallback item keys across Mobil, Ambulance, Motor templates */
+  keys?: string[];
+  /** If true, merge P/S/M into 1 daily cell (e.g. Kartu RFID) */
+  mergeDaily?: boolean;
+}
+
+export const OPERATIONAL_FORM_ROWS: FormRowDefinition[] = [
+  // SEKSI 1: KETERSEDIAAN ASSET (A / TA)
+  { type: 'section', label: 'KETERSEDIAAN ASSET', sectionKind: 'asset' },
+  { type: 'item', no: '1', label: 'STNK', sectionKind: 'asset', keys: ['mbl-ops-1', 'amb-ops-1', 'mtr-ops-1'] },
+  { type: 'item', no: '2', label: 'Dompet Kunci', sectionKind: 'asset', keys: ['mbl-ops-2', 'amb-ops-2', 'mtr-ops-2'] },
+  { type: 'item', no: '3', label: 'Dongkrak', sectionKind: 'asset', keys: ['mbl-ops-3', 'amb-ops-3'] },
+  { type: 'item', no: '4', label: 'Jumper', sectionKind: 'asset', keys: ['mbl-ops-4', 'amb-ops-4'] },
+  { type: 'item', no: '5', label: 'Ban Serep', sectionKind: 'asset', keys: ['mbl-ops-5', 'amb-ops-5'] },
+  { type: 'item', no: '6', label: 'Kartu parkir', sectionKind: 'asset', keys: ['mbl-ops-6', 'amb-ops-7', 'mtr-ops-3'] },
+  { type: 'item', no: '7', label: 'E-money', sectionKind: 'asset', keys: ['mbl-ops-7', 'amb-ops-8', 'mtr-ops-4'] },
+  { type: 'item', no: '8', label: 'Kunci Roda', sectionKind: 'asset', keys: ['mbl-ops-8', 'amb-ops-9'] },
+  { type: 'item', no: '9', label: 'Buku service', sectionKind: 'asset', keys: ['mbl-ops-9', 'amb-ops-10'] },
+  { type: 'item', no: '10', label: 'Payung', sectionKind: 'asset', keys: ['mbl-ops-10'] },
+  {
+    type: 'item',
+    no: '11',
+    label: 'Karpet Lengkap (Depan, Tengah, Belakang)',
+    sectionKind: 'asset',
+    keys: ['mbl-ops-11-dpn', 'mbl-ops-11-tgh', 'mbl-ops-11-blk'],
+  },
+  {
+    type: 'item',
+    no: '12',
+    label: 'Kartu RFID',
+    sectionKind: 'asset',
+    keys: ['mbl-ops-12', 'mtr-ops-5'],
+    mergeDaily: true,
+  },
+
+  // SEKSI 2: TES FUNGSI (B / TB)
+  { type: 'section', label: 'TES FUNGSI', sectionKind: 'func' },
+  { type: 'item', no: '13', label: 'Tes Fungsi Rem', sectionKind: 'func', keys: ['mbl-ops-13', 'amb-ops-11', 'mtr-ops-6'] },
+  { type: 'item', no: '14', label: 'Tes Fungsi Stir', sectionKind: 'func', keys: ['mbl-ops-14', 'amb-ops-12', 'mtr-ops-7'] },
+  { type: 'item', no: '15', label: 'Tes Fungsi Wiper', sectionKind: 'func', keys: ['mbl-ops-15', 'amb-ops-13'] },
+  { type: 'parent', no: '16', label: 'Tes Fungsi Lampu', sectionKind: 'func' },
+  { type: 'subitem', label: '- Besar', sectionKind: 'func', keys: ['mbl-ops-16-bsr', 'amb-ops-14-bsr', 'mtr-ops-9-juh'] },
+  { type: 'subitem', label: '- Kecil', sectionKind: 'func', keys: ['mbl-ops-16-kcl', 'amb-ops-14-kcl', 'mtr-ops-9-dkt'] },
+  { type: 'subitem', label: '- Sein', sectionKind: 'func', keys: ['mbl-ops-16-sein', 'amb-ops-14-sein', 'mtr-ops-9-sd', 'mtr-ops-9-sb'] },
+  { type: 'item', no: '17', label: 'Tes Fungsi AC', sectionKind: 'func', keys: ['mbl-ops-17', 'amb-ops-15'] },
+  { type: 'item', no: '18', label: 'Tes Fungsi Jendela', sectionKind: 'func', keys: ['mbl-ops-18', 'amb-ops-18'] },
+  { type: 'item', no: '19', label: 'Tes Fungsi Pintu', sectionKind: 'func', keys: ['mbl-ops-19', 'amb-ops-19'] },
+  { type: 'item', no: '20', label: 'Tes Fungsi Seatbelth', sectionKind: 'func', keys: ['mbl-ops-20'] },
+  { type: 'item', no: '21', label: 'Tes Fungsi Spion', sectionKind: 'func', keys: ['mbl-ops-21', 'amb-ops-20', 'mtr-ops-10'] },
+  { type: 'item', no: '22', label: 'Tes Fungsi Remote Mobil', sectionKind: 'func', keys: ['mbl-ops-22', 'amb-ops-21'] },
+  { type: 'item', no: '23', label: 'Tes Fungsi Alarm Mundur', sectionKind: 'func', keys: ['mbl-ops-23'] },
+
+  // SEKSI 3: PENGECEKAN (B / TB)
+  { type: 'section', label: 'PENGECEKAN', sectionKind: 'func' },
+  { type: 'parent', no: '24', label: 'Seluruh Bodi Mobil', sectionKind: 'func' },
+  { type: 'subitem', label: 'Bagian Depan', sectionKind: 'func', keys: ['mbl-ops-24-dpn', 'amb-ops-22-dpn', 'mtr-ops-11-dpn'] },
+  { type: 'subitem', label: 'Bagian Sisi Kiri', sectionKind: 'func', keys: ['mbl-ops-24-kr', 'amb-ops-22-kr', 'mtr-ops-11-kr'] },
+  { type: 'subitem', label: 'Bagian Sisi Kanan', sectionKind: 'func', keys: ['mbl-ops-24-kn', 'amb-ops-22-kn', 'mtr-ops-11-kn'] },
+  { type: 'subitem', label: 'Bagian Belakang', sectionKind: 'func', keys: ['mbl-ops-24-blk', 'amb-ops-22-blk', 'mtr-ops-11-blk'] },
+  { type: 'subitem', label: 'Bagian Atas', sectionKind: 'func', keys: ['mbl-ops-24-ats', 'amb-ops-22-ats', 'mtr-ops-11-ats'] },
+  { type: 'item', no: '25', label: 'Oli Mesin', sectionKind: 'func', keys: ['mbl-ops-25', 'amb-ops-23', 'mtr-ops-12'] },
+  { type: 'item', no: '26', label: 'Oli Rem', sectionKind: 'func', keys: ['mbl-ops-26', 'amb-ops-24', 'mtr-ops-13'] },
+  { type: 'item', no: '27', label: 'Kopling', sectionKind: 'func', keys: ['mbl-ops-27', 'amb-ops-25'] },
+  { type: 'item', no: '28', label: 'Indikator Radiator', sectionKind: 'func', keys: ['mbl-ops-28', 'amb-ops-26', 'mtr-ops-14'] },
+  { type: 'item', no: '29', label: 'Indikator Aki', sectionKind: 'func', keys: ['mbl-ops-29', 'amb-ops-27', 'mtr-ops-15'] },
+  { type: 'item', no: '30', label: 'Karburator', sectionKind: 'func', keys: ['mbl-ops-30', 'amb-ops-28'] },
+  { type: 'item', no: '31', label: 'Tali Kipas/ Fan Belt', sectionKind: 'func', keys: ['mbl-ops-31', 'amb-ops-29'] },
+  { type: 'item', no: '32', label: 'Air Wiper', sectionKind: 'func', keys: ['mbl-ops-32'] },
+  { type: 'item', no: '33', label: 'Kampas Rem', sectionKind: 'func', keys: ['mbl-ops-33'] },
+  { type: 'parent', no: '34', label: 'Tekanan Angin ban', sectionKind: 'func' },
+  { type: 'subitem', label: '- Depan Kiri', sectionKind: 'func', keys: ['mbl-ops-34-dkr', 'amb-ops-30-dkr', 'mtr-ops-18-dpn'] },
+  { type: 'subitem', label: '- Depan Kanan', sectionKind: 'func', keys: ['mbl-ops-34-dkn', 'amb-ops-30-dkn'] },
+  { type: 'subitem', label: '- Belakang Kiri', sectionKind: 'func', keys: ['mbl-ops-34-bkr', 'amb-ops-30-bkr', 'mtr-ops-18-blk'] },
+  { type: 'subitem', label: '- Belakang Kanan', sectionKind: 'func', keys: ['mbl-ops-34-bkn', 'amb-ops-30-bkn'] },
+  { type: 'subitem', label: '- Ban Serep', sectionKind: 'func', keys: ['mbl-ops-34-srp', 'amb-ops-30-srp'] },
+];
+
+export function getAllOperationalUnits(): FleetUnitMeta[] {
+  const orderedCategories: VehicleHygieneCategory[] = ['Mobil', 'Ambulance', 'Motor'];
+  const units: FleetUnitMeta[] = [];
+  for (const cat of orderedCategories) {
+    for (const u of FLEET_HYGIENE_UNITS[cat] ?? []) {
+      units.push(u);
+    }
+  }
+  return units;
+}
+
+function getMonthParts(monthIso: string): { year: number; monthIndex: number; monthName: string; daysInMonth: number } {
+  const clean = (monthIso || '').trim();
+  const match = clean.match(/^(\d{4})-(\d{2})/);
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const monthNum = match ? Math.min(12, Math.max(1, Number(match[2]))) : now.getMonth() + 1;
+  const monthIndex = monthNum - 1;
+  const daysInMonth = new Date(year, monthNum, 0).getDate();
+  return {
+    year,
+    monthIndex,
+    monthName: MONTH_NAMES_ID[monthIndex] ?? 'Desember',
+    daysInMonth,
+  };
+}
+
+function toInitials(name: string | undefined): string {
+  const clean = (name || '').trim();
+  if (!clean) return '';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 3).toUpperCase();
+  return parts
+    .slice(0, 3)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+function formatFilenameSegment(raw: string): string {
+  return raw.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+function sanitizeSheetName(raw: string, usedNames: Set<string>): string {
+  const cleaned = raw.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 28) || 'Unit';
+  let candidate = cleaned;
+  let counter = 2;
+  while (usedNames.has(candidate.toUpperCase())) {
+    candidate = `${cleaned.slice(0, 25)}_${counter}`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toUpperCase());
+  return candidate;
+}
+
+function buildLogLookup(logs: FleetOperationalLogRecord[], plateNumber: string, monthIso: string) {
+  const normPlate = plateNumber.trim().toUpperCase();
+  const byDayShift = new Map<string, FleetOperationalLogRecord>();
+  for (const log of logs) {
+    if (!log.logDate.startsWith(monthIso)) continue;
+    if (log.plateNumber.trim().toUpperCase() !== normPlate) continue;
+    const dayNum = Number(log.logDate.slice(8, 10));
+    if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > 31) continue;
+    byDayShift.set(`${dayNum}-${log.shift}`, log);
+  }
+  return byDayShift;
+}
+
+function resolveStatusCode(
+  log: FleetOperationalLogRecord | undefined,
+  keys: string[] | undefined,
+  sectionKind: 'asset' | 'func' | undefined,
+): '' | 'A' | 'TA' | 'B' | 'TB' {
+  if (!log || !keys || keys.length === 0) return '';
+  const isAsset = sectionKind === 'asset';
+  const matched = log.items.filter((it) => keys.includes(it.key));
+  if (matched.length === 0) return '';
+
+  let hasPositive = false;
+  let hasNegative = false;
+  for (const item of matched) {
+    const st = item.status;
+    if (st === 'R' || st === 'T/A') {
+      hasNegative = true;
+    } else if (st === 'B' || (!st && item.checked)) {
+      hasPositive = true;
+    }
+  }
+
+  if (hasNegative) return isAsset ? 'TA' : 'TB';
+  if (hasPositive) return isAsset ? 'A' : 'B';
+  return '';
+}
+
+function resolveDailyMergedCode(
+  byDayShift: Map<string, FleetOperationalLogRecord>,
+  day: number,
+  keys: string[] | undefined,
+  sectionKind: 'asset' | 'func' | undefined,
+): '' | 'A' | 'TA' | 'B' | 'TB' {
+  const isAsset = sectionKind === 'asset';
+  let hasPositive = false;
+  let hasNegative = false;
+  for (const sh of SHIFTS) {
+    const code = resolveStatusCode(byDayShift.get(`${day}-${sh}`), keys, sectionKind);
+    if (code === 'TA' || code === 'TB') hasNegative = true;
+    else if (code === 'A' || code === 'B') hasPositive = true;
+  }
+  if (hasNegative) return isAsset ? 'TA' : 'TB';
+  if (hasPositive) return isAsset ? 'A' : 'B';
+  return '';
+}
+
+function isAlertCode(code: string): boolean {
+  return code === 'TB' || code === 'TA';
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const THIN_BLACK_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FF000000' } },
+  left: { style: 'thin', color: { argb: 'FF000000' } },
+  bottom: { style: 'thin', color: { argb: 'FF000000' } },
+  right: { style: 'thin', color: { argb: 'FF000000' } },
+};
+
+function solidFill(argb: string): ExcelJS.Fill {
+  return { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+}
+
+function getColumnLetter(colNum: number): string {
+  let n = colNum;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters;
+}
+
+function formatDdMmYySlash(iso: string): string {
+  const parts = (iso || '').slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
+}
+
+function buildDateRangeList(startIso: string, endIso: string): string[] {
+  let s = (startIso || '').slice(0, 10);
+  let e = (endIso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return [];
+  if (s > e) [s, e] = [e, s];
+  const [sy, sm, sd] = s.split('-').map(Number);
+  const [ey, em, ed] = e.split('-').map(Number);
+  const cur = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  const dates: string[] = [];
+  while (cur <= end && dates.length < 62) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    dates.push(`${y}-${m}-${d}`);
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dates;
+}
+
+function buildLogLookupByDate(logs: FleetOperationalLogRecord[], plateNumber: string) {
+  const normPlate = plateNumber.trim().toUpperCase();
+  const byDateShift = new Map<string, FleetOperationalLogRecord>();
+  for (const log of logs) {
+    if (log.plateNumber.trim().toUpperCase() !== normPlate) continue;
+    const iso = (log.logDate || '').slice(0, 10);
+    if (!iso) continue;
+    byDateShift.set(`${iso}-${log.shift}`, log);
+  }
+  return byDateShift;
+}
+
+function resolveDailyMergedCodeByDate(
+  byDateShift: Map<string, FleetOperationalLogRecord>,
+  dateIso: string,
+  keys: string[] | undefined,
+  sectionKind: 'asset' | 'func' | undefined,
+): '' | 'A' | 'TA' | 'B' | 'TB' {
+  const isAsset = sectionKind === 'asset';
+  let hasPositive = false;
+  let hasNegative = false;
+  for (const sh of SHIFTS) {
+    const code = resolveStatusCode(byDateShift.get(`${dateIso}-${sh}`), keys, sectionKind);
+    if (code === 'TA' || code === 'TB') hasNegative = true;
+    else if (code === 'A' || code === 'B') hasPositive = true;
+  }
+  if (hasNegative) return isAsset ? 'TA' : 'TB';
+  if (hasPositive) return isAsset ? 'A' : 'B';
+  return '';
+}
+
+export interface OperationalMonthlyExportOptions {
+  monthIso: string; // YYYY-MM
+  selectedPlate: string | 'ALL';
+  logs: FleetOperationalLogRecord[];
+  /** Optional inclusive date range (YYYY-MM-DD) for Excel export */
+  dateStart?: string;
+  dateEnd?: string;
+}
+
+function resolveTargetUnits(selectedPlate: string | 'ALL'): FleetUnitMeta[] {
+  const allUnits = getAllOperationalUnits();
+  if (selectedPlate === 'ALL') return allUnits;
+  const norm = selectedPlate.trim().toUpperCase();
+  const match = allUnits.find((u) => u.plateNumber.trim().toUpperCase() === norm);
+  return match ? [match] : [allUnits[0]];
+}
+
+function populateUnitWorksheet(
+  ws: ExcelJS.Worksheet,
+  unit: FleetUnitMeta,
+  monthIso: string,
+  logs: FleetOperationalLogRecord[],
+  customDateRange?: string[],
+): void {
+  const { year, monthName, daysInMonth } = getMonthParts(monthIso);
+  const dateColumns: string[] =
+    customDateRange && customDateRange.length > 0
+      ? customDateRange
+      : Array.from({ length: daysInMonth }, (_, idx) => {
+          const [yStr, mStr] = (monthIso || '').slice(0, 7).split('-');
+          const yNum = yStr || String(year);
+          const mNum = mStr || String(new Date().getMonth() + 1).padStart(2, '0');
+          return `${yNum}-${mNum}-${String(idx + 1).padStart(2, '0')}`;
+        });
+  const isCustomRange = Boolean(customDateRange && customDateRange.length > 0);
+  const multiMonthRange =
+    isCustomRange && new Set(dateColumns.map((d) => d.slice(0, 7))).size > 1;
+  const numDays = dateColumns.length;
+  const totalShiftCols = numDays * 3;
+  const lastColIdx = 3 + totalShiftCols; // Col A=1, B=2, C=3, days=4..lastColIdx
+  const lastColLetter = getColumnLetter(lastColIdx);
+  const byDateShift = buildLogLookupByDate(logs, unit.plateNumber);
+
+  // Column widths
+  ws.getColumn(1).width = 4.2; // NO
+  ws.getColumn(2).width = 33; // ITEM
+  ws.getColumn(3).width = 9.5; // Tanggal / Shift
+  for (let c = 4; c <= lastColIdx; c += 1) {
+    ws.getColumn(c).width = multiMonthRange ? 3.1 : 2.8;
+  }
+
+  // ==================== HEADER & METADATA (ROWS 1–6) ====================
+  const metaLeftEndCol = 2;
+  const titleStartCol = 4;
+  const titleEndCol = Math.max(titleStartCol, lastColIdx - 12);
+
+  // Subtle top padding row 1
+  ws.getRow(1).height = 8;
+
+  // Title box (Merged Rows 2–5, Shaded #F1F5F9)
+  ws.mergeCells(2, titleStartCol, 5, titleEndCol);
+  const titleCell = ws.getCell(2, titleStartCol);
+  titleCell.value = FORM_TITLE;
+  titleCell.font = { name: 'Calibri', size: 15, bold: true, color: { argb: 'FF0F172A' } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  titleCell.fill = solidFill('FFF1F5F9');
+  for (let r = 2; r <= 5; r += 1) {
+    for (let c = titleStartCol; c <= titleEndCol; c += 1) {
+      ws.getCell(r, c).border = THIN_BLACK_BORDER;
+      ws.getCell(r, c).fill = solidFill('FFF1F5F9');
+    }
+  }
+
+  // Document code box at top-right
+  if (titleEndCol < lastColIdx) {
+    ws.mergeCells(2, titleEndCol + 1, 3, lastColIdx);
+    const codeTopCell = ws.getCell(2, titleEndCol + 1);
+    codeTopCell.value = `NO. DOKUMEN\n${FORM_DOC_CODE}`;
+    codeTopCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
+    codeTopCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    codeTopCell.fill = solidFill('FFF1F5F9');
+    for (let r = 2; r <= 3; r += 1) {
+      for (let c = titleEndCol + 1; c <= lastColIdx; c += 1) {
+        ws.getCell(r, c).border = THIN_BLACK_BORDER;
+      }
+    }
+
+    ws.mergeCells(4, titleEndCol + 1, 5, lastColIdx);
+    const catCell = ws.getCell(4, titleEndCol + 1);
+    catCell.value = `KATEGORI: ${unit.category.toUpperCase()}`;
+    catCell.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF334155' } };
+    catCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    catCell.fill = solidFill('FFFFFFFF');
+    for (let r = 4; r <= 5; r += 1) {
+      for (let c = titleEndCol + 1; c <= lastColIdx; c += 1) {
+        ws.getCell(r, c).border = THIN_BLACK_BORDER;
+      }
+    }
+  }
+
+  const periodLabel = isCustomRange
+    ? `${formatDdMmYySlash(dateColumns[0])} - ${formatDdMmYySlash(dateColumns[dateColumns.length - 1])}`
+    : `${monthName.toUpperCase()} ${year}`;
+  const metaRows: Array<{ label: string; value: string; row: number }> = [
+    { row: 2, label: 'NOMOR POLISI', value: `: ${unit.plateNumber}` },
+    { row: 3, label: 'JENIS/MEREK', value: `: ${unit.brandModel}` },
+    { row: 4, label: isCustomRange ? 'PERIODE' : 'BULAN', value: `: ${periodLabel}` },
+    { row: 5, label: 'TAHUN PEMBUATAN', value: `: ${unit.year}` },
+  ];
+
+  for (const mr of metaRows) {
+    ws.getRow(mr.row).height = 17;
+    ws.mergeCells(mr.row, 1, mr.row, metaLeftEndCol);
+    const labelCell = ws.getCell(mr.row, 1);
+    labelCell.value = mr.label;
+    labelCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
+    labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+    const valCell = ws.getCell(mr.row, 3);
+    valCell.value = mr.value;
+    valCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
+    valCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false };
+  }
+
+  ws.getRow(6).height = 8;
+
+  // ==================== MATRIX COLUMN HEADERS (ROWS 7–8) ====================
+  ws.getRow(7).height = 18;
+  ws.getRow(8).height = 15;
+
+  ws.mergeCells(7, 1, 8, 1);
+  const noHdr = ws.getCell(7, 1);
+  noHdr.value = 'NO';
+  noHdr.font = { name: 'Calibri', size: 8.5, bold: true };
+  noHdr.alignment = { vertical: 'middle', horizontal: 'center' };
+  noHdr.fill = solidFill('FFE2E8F0');
+  ws.getCell(7, 1).border = THIN_BLACK_BORDER;
+  ws.getCell(8, 1).border = THIN_BLACK_BORDER;
+
+  ws.mergeCells(7, 2, 8, 2);
+  const itemHdr = ws.getCell(7, 2);
+  itemHdr.value = 'ITEM';
+  itemHdr.font = { name: 'Calibri', size: 8.5, bold: true };
+  itemHdr.alignment = { vertical: 'middle', horizontal: 'center' };
+  itemHdr.fill = solidFill('FFE2E8F0');
+  ws.getCell(7, 2).border = THIN_BLACK_BORDER;
+  ws.getCell(8, 2).border = THIN_BLACK_BORDER;
+
+  const tglHdr = ws.getCell(7, 3);
+  tglHdr.value = 'Tanggal';
+  tglHdr.font = { name: 'Calibri', size: 8, bold: true };
+  tglHdr.alignment = { vertical: 'middle', horizontal: 'center' };
+  tglHdr.fill = solidFill('FFDCFCE7');
+  tglHdr.border = THIN_BLACK_BORDER;
+
+  const shiftHdr = ws.getCell(8, 3);
+  shiftHdr.value = 'Shift';
+  shiftHdr.font = { name: 'Calibri', size: 8, bold: true };
+  shiftHdr.alignment = { vertical: 'middle', horizontal: 'center' };
+  shiftHdr.fill = solidFill('FFF1F5F9');
+  shiftHdr.border = THIN_BLACK_BORDER;
+
+  dateColumns.forEach((dateIso, dIdx) => {
+    const startCol = 4 + dIdx * 3;
+    const endCol = startCol + 2;
+    ws.mergeCells(7, startCol, 7, endCol);
+    const dayCell = ws.getCell(7, startCol);
+    dayCell.value = multiMonthRange
+      ? `${dateIso.slice(8, 10)}/${dateIso.slice(5, 7)}`
+      : Number(dateIso.slice(8, 10));
+    dayCell.font = { name: 'Calibri', size: multiMonthRange ? 7 : 8, bold: true, color: { argb: 'FF0F172A' } };
+    dayCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    dayCell.fill = solidFill('FFDCFCE7');
+    for (let c = startCol; c <= endCol; c += 1) {
+      ws.getCell(7, c).border = THIN_BLACK_BORDER;
+      ws.getCell(7, c).fill = solidFill('FFDCFCE7');
+    }
+
+    SHIFTS.forEach((sh, sIdx) => {
+      const shCell = ws.getCell(8, startCol + sIdx);
+      shCell.value = sh;
+      shCell.font = { name: 'Calibri', size: 7, bold: true, color: { argb: 'FF334155' } };
+      shCell.alignment = { vertical: 'middle', horizontal: 'center' };
+      shCell.fill = solidFill('FFF8FAFC');
+      shCell.border = THIN_BLACK_BORDER;
+    });
+  });
+
+  // ==================== BODY: 34 ITEMS + 3 YELLOW SECTIONS ====================
+  let curRow = 9;
+  for (const rowDef of OPERATIONAL_FORM_ROWS) {
+    const rowObj = ws.getRow(curRow);
+
+    if (rowDef.type === 'section') {
+      rowObj.height = 16;
+      ws.mergeCells(curRow, 1, curRow, lastColIdx);
+      const secCell = ws.getCell(curRow, 1);
+      secCell.value = rowDef.label;
+      secCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
+      secCell.alignment = { vertical: 'middle', horizontal: 'left' };
+      for (let c = 1; c <= lastColIdx; c += 1) {
+        const cell = ws.getCell(curRow, c);
+        cell.fill = solidFill('FFFEF08A');
+        cell.border = THIN_BLACK_BORDER;
+      }
+      curRow += 1;
+      continue;
+    }
+
+    rowObj.height = rowDef.no === '11' ? 21 : 14.5;
+
+    const noCell = ws.getCell(curRow, 1);
+    noCell.value = rowDef.no ?? '';
+    noCell.font = { name: 'Calibri', size: 7.5, bold: rowDef.type !== 'subitem' };
+    noCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    noCell.border = THIN_BLACK_BORDER;
+
+    const itemCell = ws.getCell(curRow, 2);
+    itemCell.value = rowDef.type === 'subitem' ? `   ${rowDef.label}` : rowDef.label;
+    itemCell.font = {
+      name: 'Calibri',
+      size: 7.8,
+      bold: rowDef.type === 'parent',
+    };
+    itemCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: rowDef.no === '11' };
+    itemCell.border = THIN_BLACK_BORDER;
+
+    const col3Cell = ws.getCell(curRow, 3);
+    col3Cell.value = rowDef.mergeDaily ? 'Harian' : '';
+    col3Cell.font = { name: 'Calibri', size: 6.5, italic: true, color: { argb: 'FF64748B' } };
+    col3Cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    col3Cell.border = THIN_BLACK_BORDER;
+
+    if (rowDef.type === 'parent') {
+      // Shaded neutral line across parent rows (no shift check boxes)
+      for (let c = 4; c <= lastColIdx; c += 1) {
+        const cell = ws.getCell(curRow, c);
+        cell.fill = solidFill('FFF8FAFC');
+        cell.border = THIN_BLACK_BORDER;
+      }
+      curRow += 1;
+      continue;
+    }
+
+    dateColumns.forEach((dateIso, dIdx) => {
+      const startCol = 4 + dIdx * 3;
+      if (rowDef.mergeDaily) {
+        const endCol = startCol + 2;
+        ws.mergeCells(curRow, startCol, curRow, endCol);
+        const code = resolveDailyMergedCodeByDate(byDateShift, dateIso, rowDef.keys, rowDef.sectionKind);
+        const cell = ws.getCell(curRow, startCol);
+        cell.value = code;
+        const alert = isAlertCode(code);
+        cell.font = {
+          name: 'Calibri',
+          size: 7,
+          bold: Boolean(code),
+          color: { argb: alert ? 'FFDC2626' : 'FF0F172A' },
+        };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        if (alert) cell.fill = solidFill('FFFEE2E2');
+        for (let c = startCol; c <= endCol; c += 1) {
+          ws.getCell(curRow, c).border = THIN_BLACK_BORDER;
+          if (alert) ws.getCell(curRow, c).fill = solidFill('FFFEE2E2');
+        }
+      } else {
+        SHIFTS.forEach((sh, sIdx) => {
+          const log = byDateShift.get(`${dateIso}-${sh}`);
+          const code = resolveStatusCode(log, rowDef.keys, rowDef.sectionKind);
+          const cell = ws.getCell(curRow, startCol + sIdx);
+          cell.value = code;
+          const alert = isAlertCode(code);
+          cell.font = {
+            name: 'Calibri',
+            size: 6.5,
+            bold: Boolean(code),
+            color: { argb: alert ? 'FFDC2626' : 'FF0F172A' },
+          };
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+          cell.border = THIN_BLACK_BORDER;
+          if (alert) cell.fill = solidFill('FFFEE2E2');
+        });
+      }
+    });
+
+    curRow += 1;
+  }
+
+  // ==================== 2 DAILY PARAF ROWS ====================
+  const parafRows: Array<{ label: string; getVal: (log: FleetOperationalLogRecord) => string }> = [
+    { label: 'Paraf Driver', getVal: (log) => toInitials(log.driverParaf || log.picName) },
+    { label: 'Paraf Staff GA', getVal: (log) => toInitials(log.staffGaParaf) },
+  ];
+
+  for (const pr of parafRows) {
+    ws.getRow(curRow).height = 17;
+    ws.mergeCells(curRow, 1, curRow, 3);
+    const lbl = ws.getCell(curRow, 1);
+    lbl.value = pr.label;
+    lbl.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF0F172A' } };
+    lbl.alignment = { vertical: 'middle', horizontal: 'left' };
+    for (let c = 1; c <= 3; c += 1) {
+      ws.getCell(curRow, c).fill = solidFill('FFF1F5F9');
+      ws.getCell(curRow, c).border = THIN_BLACK_BORDER;
+    }
+
+    dateColumns.forEach((dateIso, dIdx) => {
+      const startCol = 4 + dIdx * 3;
+      SHIFTS.forEach((sh, sIdx) => {
+        const log = byDateShift.get(`${dateIso}-${sh}`);
+        const cell = ws.getCell(curRow, startCol + sIdx);
+        cell.value = log ? pr.getVal(log) : '';
+        cell.font = { name: 'Calibri', size: 6, bold: true, color: { argb: 'FF0D3B7A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        cell.border = THIN_BLACK_BORDER;
+      });
+    });
+    curRow += 1;
+  }
+
+  // ==================== FOOTER: PENGESAHAN & KETERANGAN ====================
+  curRow += 1; // Blank spacing row
+  ws.getRow(curRow - 1).height = 10;
+
+  const signStartRow = curRow;
+  ws.getCell(signStartRow, 1).value = `Jakarta, ${daysInMonth} ${monthName} ${year}`;
+  ws.getCell(signStartRow, 1).font = { name: 'Calibri', size: 8.5 };
+  ws.mergeCells(signStartRow, 1, signStartRow, 6);
+
+  ws.getCell(signStartRow + 1, 1).value = 'Menyetujui,';
+  ws.getCell(signStartRow + 1, 1).font = { name: 'Calibri', size: 8.5, bold: true };
+  ws.mergeCells(signStartRow + 1, 1, signStartRow + 1, 6);
+
+  // Signature spacing rows (space for wet/digital signature above names)
+  ws.getRow(signStartRow + 2).height = 20;
+  ws.getRow(signStartRow + 3).height = 20;
+  ws.getRow(signStartRow + 4).height = 16;
+  ws.getRow(signStartRow + 5).height = 15;
+
+  // Names above roles (Left: Uly Puspita Sari / KANIT GA, Right: Suwari / KADEPT FMSGA)
+  ws.mergeCells(signStartRow + 4, 1, signStartRow + 4, 2);
+  const kanitNameCell = ws.getCell(signStartRow + 4, 1);
+  kanitNameCell.value = 'Uly Puspita Sari';
+  kanitNameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
+  kanitNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  ws.mergeCells(signStartRow + 4, 3, signStartRow + 4, 10);
+  const kadepNameCell = ws.getCell(signStartRow + 4, 3);
+  kadepNameCell.value = 'Suwari';
+  kadepNameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
+  kadepNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  ws.mergeCells(signStartRow + 5, 1, signStartRow + 5, 2);
+  const kanitCell = ws.getCell(signStartRow + 5, 1);
+  kanitCell.value = 'KANIT GA';
+  kanitCell.font = { name: 'Calibri', size: 8.5, bold: true };
+  kanitCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  ws.mergeCells(signStartRow + 5, 3, signStartRow + 5, 10);
+  const kadepCell = ws.getCell(signStartRow + 5, 3);
+  kadepCell.value = 'KADEPT FMSGA';
+  kadepCell.font = { name: 'Calibri', size: 8.5, bold: true };
+  kadepCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  // Right bottom: KETERANGAN & FORM CODE
+  const noteStartCol = Math.max(12, lastColIdx - 32);
+  ws.mergeCells(signStartRow, noteStartCol, signStartRow, lastColIdx);
+  const ketHdr = ws.getCell(signStartRow, noteStartCol);
+  ketHdr.value = 'KETERANGAN :';
+  ketHdr.font = { name: 'Calibri', size: 8.5, bold: true };
+  ketHdr.alignment = { vertical: 'middle', horizontal: 'left' };
+
+  ws.mergeCells(signStartRow + 1, noteStartCol, signStartRow + 1, lastColIdx);
+  const ket1 = ws.getCell(signStartRow + 1, noteStartCol);
+  ket1.value = '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada';
+  ket1.font = { name: 'Calibri', size: 8 };
+  ket1.alignment = { vertical: 'middle', horizontal: 'left' };
+
+  ws.mergeCells(signStartRow + 2, noteStartCol, signStartRow + 2, lastColIdx);
+  const ket2 = ws.getCell(signStartRow + 2, noteStartCol);
+  ket2.value = '2. Ceklis dilakukan setiap hari dan setiap shift (P = Pagi, S = Siang, M = Malam)';
+  ket2.font = { name: 'Calibri', size: 8 };
+  ket2.alignment = { vertical: 'middle', horizontal: 'left' };
+
+  ws.mergeCells(signStartRow + 5, noteStartCol, signStartRow + 5, lastColIdx);
+  const docCodeFoot = ws.getCell(signStartRow + 5, noteStartCol);
+  docCodeFoot.value = FORM_DOC_CODE;
+  docCodeFoot.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF0F172A' } };
+  docCodeFoot.alignment = { vertical: 'middle', horizontal: 'right' };
+
+  // ==================== PAGE SETUP: LANDSCAPE, LEGAL/A4, FIT TO 1 PAGE WIDE ====================
+  ws.views = [{ state: 'frozen', xSplit: 3, ySplit: 8, showGridLines: true }];
+  ws.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9, // A4 (use 5 for Legal if preferred)
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 1,
+    horizontalCentered: true,
+    margins: {
+      left: 0.25,
+      right: 0.25,
+      top: 0.3,
+      bottom: 0.3,
+      header: 0.15,
+      footer: 0.15,
+    },
+    printArea: `A1:${lastColLetter}${signStartRow + 5}`,
+  };
+}
+
+export async function exportOperationalMonthlyFormExcel(
+  options: OperationalMonthlyExportOptions,
+): Promise<void> {
+  const { year, monthName } = getMonthParts(options.monthIso);
+  const targetUnits = resolveTargetUnits(options.selectedPlate);
+  const customDateRange =
+    options.dateStart && options.dateEnd
+      ? buildDateRangeList(options.dateStart, options.dateEnd)
+      : undefined;
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Mayapada Hospital Kuningan — General Affairs';
+  wb.created = new Date();
+
+  const usedSheetNames = new Set<string>();
+  for (const unit of targetUnits) {
+    const sheetName = sanitizeSheetName(unit.plateNumber, usedSheetNames);
+    const ws = wb.addWorksheet(sheetName);
+    populateUnitWorksheet(ws, unit, options.monthIso, options.logs, customDateRange);
+  }
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+
+  const platePart =
+    options.selectedPlate === 'ALL'
+      ? 'Semua_Kendaraan'
+      : formatFilenameSegment(targetUnits[0]?.plateNumber ?? options.selectedPlate);
+  const rangePart =
+    customDateRange && customDateRange.length > 0
+      ? `${formatDdMmYySlash(customDateRange[0]).replace(/\//g, '-')}_sd_${formatDdMmYySlash(customDateRange[customDateRange.length - 1]).replace(/\//g, '-')}`
+      : `${monthName}_${year}`;
+  const filename = `Ceklis_Kendaraan_Operasional_${platePart}_${rangePart}.xlsx`;
+  triggerBlobDownload(blob, filename);
+}
+
+export function exportOperationalMonthlyFormPdf(
+  options: OperationalMonthlyExportOptions,
+): void {
+  const { year, monthName, daysInMonth } = getMonthParts(options.monthIso);
+  const targetUnits = resolveTargetUnits(options.selectedPlate);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'pt',
+    format: 'legal', // 1008 x 612 pt — crisp fit for 31 days x 3 shifts on 1 page wide
+  });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 18;
+  const usableWidth = pageWidth - marginX * 2;
+
+  targetUnits.forEach((unit, unitIdx) => {
+    if (unitIdx > 0) {
+      doc.addPage('legal', 'landscape');
+    }
+
+    const byDayShift = buildLogLookup(options.logs, unit.plateNumber, options.monthIso);
+
+    // ==================== HEADER & METADATA BLOCK ====================
+    const topY = 18;
+    const headerH = 54;
+    const metaW = 195;
+    const codeBoxW = 112;
+    const titleW = usableWidth - metaW - codeBoxW;
+
+    // Metadata box (Left)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(15, 23, 42);
+    const metaLines: Array<[string, string]> = [
+      ['NOMOR POLISI', `: ${unit.plateNumber}`],
+      ['JENIS/MEREK', `: ${unit.brandModel}`],
+      ['BULAN', `: ${monthName.toUpperCase()} ${year}`],
+      ['TAHUN PEMBUATAN', `: ${unit.year}`],
+    ];
+    metaLines.forEach(([label, val], idx) => {
+      const y = topY + 12 + idx * 12;
+      doc.text(label, marginX, y);
+      doc.text(val, marginX + 82, y);
+    });
+
+    // Title shaded box (Center #F1F5F9)
+    const titleX = marginX + metaW;
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.6);
+    doc.rect(titleX, topY, titleW, headerH, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text(FORM_TITLE, titleX + titleW / 2, topY + headerH / 2 - 4, {
+      align: 'center',
+      maxWidth: titleW - 24,
+    });
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(51, 65, 85);
+    doc.text(`${unit.plateNumber} — ${unit.brandModel} (${unit.category})`, titleX + titleW / 2, topY + headerH - 9, {
+      align: 'center',
+    });
+
+    // Document code box (Right)
+    const codeX = titleX + titleW;
+    doc.setFillColor(241, 245, 249);
+    doc.rect(codeX, topY, codeBoxW, 28, 'FD');
+    doc.setFillColor(255, 255, 255);
+    doc.rect(codeX, topY + 28, codeBoxW, headerH - 28, 'FD');
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.text('NO. DOKUMEN', codeX + codeBoxW / 2, topY + 11, { align: 'center' });
+    doc.setFontSize(7.5);
+    doc.text(FORM_DOC_CODE, codeX + codeBoxW / 2, topY + 22, { align: 'center' });
+    doc.setFontSize(6.5);
+    doc.text(`KATEGORI: ${unit.category.toUpperCase()}`, codeX + codeBoxW / 2, topY + 43, { align: 'center' });
+
+    // ==================== TABLE HEADER (2 ROWS) ====================
+    const totalShiftCols = daysInMonth * 3;
+    const headRow1: CellDef[] = [
+      { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
+      { content: 'ITEM', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
+      { content: 'Tanggal', styles: { halign: 'center', valign: 'middle', fillColor: [220, 252, 231] } },
+    ];
+    const headRow2: CellDef[] = [
+      { content: 'Shift', styles: { halign: 'center', valign: 'middle', fillColor: [241, 245, 249] } },
+    ];
+
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      headRow1.push({
+        content: String(day),
+        colSpan: 3,
+        styles: { halign: 'center', valign: 'middle', fillColor: [220, 252, 231], fontSize: 5.4, fontStyle: 'bold' },
+      });
+      for (const sh of SHIFTS) {
+        headRow2.push({
+          content: sh,
+          styles: { halign: 'center', valign: 'middle', fillColor: [248, 250, 252], fontSize: 4.3, fontStyle: 'bold' },
+        });
+      }
+    }
+
+    // ==================== TABLE BODY ====================
+    const bodyRows: RowInput[] = [];
+    for (const rowDef of OPERATIONAL_FORM_ROWS) {
+      if (rowDef.type === 'section') {
+        bodyRows.push([
+          {
+            content: rowDef.label,
+            colSpan: 3 + totalShiftCols,
+            styles: {
+              fillColor: [254, 240, 138],
+              textColor: [15, 23, 42],
+              fontStyle: 'bold',
+              fontSize: 5.8,
+              halign: 'left',
+              cellPadding: { top: 2, bottom: 2, left: 3, right: 2 },
+            },
+          },
+        ]);
+        continue;
+      }
+
+      const cells: CellDef[] = [
+        {
+          content: rowDef.no ?? '',
+          styles: { halign: 'center', fontStyle: rowDef.type !== 'subitem' ? 'bold' : 'normal', fontSize: 5 },
+        },
+        {
+          content: rowDef.type === 'subitem' ? `   ${rowDef.label}` : rowDef.label,
+          styles: { halign: 'left', fontStyle: rowDef.type === 'parent' ? 'bold' : 'normal', fontSize: 5.1 },
+        },
+        {
+          content: rowDef.mergeDaily ? 'Harian' : '',
+          styles: { halign: 'center', fontStyle: 'italic', textColor: [100, 116, 139], fontSize: 4.3 },
+        },
+      ];
+
+      if (rowDef.type === 'parent') {
+        for (let c = 0; c < totalShiftCols; c += 1) {
+          cells.push({ content: '', styles: { fillColor: [248, 250, 252] } });
+        }
+        bodyRows.push(cells);
+        continue;
+      }
+
+      for (let day = 1; day <= daysInMonth; day += 1) {
+        if (rowDef.mergeDaily) {
+          const code = resolveDailyMergedCode(byDayShift, day, rowDef.keys, rowDef.sectionKind);
+          const alert = isAlertCode(code);
+          cells.push({
+            content: code,
+            colSpan: 3,
+            styles: {
+              halign: 'center',
+              fontStyle: code ? 'bold' : 'normal',
+              fontSize: 4.8,
+              textColor: alert ? [220, 38, 38] : [15, 23, 42],
+              ...(alert ? { fillColor: [254, 226, 226] } : {}),
+            },
+          });
+        } else {
+          for (const sh of SHIFTS) {
+            const log = byDayShift.get(`${day}-${sh}`);
+            const code = resolveStatusCode(log, rowDef.keys, rowDef.sectionKind);
+            const alert = isAlertCode(code);
+            cells.push({
+              content: code,
+              styles: {
+                halign: 'center',
+                fontStyle: code ? 'bold' : 'normal',
+                fontSize: 4.2,
+                textColor: alert ? [220, 38, 38] : [15, 23, 42],
+                ...(alert ? { fillColor: [254, 226, 226] } : {}),
+              },
+            });
+          }
+        }
+      }
+      bodyRows.push(cells);
+    }
+
+    // 2 Paraf Rows
+    const parafRows: Array<{ label: string; getVal: (log: FleetOperationalLogRecord) => string }> = [
+      { label: 'Paraf Driver', getVal: (log) => toInitials(log.driverParaf || log.picName) },
+      { label: 'Paraf Staff GA', getVal: (log) => toInitials(log.staffGaParaf) },
+    ];
+    for (const pr of parafRows) {
+      const cells: CellDef[] = [
+        {
+          content: pr.label,
+          colSpan: 3,
+          styles: {
+            halign: 'left',
+            fontStyle: 'bold',
+            fillColor: [241, 245, 249],
+            textColor: [15, 23, 42],
+            fontSize: 5.3,
+            cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 2 },
+          },
+        },
+      ];
+      for (let day = 1; day <= daysInMonth; day += 1) {
+        for (const sh of SHIFTS) {
+          const log = byDayShift.get(`${day}-${sh}`);
+          cells.push({
+            content: log ? pr.getVal(log) : '',
+            styles: {
+              halign: 'center',
+              fontStyle: 'bold',
+              textColor: [13, 59, 122],
+              fontSize: 3.9,
+            },
+          });
+        }
+      }
+      bodyRows.push(cells);
+    }
+
+    const noW = 18;
+    const itemW = 132;
+    const shiftColW = 30;
+    const daySubW = (usableWidth - noW - itemW - shiftColW) / totalShiftCols;
+
+    const columnStyles: Record<number, { cellWidth: number }> = {
+      0: { cellWidth: noW },
+      1: { cellWidth: itemW },
+      2: { cellWidth: shiftColW },
+    };
+    for (let c = 3; c < 3 + totalShiftCols; c += 1) {
+      columnStyles[c] = { cellWidth: daySubW };
+    }
+
+    autoTable(doc, {
+      startY: topY + headerH + 6,
+      head: [headRow1, headRow2],
+      body: bodyRows,
+      columnStyles,
+      margin: { left: marginX, right: marginX, bottom: 82 },
+      theme: 'grid',
+      styles: {
+        lineColor: [0, 0, 0],
+        lineWidth: 0.35,
+        textColor: [15, 23, 42],
+        cellPadding: { top: 1.45, bottom: 1.45, left: 1, right: 1 },
+        valign: 'middle',
+        overflow: 'ellipsize',
+        font: 'helvetica',
+        fontSize: 4.8,
+      },
+      headStyles: {
+        textColor: [15, 23, 42],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.4,
+        fontStyle: 'bold',
+        cellPadding: { top: 2, bottom: 2, left: 0.5, right: 0.5 },
+      },
+    });
+
+    // ==================== FOOTER: PENGESAHAN & KETERANGAN ====================
+    const lastTableY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ??
+      pageHeight - 82;
+    const footY = Math.min(pageHeight - 66, lastTableY + 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Jakarta, ${daysInMonth} ${monthName} ${year}`, marginX, footY);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Menyetujui,', marginX, footY + 10);
+
+    // Signature names with underline & generous blank space above
+    const kanitCenterX = marginX + 38;
+    const kadepCenterX = marginX + 166;
+    const nameY = footY + 42;
+    const roleY = footY + 52;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.text('Uly Puspita Sari', kanitCenterX, nameY, { align: 'center' });
+    doc.setLineWidth(0.5);
+    doc.setDrawColor(15, 23, 42);
+    doc.line(kanitCenterX - 36, nameY + 1.8, kanitCenterX + 36, nameY + 1.8);
+    doc.text('KANIT GA', kanitCenterX, roleY, { align: 'center' });
+
+    doc.text('Suwari', kadepCenterX, nameY, { align: 'center' });
+    doc.line(kadepCenterX - 32, nameY + 1.8, kadepCenterX + 32, nameY + 1.8);
+    doc.text('KADEPT FMSGA', kadepCenterX, roleY, { align: 'center' });
+
+    const noteX = pageWidth - marginX - 310;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.text('KETERANGAN :', noteX, footY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.text(
+      '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada',
+      noteX,
+      footY + 10,
+    );
+    doc.text(
+      '2. Ceklis dilakukan setiap hari dan setiap shift (P = Pagi, S = Siang, M = Malam)',
+      noteX,
+      footY + 20,
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text(FORM_DOC_CODE, pageWidth - marginX, roleY, { align: 'right' });
+  });
+
+  const platePart =
+    options.selectedPlate === 'ALL'
+      ? 'Semua_Kendaraan'
+      : formatFilenameSegment(targetUnits[0]?.plateNumber ?? options.selectedPlate);
+  doc.save(`Ceklis_Kendaraan_Operasional_${platePart}_${monthName}_${year}.pdf`);
+}
+
+// ==================== DAILY PORTAL PDF (1 PAGE, C/D LEFT · A/B RIGHT · SIGNATURES BOTTOM) ====================
+
+export interface OperationalDailyPortalPdfOptions {
+  dateIso: string; // YYYY-MM-DD
+  category: VehicleHygieneCategory;
+  selectedPlate: string | 'ALL';
+  generatedBy: string;
+  logs: FleetOperationalLogRecord[];
+}
+
+function formatDdMmYyyy(iso: string): string {
+  const parts = (iso || '').slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+}
+
+function safeAddSignatureImage(
+  doc: jsPDF,
+  dataUrl: string | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return false;
+  try {
+    const imgFormat = dataUrl.includes('image/jpeg') || dataUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
+    doc.addImage(dataUrl, imgFormat, x, y, w, h, undefined, 'FAST');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function exportOperationalDailyPortalPdf(
+  options: OperationalDailyPortalPdfOptions,
+): void {
+  const allUnits = getAllOperationalUnits();
+  const targetUnits =
+    options.selectedPlate !== 'ALL'
+      ? (() => {
+          const norm = options.selectedPlate.trim().toUpperCase();
+          const found = allUnits.find((u) => u.plateNumber.trim().toUpperCase() === norm);
+          return found ? [found] : [];
+        })()
+      : allUnits.filter((u) => u.category === options.category);
+
+  const unitsToRender =
+    targetUnits.length > 0
+      ? targetUnits
+      : allUnits.filter((u) => u.category === options.category).slice(0, 1);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'pt',
+    format: 'a4', // 841.89 x 595.28 pt
+  });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 16;
+  const usableW = pageWidth - marginX * 2;
+  const displayDate = formatDdMmYyyy(options.dateIso);
+
+  unitsToRender.forEach((unit, unitIdx) => {
+    if (unitIdx > 0) doc.addPage('a4', 'landscape');
+
+    const normPlate = unit.plateNumber.trim().toUpperCase();
+    const unitLogs = options.logs.filter(
+      (l) => l.logDate.slice(0, 10) === options.dateIso.slice(0, 10) && l.plateNumber.trim().toUpperCase() === normPlate,
+    );
+    const byShift: Record<ShiftKey, FleetOperationalLogRecord | undefined> = {
+      P: unitLogs.find((l) => l.shift === 'P'),
+      S: unitLogs.find((l) => l.shift === 'S'),
+      M: unitLogs.find((l) => l.shift === 'M'),
+    };
+    const isAmbulance = unit.category === 'Ambulance';
+
+    // Background tint mimicking desktop portal glass sheet
+    doc.setFillColor(248, 250, 252);
+    doc.rect(0, 0, pageWidth, pageHeight, 'F');
+
+    // 1. Top Portal Ocean Header Banner
+    const bannerY = 12;
+    const bannerH = 44;
+    doc.setFillColor(13, 59, 122); // #0D3B7A
+    doc.roundedRect(marginX, bannerY, usableW, bannerH, 8, 8, 'F');
+    // Emerald bottom accent bar
+    doc.setFillColor(0, 168, 89); // #00A859
+    doc.rect(marginX + 6, bannerY + bannerH - 3.5, usableW - 12, 3.5, 'F');
+
+    doc.setTextColor(186, 230, 253); // sky-200
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.text('MAYAPADA HOSPITAL KUNINGAN', marginX + 14, bannerY + 13);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text(
+      `Checklist Operasional GA — ${unit.category.toUpperCase()}`,
+      marginX + 14,
+      bannerY + 26.5,
+    );
+
+    doc.setTextColor(226, 232, 240);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.text(
+      'Terintegrasi langsung dengan Kartu Pemeriksaan Armada & menu Driver & Transport',
+      marginX + 14,
+      bannerY + 37,
+    );
+
+    // Right badge in banner
+    const pillW = 148;
+    const pillX = pageWidth - marginX - pillW - 10;
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(pillX, bannerY + 7, pillW, 27, 6, 6, 'F');
+    doc.setTextColor(13, 59, 122);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(FORM_DOC_CODE, pillX + pillW / 2, bannerY + 18, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.4);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`Tanggal: ${displayDate}`, pillX + pillW / 2, bannerY + 28, { align: 'center' });
+
+    // 2. Portal Metadata Summary Card (2 columns)
+    const metaY = bannerY + bannerH + 6;
+    const metaH = 38;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(marginX, metaY, usableW, metaH, 6, 6, 'FD');
+
+    const latestOdo =
+      [byShift.M, byShift.S, byShift.P]
+        .map((l) => Number(l?.odometer) || 0)
+        .find((n) => n > 0) ?? 0;
+    const combinedGeneralNotes = SHIFTS.map((sh) => {
+      const note = (byShift[sh]?.generalNotes || '').trim();
+      return note ? `${sh}: ${note}` : '';
+    })
+      .filter(Boolean)
+      .join(' | ');
+
+    const midMetaX = marginX + usableW / 2;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(midMetaX, metaY + 5, midMetaX, metaY + metaH - 5);
+
+    doc.setFontSize(7);
+    const drawMetaPair = (x: number, y: number, label: string, val: string, maxValW: number) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(100, 116, 139);
+      doc.text(label, x, y);
+      doc.setTextColor(15, 23, 42);
+      doc.text(val, x + 78, y, { maxWidth: maxValW });
+    };
+
+    drawMetaPair(marginX + 10, metaY + 14, 'Nomor Polisi', `: ${unit.plateNumber}`, 140);
+    drawMetaPair(
+      marginX + 10,
+      metaY + 25,
+      'Odometer Terbaru',
+      `: ${latestOdo > 0 ? `${latestOdo.toLocaleString('id-ID')} KM` : '-'}`,
+      140,
+    );
+    drawMetaPair(
+      marginX + 10,
+      metaY + 34,
+      'Keterangan',
+      `: ${combinedGeneralNotes || '-'}`,
+      usableW / 2 - 96,
+    );
+
+    drawMetaPair(midMetaX + 10, metaY + 14, 'Jenis / Merek', `: ${unit.brandModel}`, 160);
+    drawMetaPair(midMetaX + 10, metaY + 25, 'Tahun Pembuatan', `: ${unit.year}`, 100);
+    const shiftStatusSummary = SHIFTS.map(
+      (sh) => `${sh}: ${byShift[sh] ? 'Terisi' : 'Belum'}`,
+    ).join('  ·  ');
+    drawMetaPair(midMetaX + 10, metaY + 34, 'Status Shift', `: ${shiftStatusSummary}`, 210);
+
+    // 3. Checklist Area — STRICTLY: C & D on LEFT, A & B on RIGHT
+    const gridTopY = metaY + metaH + 6;
+    const footerSigH = 100;
+    const bottomFooterH = 14;
+    const availGridH = pageHeight - gridTopY - footerSigH - bottomFooterH - 8;
+
+    const templates = getOperationalTemplateSections(unit.category);
+    const sectionLetters = ['A', 'B', 'C', 'D'];
+    const indexedSections = templates.map((sec, idx) => ({
+      letter: sectionLetters[idx] ?? String(idx + 1),
+      title: sec.section,
+      items: sec.items,
+    }));
+
+    // Explicit revision requirement: A.B on the LEFT, C.D on the RIGHT
+    const leftSections = indexedSections.filter((_, idx) => idx < 2);
+    const rightSections = indexedSections.filter((_, idx) => idx >= 2);
+
+    const buildColumnBody = (secs: typeof indexedSections): RowInput[] => {
+      const rows: RowInput[] = [];
+      for (const sec of secs) {
+        const isAsset = isAssetAvailabilitySection(sec.title);
+        rows.push([
+          {
+            content: `${sec.letter}. ${sec.title}`,
+            colSpan: 5,
+            styles: {
+              fillColor: [219, 234, 254], // soft portal blue header
+              textColor: [13, 59, 122],
+              fontStyle: 'bold',
+              fontSize: 6.2,
+              halign: 'left',
+              cellPadding: { top: 2, bottom: 2, left: 4, right: 2 },
+            },
+          },
+        ]);
+        for (const it of sec.items) {
+          const getBadge = (sh: ShiftKey): { text: string; isNeg: boolean; isPos: boolean } => {
+            const log = byShift[sh];
+            if (!log) return { text: '', isNeg: false, isPos: false };
+            const found = log.items.find((x) => x.key === it.key);
+            if (!found) return { text: '', isNeg: false, isPos: false };
+            const st = found.status;
+            if (st === 'R' || st === 'T/A') {
+              return { text: isAsset ? 'T/A' : 'TB', isNeg: true, isPos: false };
+            }
+            if (st === 'B' || (!st && found.checked)) {
+              return { text: isAsset ? 'Ada' : 'Baik', isNeg: false, isPos: true };
+            }
+            return { text: '', isNeg: false, isPos: false };
+          };
+          const notes = SHIFTS.map((sh) => {
+            const found = byShift[sh]?.items.find((x) => x.key === it.key);
+            const note = (found?.findingNote || '').trim();
+            return note ? `${sh}: ${note}` : '';
+          })
+            .filter(Boolean)
+            .join('; ');
+
+          const shiftCells: CellDef[] = SHIFTS.map((sh) => {
+            const b = getBadge(sh);
+            return {
+              content: b.text,
+              styles: {
+                halign: 'center',
+                fontStyle: b.text ? 'bold' : 'normal',
+                fontSize: 5.2,
+                textColor: b.isNeg ? [220, 38, 38] : b.isPos ? [4, 120, 87] : [148, 163, 184],
+                ...(b.isNeg ? { fillColor: [254, 226, 226] } : b.isPos ? { fillColor: [236, 253, 245] } : {}),
+              },
+            };
+          });
+
+          rows.push([
+            {
+              content: it.label,
+              styles: { halign: 'left', fontSize: 5.4, textColor: [30, 41, 59] },
+            },
+            ...shiftCells,
+            {
+              content: notes,
+              styles: { halign: 'left', fontSize: 4.9, textColor: [185, 28, 28] },
+            },
+          ]);
+        }
+      }
+      return rows;
+    };
+
+    const leftBody = buildColumnBody(leftSections);
+    const rightBody = buildColumnBody(rightSections);
+    const maxRowCount = Math.max(leftBody.length, rightBody.length, 1);
+
+    // Dynamically tune vertical cell padding so everything always stays strictly on 1 page
+    const headRowHeight = 17;
+    const perRowTargetH = (availGridH - headRowHeight) / maxRowCount;
+    const dynPadY = Math.max(1.0, Math.min(3.4, (perRowTargetH - 6.8) / 2));
+    const dynFontScale = perRowTargetH < 10.5 ? 0.9 : 1;
+
+    const colGap = 10;
+    const sideW = (usableW - colGap) / 2;
+    const itemColW = sideW * 0.50;
+    const shiftColW = sideW * 0.095;
+    const noteColW = sideW - itemColW - shiftColW * 3;
+
+    const renderChecklistSide = (startX: number, bodyRows: RowInput[]) => {
+      autoTable(doc, {
+        startY: gridTopY,
+        margin: { left: startX, right: pageWidth - startX - sideW, bottom: footerSigH + bottomFooterH + 4 },
+        tableWidth: sideW,
+        theme: 'grid',
+        head: [
+          [
+            { content: 'ITEM CHECK', styles: { halign: 'left' } },
+            { content: 'P', styles: { halign: 'center' } },
+            { content: 'S', styles: { halign: 'center' } },
+            { content: 'M', styles: { halign: 'center' } },
+            { content: 'Keterangan / Temuan', styles: { halign: 'left' } },
+          ],
+        ],
+        body: bodyRows,
+        columnStyles: {
+          0: { cellWidth: itemColW },
+          1: { cellWidth: shiftColW },
+          2: { cellWidth: shiftColW },
+          3: { cellWidth: shiftColW },
+          4: { cellWidth: noteColW },
+        },
+        styles: {
+          lineColor: [203, 213, 225],
+          lineWidth: 0.35,
+          font: 'helvetica',
+          fontSize: 5.3 * dynFontScale,
+          valign: 'middle',
+          overflow: 'ellipsize',
+          cellPadding: { top: dynPadY, bottom: dynPadY, left: 3, right: 2 },
+        },
+        headStyles: {
+          fillColor: [13, 59, 122],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 5.8,
+          lineColor: [13, 59, 122],
+          cellPadding: { top: 3.5, bottom: 3.5, left: 3, right: 2 },
+        },
+      });
+    };
+
+    // LEFT: A & B
+    renderChecklistSide(marginX, leftBody);
+    // RIGHT: C & D
+    renderChecklistSide(marginX + sideW + colGap, rightBody);
+
+    // 4. Bottom Digital Signatures Card (Driver · Staff GA · Kanit/PJ IGD for Ambulance)
+    const sigBoxY = pageHeight - bottomFooterH - footerSigH;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(marginX, sigBoxY, usableW, footerSigH - 4, 7, 7, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(13, 59, 122);
+    doc.text(
+      `Dokumentasi & Validasi Tanda Tangan Digital — ${unit.plateNumber} (${displayDate})`,
+      marginX + 10,
+      sigBoxY + 12,
+    );
+
+    const sigCards: Array<{
+      title: string;
+      accent: [number, number, number];
+      getName: (l: FleetOperationalLogRecord) => string;
+      getSig: (l: FleetOperationalLogRecord) => string | undefined;
+    }> = [
+      {
+        title: 'PARAF / TTD DIGITAL DRIVER',
+        accent: [13, 59, 122],
+        getName: (l) => (l.driverParaf || l.picName || '').trim(),
+        getSig: (l) => l.signatureData,
+      },
+      {
+        title: 'PARAF / TTD DIGITAL STAFF GA',
+        accent: [0, 168, 89],
+        getName: (l) => (l.staffGaParaf || '').trim(),
+        getSig: (l) => l.staffGaSignatureData,
+      },
+    ];
+
+    if (isAmbulance) {
+      sigCards.push({
+        title: 'PARAF / TTD DIGITAL KANIT/PJ IGD',
+        accent: [13, 59, 122],
+        getName: (l) => (l.igdParaf || '').trim(),
+        getSig: (l) => l.igdSignatureData,
+      });
+    }
+
+    const innerGap = 8;
+    const cardsY = sigBoxY + 18;
+    const cardsH = footerSigH - 28;
+    const cardW = (usableW - 20 - innerGap * (sigCards.length - 1)) / sigCards.length;
+
+    sigCards.forEach((sc, cIdx) => {
+      const cx = marginX + 10 + cIdx * (cardW + innerGap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.5);
+      doc.roundedRect(cx, cardsY, cardW, cardsH, 5, 5, 'FD');
+
+      // Card header strip
+      doc.setFillColor(sc.accent[0], sc.accent[1], sc.accent[2]);
+      doc.roundedRect(cx, cardsY, cardW, 13, 4, 4, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.7);
+      doc.text(sc.title, cx + cardW / 2, cardsY + 8.6, { align: 'center' });
+
+      // 3 compact shift signature slots (P | S | M) side-by-side inside each card
+      const slotPad = 4;
+      const slotGap = 4;
+      const slotW = (cardW - slotPad * 2 - slotGap * 2) / 3;
+      const slotY = cardsY + 16;
+      const slotH = cardsH - 20;
+
+      SHIFTS.forEach((sh, sIdx) => {
+        const sx = cx + slotPad + sIdx * (slotW + slotGap);
+        const log = byShift[sh];
+        const sigData = log ? sc.getSig(log) : undefined;
+        const signerName = log ? sc.getName(log) : '';
+
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.4);
+        doc.roundedRect(sx, slotY, slotW, slotH, 3, 3, 'FD');
+
+        // Shift tag
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(4.9);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Shift ${sh}`, sx + slotW / 2, slotY + 7.5, { align: 'center' });
+
+        // Signature image area
+        const imgAdded = safeAddSignatureImage(doc, sigData, sx + 4, slotY + 9.5, slotW - 8, slotH - 22);
+        if (!imgAdded && !signerName) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(4.6);
+          doc.setTextColor(148, 163, 184);
+          doc.text('Belum TTD', sx + slotW / 2, slotY + slotH / 2 + 2, { align: 'center' });
+        }
+
+        // Name / Paraf line at bottom of slot
+        doc.setDrawColor(203, 213, 225);
+        doc.line(sx + 4, slotY + slotH - 10, sx + slotW - 4, slotY + slotH - 10);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(4.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(signerName || '-', sx + slotW / 2, slotY + slotH - 3.5, {
+          align: 'center',
+          maxWidth: slotW - 4,
+        });
+      });
+    });
+
+    // Bottom subtle page footer
+    const footLineY = pageHeight - 6;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Dicetak oleh: ${options.generatedBy} · Mayapada Hospital Kuningan — General Affairs`,
+      marginX,
+      footLineY,
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${FORM_DOC_CODE} · Halaman 1 / 1`, pageWidth - marginX, footLineY, {
+      align: 'right',
+    });
+  });
+
+  const platePart =
+    options.selectedPlate === 'ALL'
+      ? options.category
+      : formatFilenameSegment(unitsToRender[0]?.plateNumber ?? options.selectedPlate);
+  doc.save(`Ceklis_Harian_Operasional_${platePart}_${options.dateIso}.pdf`);
+}

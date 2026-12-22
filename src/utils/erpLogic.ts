@@ -77,6 +77,120 @@ export function getServiceOdometerIntervalKm(vehicleCategoryOrType: string): num
   return /motor/i.test(vehicleCategoryOrType || '') ? 2000 : 10000;
 }
 
+export function getServiceOdometerAlertThresholdKm(vehicleCategoryOrType: string): number {
+  return /motor/i.test(vehicleCategoryOrType || '') ? 1000 : 9000;
+}
+
+export function getServiceDateAlertWindowDays(vehicleCategoryOrType: string): number {
+  return /motor/i.test(vehicleCategoryOrType || '') ? 14 : 90;
+}
+
+export interface ServiceReminderEvaluation {
+  active: boolean;
+  reason: 'overdue' | 'odometer' | 'date' | 'none';
+  windowDays: number;
+  thresholdKm: number;
+  daysRemaining: number;
+  deltaKm: number;
+  kmRemaining: number;
+  label: string;
+}
+
+export function isServiceReminderActive(params: {
+  vehicleTypeOrName: string;
+  nextServiceDate?: string;
+  serviceDate?: string;
+  currentOdometer: number;
+  lastServiceOdometer?: number;
+  nextServiceOdometer?: number;
+  status: VehicleMaintenanceRecord['status'];
+  referenceDate?: Date;
+}): ServiceReminderEvaluation {
+  const {
+    vehicleTypeOrName,
+    nextServiceDate,
+    serviceDate,
+    currentOdometer,
+    lastServiceOdometer,
+    nextServiceOdometer = 0,
+    status,
+    referenceDate = new Date(),
+  } = params;
+  const windowDays = getServiceDateAlertWindowDays(vehicleTypeOrName);
+  const thresholdKm = getServiceOdometerAlertThresholdKm(vehicleTypeOrName);
+  const intervalKm = getServiceOdometerIntervalKm(vehicleTypeOrName);
+  const remainingKmTrigger = Math.max(0, intervalKm - thresholdKm);
+  const dueDate = nextServiceDate || serviceDate || '';
+  const daysRemaining = dueDate ? diffDaysFromDate(dueDate, referenceDate) : 999;
+  const curOdo = Number(currentOdometer) || 0;
+  const baseOdo = typeof lastServiceOdometer === 'number' ? lastServiceOdometer : 0;
+  const deltaKm = baseOdo > 0 || curOdo > 0 ? Math.max(0, curOdo - baseOdo) : 0;
+  const kmRemaining = nextServiceOdometer > 0 ? Math.round(nextServiceOdometer - curOdo) : 999999;
+
+  if (isMaintenanceCompletedStatus(status)) {
+    return {
+      active: false,
+      reason: 'none',
+      windowDays,
+      thresholdKm,
+      daysRemaining,
+      deltaKm,
+      kmRemaining,
+      label: 'Selesai',
+    };
+  }
+  if (isMaintenanceDueActiveStatus(status) || status === 'Overdue' || daysRemaining < 0) {
+    return {
+      active: true,
+      reason: 'overdue',
+      windowDays,
+      thresholdKm,
+      daysRemaining,
+      deltaKm,
+      kmRemaining,
+      label: 'Jatuh Tempo',
+    };
+  }
+  if (
+    deltaKm >= thresholdKm ||
+    (nextServiceOdometer > 0 && curOdo > 0 && kmRemaining <= remainingKmTrigger)
+  ) {
+    return {
+      active: true,
+      reason: 'odometer',
+      windowDays,
+      thresholdKm,
+      daysRemaining,
+      deltaKm,
+      kmRemaining,
+      label: deltaKm >= thresholdKm ? `${deltaKm.toLocaleString('id-ID')} KM` : `Sisa ${Math.max(0, kmRemaining).toLocaleString('id-ID')} KM`,
+    };
+  }
+  if (dueDate && daysRemaining <= windowDays) {
+    return {
+      active: true,
+      reason: 'date',
+      windowDays,
+      thresholdKm,
+      daysRemaining,
+      deltaKm,
+      kmRemaining,
+      label: daysRemaining === 0 ? 'Hari Ini' : `H-${daysRemaining}`,
+    };
+  }
+  // Sudah dijadwalkan servis (belum selesai) meskipun odo belum memenuhi target / tanggal masih jauh -> tetap Pengingat Aktif
+  return {
+    active: true,
+    reason: 'date',
+    windowDays,
+    thresholdKm,
+    daysRemaining,
+    deltaKm,
+    kmRemaining,
+    label: !dueDate ? 'Terjadwal' : `H-${daysRemaining}`,
+  };
+}
+
 export function classifyMaintenanceReminder(
   nextServiceDate: string,
   currentOdometer: number,
@@ -552,6 +666,9 @@ export function getDefaultPermissionForRoleModule(
     'driver-sim',
     'vehicle-maintenance',
     'vehicle-tax',
+    'vehicle-tax-pajak',
+    'vehicle-tax-kir',
+    'vehicle-tax-gps',
     'sla',
     'inspections',
     'security',
@@ -610,7 +727,22 @@ export function syncDerivedModulePermissions(
   };
 
   map.set('dashboard', combineOr('dashboard', DASHBOARD_MATRIX_KEYS));
-  map.set('perizinan', combineOr('perizinan', ['vehicle-tax', 'driver-sim', 'perizinan-outsource', 'perizinan-tenant']));
+  map.set(
+    'vehicle-tax',
+    combineOr('vehicle-tax', ['vehicle-tax-pajak', 'vehicle-tax-kir', 'vehicle-tax-gps']),
+  );
+  map.set(
+    'perizinan',
+    combineOr('perizinan', [
+      'vehicle-tax',
+      'vehicle-tax-pajak',
+      'vehicle-tax-kir',
+      'vehicle-tax-gps',
+      'driver-sim',
+      'perizinan-outsource',
+      'perizinan-tenant',
+    ]),
+  );
   const slaEntry = map.get('sla');
   if (slaEntry) {
     map.set(
@@ -1340,16 +1472,30 @@ export const TRANSPORTATION_SHIFT_WINDOWS: ReadonlyArray<{
   label: string;
   windowText: string;
 }> = [
-  { key: 'P', label: 'Pagi', windowText: '07.00-14.00' },
+  { key: 'P', label: 'Pagi', windowText: '07.01-14.00' },
   { key: 'S', label: 'Siang', windowText: '14.00-21.00' },
   { key: 'M', label: 'Malam', windowText: '21.00-07.00' },
 ];
 
+/**
+ * Operational day cutoff: 07:01 local time.
+ * From 00:00 through 07:00 inclusive (before 07:01), the operational day is
+ * still the previous calendar day so Dinas Malam stays visible until it ends.
+ */
+export function getOperationalDateIso(now: Date = new Date()): string {
+  const mins = now.getHours() * 60 + now.getMinutes();
+  if (mins < 421) {
+    const prev = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    return getLocalIsoDate(prev);
+  }
+  return getLocalIsoDate(now);
+}
+
 export function getCurrentTransportationShift(now: Date = new Date()): 'P' | 'S' | 'M' {
   const mins = now.getHours() * 60 + now.getMinutes();
-  if (mins >= 420 && mins < 840) return 'P'; // 07:00 - 13:59
+  if (mins >= 421 && mins < 840) return 'P'; // 07:01 - 13:59
   if (mins >= 840 && mins < 1260) return 'S'; // 14:00 - 20:59
-  return 'M'; // 21:00 - 06:59
+  return 'M'; // 21:00 - 07:00 (refreshes to next day Pagi at 07:01)
 }
 
 export function getTransportationShiftPhase(
@@ -1357,8 +1503,8 @@ export function getTransportationShiftPhase(
   now: Date = new Date(),
 ): 'elapsed' | 'active' | 'upcoming' {
   const mins = now.getHours() * 60 + now.getMinutes();
-  // Operational day cycle: P (07:00-14:00) -> S (14:00-21:00) -> M (21:00-07:00)
-  if (mins >= 420 && mins < 840) {
+  // Operational day cycle: P (07:01-14:00) -> S (14:00-21:00) -> M (21:00-07:00)
+  if (mins >= 421 && mins < 840) {
     if (shiftKey === 'P') return 'active';
     return 'upcoming';
   }
@@ -1371,20 +1517,20 @@ export function getTransportationShiftPhase(
     if (shiftKey === 'M') return 'active';
     return 'elapsed';
   }
-  // 00:00 - 06:59: Malam ongoing, new day's Pagi & Siang haven't started yet
+  // 00:00 - 07:00: still showing previous operational day (P & S elapsed, M active)
   if (shiftKey === 'M') return 'active';
-  return 'upcoming';
+  return 'elapsed';
 }
 
 export function getTransportationShiftBadgeState(
   shiftKey: 'P' | 'S' | 'M',
   isChecked: boolean,
-  selectedShift: 'P' | 'S' | 'M',
+  _selectedShift: 'P' | 'S' | 'M',
   now: Date = new Date(),
 ): 'done' | 'pending' | 'upcoming' {
   if (isChecked) return 'done';
   const phase = getTransportationShiftPhase(shiftKey, now);
-  if (phase === 'active' || phase === 'elapsed' || shiftKey === selectedShift) {
+  if (phase === 'active' || phase === 'elapsed') {
     return 'pending';
   }
   return 'upcoming';
@@ -1401,35 +1547,36 @@ export function getOperationalShiftStatus(
   targetDate: string,
   now: Date = new Date(),
 ): VehicleHygieneShiftStatus {
-  const todayStr = getLocalIsoDate(now);
-  const cleanTarget = (targetDate || todayStr).slice(0, 10);
+  const opTodayStr = getOperationalDateIso(now);
+  const cleanTarget = (targetDate || opTodayStr).slice(0, 10);
   const activeShift = getCurrentTransportationShift(now);
+  const phase = getTransportationShiftPhase(shift, now);
 
   const meta: Record<'P' | 'S' | 'M', { label: string; windowLabel: string }> = {
-    P: { label: 'Pagi', windowLabel: '07:00 - 14:00' },
+    P: { label: 'Pagi', windowLabel: '07:01 - 14:00' },
     S: { label: 'Siang', windowLabel: '14:00 - 21:00' },
     M: { label: 'Malam', windowLabel: '21:00 - 07:00' },
   };
 
-  if (cleanTarget < todayStr) {
+  if (cleanTarget < opTodayStr) {
     return {
       shift,
       label: meta[shift].label,
       windowLabel: meta[shift].windowLabel,
       locked: true,
       isActive: false,
-      reason: 'Tanggal sudah terlewat (Terkunci)',
+      reason: 'Tanggal sudah terlewat (Terkunci otomatis)',
     };
   }
 
-  if (cleanTarget > todayStr) {
+  if (cleanTarget > opTodayStr) {
     return {
       shift,
       label: meta[shift].label,
       windowLabel: meta[shift].windowLabel,
-      locked: false,
+      locked: true,
       isActive: false,
-      reason: 'Jadwal mendatang',
+      reason: 'Belum masuk jadwal pengisian (Terkunci otomatis)',
     };
   }
 
@@ -1438,9 +1585,13 @@ export function getOperationalShiftStatus(
     shift,
     label: meta[shift].label,
     windowLabel: meta[shift].windowLabel,
-    locked: false,
+    locked: !isActive,
     isActive,
-    reason: isActive ? 'Shift Aktif' : `Jadwal ${meta[shift].windowLabel}`,
+    reason: isActive
+      ? 'Shift Aktif'
+      : phase === 'elapsed'
+        ? `Waktu Shift ${meta[shift].label} sudah terlewat (Terkunci otomatis)`
+        : `Belum masuk waktu Shift ${meta[shift].label} (Terkunci otomatis)`,
   };
 }
 
@@ -1484,6 +1635,7 @@ export interface ChecklistValidationResult {
   missingFindingPhotoKeys: string[];
   missingDriverSignature: boolean;
   missingStaffGaSignature: boolean;
+  missingIgdSignature?: boolean;
   errorMessage: string | null;
 }
 
@@ -1497,6 +1649,8 @@ export function validateChecklistSubmission(
   }>,
   driverSignature: string,
   staffGaSignature: string,
+  requireIgdSignature = false,
+  igdSignature = '',
 ): ChecklistValidationResult {
   const unfilledKeys: string[] = [];
   const missingFindingNoteKeys: string[] = [];
@@ -1519,6 +1673,7 @@ export function validateChecklistSubmission(
 
   const missingDriverSignature = !driverSignature || !driverSignature.trim();
   const missingStaffGaSignature = !staffGaSignature || !staffGaSignature.trim();
+  const missingIgdSignature = requireIgdSignature && (!igdSignature || !igdSignature.trim());
   const filledItems = items.length - unfilledKeys.length;
 
   const reasons: string[] = [];
@@ -1537,6 +1692,9 @@ export function validateChecklistSubmission(
   if (missingStaffGaSignature) {
     reasons.push('Tanda tangan digital Staff GA wajib diisi');
   }
+  if (missingIgdSignature) {
+    reasons.push('Tanda tangan digital Kanit/PJ IGD wajib diisi');
+  }
 
   return {
     valid: reasons.length === 0 && items.length > 0,
@@ -1547,6 +1705,7 @@ export function validateChecklistSubmission(
     missingFindingPhotoKeys,
     missingDriverSignature,
     missingStaffGaSignature,
+    missingIgdSignature,
     errorMessage:
       reasons.length > 0
         ? `Status tetap "Belum Melakukan Ceklist" karena: ${reasons.join('; ')}.`

@@ -15,6 +15,7 @@ import type {
   LocationRecord,
   MasterItemRecord,
   PermissionFlagKey,
+  RoleMatrixSubItem,
   RolePermissionEntry,
 } from '../../../types/erp';
 import {
@@ -272,6 +273,36 @@ const FALLBACK_ROLES: ErpRole[] = [
   { id: 'role-viewer', code: 'VIEWER', name: 'Viewer', description: 'Akses baca saja (Read-Only)' },
 ];
 
+const ROLE_DISPLAY_LABEL: Record<ErpRoleCode, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  ADMIN: 'Admin',
+  USER: 'User',
+  VIEWER: 'Viewer',
+};
+
+const SIDEBAR_BAGIAN_OPTIONS = [
+  'Dashboard',
+  'Pengelolaan Kamar Jenazah (Mortuary)',
+  'Aset Non Medis',
+  'Pengelolaan Parkir',
+  'SLA',
+  'Perizinan',
+  'Budget',
+  'Security',
+  'Cleaning Service',
+  'Linen & Laundry',
+  'Driver & Transport',
+  'Hygiene',
+  'Report Center',
+  'Settings',
+] as const;
+
+function collectSubItemLeafKeys(items: RoleMatrixSubItem[]): string[] {
+  return items.flatMap((item) =>
+    item.subItems && item.subItems.length > 0 ? collectSubItemLeafKeys(item.subItems) : [item.key],
+  );
+}
+
 function IndeterminateCheckbox({
   checked,
   indeterminate = false,
@@ -335,10 +366,9 @@ export function UserManagementModule({
   const [uEmail, setUEmail] = useState('');
   const [uEmpId, setUEmpId] = useState('');
   const [uRoleId, setURoleId] = useState('role-user');
-  const [uDeptId, setUDeptId] = useState('');
-  const [uDivScope, setUDivScope] = useState('Semua Bagian');
-  const [uSubDivScope, setUSubDivScope] = useState('Seluruh Sub-Bagian');
-  const [uPassword, setUPassword] = useState('');
+  const [uBagian, setUBagian] = useState<string>(SIDEBAR_BAGIAN_OPTIONS[0]);
+  const [uDivScope, setUDivScope] = useState('Driver & Transport');
+  const [uPin, setUPin] = useState('');
 
   const canCreate = hasModulePermission(roleCode, permissions, 'users', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'users', 'edit');
@@ -377,31 +407,39 @@ export function UserManagementModule({
     loadPerms(selectedRoleId);
   }, [selectedRoleId, loadPerms]);
 
-  useEffect(() => {
-    if (!uDeptId && departments[0]) setUDeptId(departments[0].id);
-  }, [departments, uDeptId]);
-
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const cleanPin = uPin.trim();
+    if (!/^\d+$/.test(cleanPin)) {
+      setError('PIN wajib berupa angka.');
+      return;
+    }
+    const matchedDept = departments.find((d) => d.name.toLowerCase() === uBagian.toLowerCase());
+    const resolvedScope =
+      uRoleId === 'role-user' && uDivScope === 'Semua Bagian' ? 'Driver & Transport' : uDivScope;
     try {
       await erpApi.createUser(token, {
         name: uName,
         email: uEmail,
         employeeId: uEmpId,
         roleId: uRoleId,
-        departmentId: uDeptId,
-        divisionScope: uDivScope,
-        subDivisionScope: uSubDivScope,
-        password: uPassword,
+        departmentId: matchedDept?.id ?? '',
+        departmentName: uBagian,
+        bagian: uBagian,
+        divisionScope: resolvedScope,
+        subDivisionScope: 'Seluruh Sub-Bagian',
+        pin: cleanPin,
+        password: cleanPin,
       });
       setCreateOpen(false);
       setUName('');
       setUEmail('');
       setUEmpId('');
-      setUDivScope('Semua Bagian');
-      setUSubDivScope('Seluruh Sub-Bagian');
-      setUPassword('');
+      setURoleId('role-user');
+      setUBagian(SIDEBAR_BAGIAN_OPTIONS[0]);
+      setUDivScope('Driver & Transport');
+      setUPin('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menambahkan pengguna.');
@@ -911,7 +949,7 @@ export function UserManagementModule({
               </h2>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pilih role (Super Admin, Admin, User, Viewer) dan atur ceklist izin View, Create, Edit, Delete, serta Approval untuk 12 modul utama &amp; sub-modul.
+              Pilih role (Super Admin, Admin, User, Viewer) dan atur ceklist izin View, Create, Edit, Delete, serta Approval untuk {ROLE_MATRIX_TREE.length} modul utama &amp; sub-modul.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -993,7 +1031,7 @@ export function UserManagementModule({
             <thead className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="px-4 py-3 font-bold text-slate-800 dark:text-slate-100 min-w-[280px]">
-                  Modul &amp; Sub-Modul (12 Grup)
+                  Modul &amp; Sub-Modul ({ROLE_MATRIX_TREE.length} Grup)
                 </th>
                 {PERMISSION_COLUMNS.map((col) => {
                   const editable = canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
@@ -1042,7 +1080,7 @@ export function UserManagementModule({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {ROLE_MATRIX_TREE.map((group) => {
                 if (group.children && group.children.length > 0) {
-                  const childKeys = group.children.map((c) => c.key);
+                  const childKeys = collectSubItemLeafKeys(group.children);
                   return (
                     <Fragment key={group.id}>
                       {/* Parent Group Header Row */}
@@ -1089,6 +1127,97 @@ export function UserManagementModule({
 
                       {/* Child Sub-Module Rows */}
                       {group.children.map((child) => {
+                        if (child.subItems && child.subItems.length > 0) {
+                          const subKeys = collectSubItemLeafKeys(child.subItems);
+                          return (
+                            <Fragment key={child.key}>
+                              <tr className="bg-slate-50/50 dark:bg-slate-900/30 hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors">
+                                <td className="pl-11 pr-4 py-2 text-slate-800 dark:text-slate-100 font-semibold">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-slate-400 select-none">·</span>
+                                    <span>{child.label}</span>
+                                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                      ({child.subItems.length} item)
+                                    </span>
+                                  </div>
+                                </td>
+                                {PERMISSION_COLUMNS.map((col) => {
+                                  const editable =
+                                    canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
+                                  const count = subKeys.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
+                                  const allChecked = count === subKeys.length;
+                                  const someChecked = count > 0 && !allChecked;
+                                  const lockedOff =
+                                    !activeRoleRule.lockedFullAccess &&
+                                    !isFlagEditableForRole(selectedRoleCode, col.key);
+
+                                  return (
+                                    <td key={col.key} className="px-3 py-2 text-center">
+                                      <IndeterminateCheckbox
+                                        checked={allChecked}
+                                        indeterminate={someChecked}
+                                        disabled={!editable}
+                                        onChange={() => toggleGroupFlag(subKeys, col.key)}
+                                        ariaLabel={`Toggle ${col.label} untuk seluruh ${child.label}`}
+                                        title={
+                                          activeRoleRule.lockedFullAccess
+                                            ? 'Super Admin selalu memiliki akses penuh.'
+                                            : lockedOff
+                                              ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                              : `Aktifkan / nonaktifkan ${col.label} untuk seluruh ${child.label}`
+                                        }
+                                      />
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                              {child.subItems.map((sub) => {
+                                const subEntry =
+                                  permByKey.get(sub.key) ??
+                                  getDefaultPermissionForRoleModule(selectedRoleCode, sub.key);
+                                return (
+                                  <tr
+                                    key={sub.key}
+                                    className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                                  >
+                                    <td className="pl-16 pr-4 py-1.5 text-slate-600 dark:text-slate-300 font-medium">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-slate-400 select-none">-</span>
+                                        <span>{sub.label}</span>
+                                      </div>
+                                    </td>
+                                    {PERMISSION_COLUMNS.map((col) => {
+                                      const editable =
+                                        canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
+                                      const lockedOff =
+                                        !activeRoleRule.lockedFullAccess &&
+                                        !isFlagEditableForRole(selectedRoleCode, col.key);
+
+                                      return (
+                                        <td key={col.key} className="px-3 py-1.5 text-center">
+                                          <IndeterminateCheckbox
+                                            checked={Boolean(subEntry[col.key])}
+                                            disabled={!editable}
+                                            onChange={() => togglePermFlag(sub.key, col.key)}
+                                            ariaLabel={`${col.label} untuk ${child.label} - ${sub.label}`}
+                                            title={
+                                              activeRoleRule.lockedFullAccess
+                                                ? 'Super Admin selalu memiliki akses penuh.'
+                                                : lockedOff
+                                                  ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                                  : `${col.label} · ${sub.label}`
+                                            }
+                                          />
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                );
+                              })}
+                            </Fragment>
+                          );
+                        }
+
                         const entry =
                           permByKey.get(child.key) ?? getDefaultPermissionForRoleModule(selectedRoleCode, child.key);
                         return (
@@ -1183,49 +1312,112 @@ export function UserManagementModule({
 
       {/* Create User Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleCreateUser} className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Tambah Akun Pengguna GA</h2>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleCreateUser}
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-2xl p-4 sm:p-5 space-y-3.5"
+          >
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Tambah Akun Pengguna GA
+            </h2>
             <div>
-              <label className="block text-xs font-semibold mb-1">Nama Lengkap</label>
-              <input type="text" required value={uName} onChange={(e) => setUName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Nama Lengkap
+              </label>
+              <input
+                type="text"
+                required
+                value={uName}
+                onChange={(e) => setUName(e.target.value)}
+                placeholder="Masukkan nama lengkap"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Alamat Gmail / Email</label>
-                <input type="email" required value={uEmail} onChange={(e) => setUEmail(e.target.value)} placeholder="nama.anda@gmail.com" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Email
+                </label>
+                <input
+                  type="text"
+                  inputMode="email"
+                  required
+                  value={uEmail}
+                  onChange={(e) => setUEmail(e.target.value)}
+                  placeholder="nama@mayapadahospital.com"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">ID Pegawai</label>
-                <input type="text" value={uEmpId} onChange={(e) => setUEmpId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  ID Pegawai
+                </label>
+                <input
+                  type="text"
+                  value={uEmpId}
+                  onChange={(e) => setUEmpId(e.target.value)}
+                  placeholder="Contoh: GA-101"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Role</label>
-                <select value={uRoleId} onChange={(e) => setURoleId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
-                  {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Departemen</label>
-                <select value={uDeptId} onChange={(e) => setUDeptId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
-                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Cakupan Bagian</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Role
+                </label>
                 <select
-                  value={uRoleId === 'role-user' && uDivScope === 'Semua Bagian' ? 'Driver & Transport' : uDivScope}
+                  value={uRoleId}
                   onChange={(e) => {
-                    const next = e.target.value;
-                    setUDivScope(next);
-                    const subs = GA_DIVISION_CATALOG.find((d) => d.division === next)?.subDivisions ?? ['Seluruh Sub-Bagian'];
-                    setUSubDivScope(next === 'Semua Bagian' ? 'Seluruh Sub-Bagian' : subs[0] ?? 'Seluruh Sub-Bagian');
+                    const nextRole = e.target.value;
+                    setURoleId(nextRole);
+                    if (nextRole === 'role-user' && uDivScope === 'Semua Bagian') {
+                      setUDivScope('Driver & Transport');
+                    }
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  {availableRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {ROLE_DISPLAY_LABEL[r.code] ?? r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Bagian
+                </label>
+                <select
+                  value={uBagian}
+                  onChange={(e) => setUBagian(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  {SIDEBAR_BAGIAN_OPTIONS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Cakupan Bagian
+                </label>
+                <select
+                  value={
+                    uRoleId === 'role-user' && uDivScope === 'Semua Bagian'
+                      ? 'Driver & Transport'
+                      : uDivScope
+                  }
+                  onChange={(e) => setUDivScope(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                 >
                   {GA_DIVISION_CATALOG.filter(
                     (d) => uRoleId !== 'role-user' || d.division !== 'Semua Bagian',
@@ -1237,30 +1429,37 @@ export function UserManagementModule({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Cakupan Sub-Bagian</label>
-                <select
-                  value={uSubDivScope}
-                  onChange={(e) => setUSubDivScope(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Seluruh Sub-Bagian">Seluruh Sub-Bagian</option>
-                  {(GA_DIVISION_CATALOG.find((d) => d.division === uDivScope)?.subDivisions ?? [])
-                    .filter((s) => s !== 'Seluruh Sub-Bagian')
-                    .map((sub) => (
-                      <option key={sub} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
-                </select>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  PIN
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  value={uPin}
+                  onKeyDown={(e) => {
+                    if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
+                  }}
+                  onChange={(e) => setUPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Masukkan PIN angka"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
               </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Kata Sandi Awal (min. 6 karakter)</label>
-              <input type="password" required minLength={6} value={uPassword} onChange={(e) => setUPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Simpan Pengguna</button>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+              >
+                Simpan Pengguna
+              </button>
             </div>
           </form>
         </div>

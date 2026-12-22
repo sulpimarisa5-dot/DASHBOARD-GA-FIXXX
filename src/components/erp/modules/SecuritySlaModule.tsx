@@ -465,6 +465,7 @@ export function SecuritySlaModule({
     setScores(mergedScores);
     setError(null);
     setNotice(`Memuat evaluasi SLA periode ${rec.periodMonth} (${rec.outsource}).`);
+    document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

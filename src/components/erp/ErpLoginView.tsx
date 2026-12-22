@@ -8,6 +8,7 @@ import {
   Sparkles,
   Shirt,
   UserCog,
+  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { ErpAuthStatus, ErpMenuId, ErpUser, RolePermissionEntry } from '../../types/erp';
@@ -55,6 +56,14 @@ const ROLE_CARDS = [
     subtitle: 'Klinis, Sanitasi & Limbah',
     icon: Sparkles,
     accent: 'from-emerald-500/20 to-teal-500/20 text-[#0B2C5F] dark:text-emerald-200',
+  },
+  {
+    pin: '0000',
+    key: 'all_input',
+    title: 'User Semua Bagian',
+    subtitle: 'Hanya Isi Data · Tanpa Edit & Hapus',
+    icon: Users,
+    accent: 'from-cyan-500/20 to-sky-600/20 text-[#0B2C5F] dark:text-cyan-200',
   },
   {
     pin: '6666',
@@ -363,7 +372,7 @@ export function ErpLoginView({
         <div className="md:col-span-5 liquid-glass rounded-[34px] p-6 flex flex-col justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-[#0B2C5F] dark:text-white">
-              4 Role Akses Terpisah
+              5 Role Akses Terpisah
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Setiap kode PIN membuka ruang kerja terisolasi sesuai bagian operasional masing-masing.

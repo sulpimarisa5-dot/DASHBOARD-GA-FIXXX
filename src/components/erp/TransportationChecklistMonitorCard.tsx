@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   Ambulance,
-  ArrowRight,
   Bike,
   Car,
   CheckCircle2,
@@ -12,6 +11,7 @@ import type { DashboardFleetDailyChecklistSummary, SelectedChecklistVehicle } fr
 import {
   getCurrentTransportationShift,
   getTransportationShiftBadgeState,
+  getTransportationShiftPhase,
   mapFleetKindToCategory,
   TRANSPORTATION_SHIFT_WINDOWS,
 } from '../../utils/erpLogic';
@@ -47,7 +47,7 @@ export function TransportationChecklistMonitorCard({
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTick(new Date()), 60_000);
+    const timer = window.setInterval(() => setNowTick(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -137,13 +137,13 @@ export function TransportationChecklistMonitorCard({
           {(['P', 'S', 'M'] as const).map((sk) => {
             const badgeState = getTransportationShiftBadgeState(sk, unit.shifts[sk], selectedShift, nowTick);
             const badgeTitle =
-              sk === 'P' ? 'Shift Pagi (07.00-14.00)' : sk === 'S' ? 'Shift Siang (14.00-21.00)' : 'Shift Malam (21.00-07.00)';
+              sk === 'P' ? 'Shift Pagi (07.01-14.00)' : sk === 'S' ? 'Shift Siang (14.00-21.00)' : 'Shift Malam (21.00-07.00)';
             const statusText =
               badgeState === 'done'
                 ? 'Sudah Diceklis'
                 : badgeState === 'pending'
-                  ? 'Belum Diceklis'
-                  : 'Belum Berjalan / Terkunci';
+                  ? 'Belum Diceklis / Melewati Waktu Shift'
+                  : 'Belum Masuk Waktu Shift';
 
             const badgeCls =
               badgeState === 'done'
@@ -209,33 +209,21 @@ export function TransportationChecklistMonitorCard({
               </div>
             </div>
           </div>
-
-          {variant !== 'dashboard' && (
-            <button
-              type="button"
-              onClick={onOpenChecklist}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#DC2626] dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:underline whitespace-nowrap shrink-0 transition-colors"
-            >
-              Pantau Checklist Operational
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
 
         {/* B. TIGA PILL STATUS SHIFT SEJAJAR (Di Dashboard hanya shift berjalan yang dapat diklik) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
           {shiftPills.map((sp) => {
             const isActiveRealTimeShift = sp.key === activeCurrentShift;
+            const shiftPhase = getTransportationShiftPhase(sp.key, nowTick);
             const isDisabled = variant === 'dashboard' && !isActiveRealTimeShift;
             const isSelected = variant === 'dashboard' ? isActiveRealTimeShift : selectedShift === sp.key;
             const badgeText =
-              variant === 'dashboard'
-                ? `${sp.checkedCount}/${sp.totalCount}`
-                : sp.completed
-                  ? 'Selesai'
-                  : sp.checkedCount === 0
-                    ? 'Belum'
-                    : `${sp.checkedCount}/${sp.totalCount}`;
+              shiftPhase === 'upcoming'
+                ? sp.checkedCount > 0
+                  ? `${sp.checkedCount}/${sp.totalCount}`
+                  : 'Not Yet'
+                : `${sp.checkedCount}/${sp.totalCount}`;
 
             return (
               <button
@@ -255,11 +243,11 @@ export function TransportationChecklistMonitorCard({
                 }
                 className={`px-3.5 py-2.5 rounded-2xl border text-left backdrop-blur-md transition-all duration-150 flex items-center justify-between gap-2 ${
                   isDisabled
-                    ? 'cursor-not-allowed opacity-55 bg-slate-100/80 dark:bg-slate-900/50 border-slate-200/90 dark:border-slate-700/70 text-slate-500 dark:text-slate-400'
-                    : sp.completed
-                      ? isSelected
-                        ? 'cursor-pointer bg-gradient-to-br from-white/95 via-emerald-50/85 to-emerald-100/60 dark:from-emerald-950/60 dark:to-emerald-900/40 border-[#00A859] text-[#007F43] dark:text-emerald-200 shadow-[0_8px_20px_-8px_rgba(0,168,89,0.38)] hover:-translate-y-[1px]'
-                        : 'cursor-pointer bg-gradient-to-br from-white/90 via-emerald-50/70 to-emerald-100/40 dark:from-emerald-950/45 dark:to-emerald-900/30 border-[#00A859]/50 text-[#008A48] dark:text-emerald-300 shadow-[0_6px_16px_-8px_rgba(0,168,89,0.22)] hover:brightness-[1.02]'
+                    ? 'cursor-not-allowed opacity-65 bg-gradient-to-br from-white/90 via-rose-50/65 to-rose-100/45 dark:from-rose-950/40 dark:to-rose-900/25 border-rose-300/75 text-[#B91C1C] dark:text-rose-300'
+                    : isActiveRealTimeShift
+                      ? `cursor-pointer bg-gradient-to-r from-[#0077B6] to-[#1D63B8] border-[#0077B6] text-white dark:from-[#0077B6] dark:to-[#1D63B8] dark:border-sky-400/60 dark:text-white shadow-[0_8px_20px_-8px_rgba(0,119,182,0.5)] hover:brightness-110 ${
+                          isSelected ? 'ring-2 ring-[#0077B6]/35' : ''
+                        }`
                       : isSelected
                         ? 'cursor-pointer bg-gradient-to-br from-white/95 via-rose-50/85 to-rose-100/65 dark:from-rose-950/60 dark:to-rose-900/40 border-rose-400 text-[#B91C1C] dark:text-rose-200 shadow-[0_8px_20px_-8px_rgba(220,38,38,0.28)] hover:-translate-y-[1px]'
                         : 'cursor-pointer bg-gradient-to-br from-white/90 via-rose-50/65 to-rose-100/45 dark:from-rose-950/40 dark:to-rose-900/25 border-rose-300/75 text-[#B91C1C] dark:text-rose-300 shadow-[0_6px_16px_-8px_rgba(220,38,38,0.16)] hover:border-rose-400/90'
@@ -274,8 +262,10 @@ export function TransportationChecklistMonitorCard({
                 </div>
                 <span
                   className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-lg shrink-0 transition-colors ${
-                    isDisabled
-                      ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700'
+                    isActiveRealTimeShift && !isDisabled
+                      ? sp.completed
+                        ? 'bg-[#00A859] text-white border border-white/30'
+                        : 'bg-white/20 text-white border border-white/30'
                       : sp.completed
                         ? 'bg-[#00A859] text-white shadow-xs'
                         : 'bg-rose-500/14 text-[#DC2626] dark:bg-rose-500/25 dark:text-rose-200 border border-rose-300/60 dark:border-rose-500/30'

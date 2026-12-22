@@ -22,9 +22,9 @@ import { erpApi } from '../../utils/erpApi';
 import {
   formatIsoToDdMmYyyy,
   getCurrentTransportationShift,
-  getLocalIsoDate,
-  getOperationalPendingShiftReminders,
+  getOperationalDateIso,
   getOperationalShiftStatus,
+  getTransportationShiftPhase,
   validateChecklistSubmission,
 } from '../../utils/erpLogic';
 import type { CompressedCameraPhoto } from '../../utils/imageCompress';
@@ -48,8 +48,11 @@ interface VehicleHygieneChecklistPanelProps {
   controlledCategory?: VehicleHygieneCategory;
   onCategoryChange?: (category: VehicleHygieneCategory) => void;
   selectedPlateNumber?: string;
+  onPlateChange?: (plateNumber: string) => void;
   controlledDate?: string;
   onDateChange?: (isoDate: string) => void;
+  controlledShift?: VehicleHygieneShift;
+  onShiftChange?: (shift: VehicleHygieneShift) => void;
   readOnlyMode?: boolean;
   titleOverride?: string;
   onSaved?: () => void | Promise<void>;
@@ -76,7 +79,7 @@ const SHIFT_COLUMNS: Array<{
   fullLabel: string;
   windowLabel: string;
 }> = [
-  { key: 'P', headerLabel: 'Pagi (P)', fullLabel: 'Pagi', windowLabel: '07:00 - 14:00' },
+  { key: 'P', headerLabel: 'Pagi (P)', fullLabel: 'Pagi', windowLabel: '07:01 - 14:00' },
   { key: 'S', headerLabel: 'Siang (S)', fullLabel: 'Siang', windowLabel: '14:00 - 21:00' },
   { key: 'M', headerLabel: 'Malam (M)', fullLabel: 'Malam', windowLabel: '21:00 - 07:00' },
 ];
@@ -109,8 +112,11 @@ export function VehicleHygieneChecklistPanel({
   controlledCategory,
   onCategoryChange,
   selectedPlateNumber,
+  onPlateChange,
   controlledDate,
   onDateChange,
+  controlledShift,
+  onShiftChange,
   readOnlyMode = false,
   titleOverride,
   onSaved,
@@ -122,18 +128,17 @@ export function VehicleHygieneChecklistPanel({
   const [internalCategory, setInternalCategory] = useState<VehicleHygieneCategory>(effectiveInitialCat);
   const category = controlledCategory ?? internalCategory;
 
-  const [internalDate, setInternalDate] = useState<string>(() => getLocalIsoDate());
+  const [internalDate, setInternalDate] = useState<string>(() => getOperationalDateIso());
   const logDate = controlledDate ?? internalDate;
 
-  const setLogDateSafe = (nextDate: string) => {
-    if (onDateChange) onDateChange(nextDate);
-    else setInternalDate(nextDate);
-  };
-
-  const setCategorySafe = (nextCat: VehicleHygieneCategory) => {
-    if (onCategoryChange) onCategoryChange(nextCat);
-    else setInternalCategory(nextCat);
-  };
+  const setLogDateSafe = useCallback(
+    (nextDate: string) => {
+      if (onDateChange) onDateChange(nextDate);
+      else setInternalDate(nextDate);
+    },
+    [onDateChange],
+  );
+  void onCategoryChange;
 
   useEffect(() => {
     if (controlledCategory) return;
@@ -157,20 +162,54 @@ export function VehicleHygieneChecklistPanel({
     }
   }, [unitsForCategory, selectedPlate, selectedPlateNumber]);
 
+  useEffect(() => {
+    if (selectedPlate) {
+      onPlateChange?.(selectedPlate);
+    }
+  }, [selectedPlate, onPlateChange]);
+
   const selectedUnit = useMemo(
     () => unitsForCategory.find((u) => u.plateNumber === selectedPlate) ?? unitsForCategory[0],
     [unitsForCategory, selectedPlate],
   );
 
-  const [selectedShift, setSelectedShift] = useState<VehicleHygieneShift>(() =>
-    getCurrentTransportationShift(),
+  const [internalShift, setInternalShift] = useState<VehicleHygieneShift>(
+    () => controlledShift ?? getCurrentTransportationShift(),
+  );
+  const selectedShift = controlledShift ?? internalShift;
+  const setSelectedShift = useCallback(
+    (nextShift: VehicleHygieneShift) => {
+      setInternalShift(nextShift);
+      onShiftChange?.(nextShift);
+    },
+    [onShiftChange],
   );
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
+  const [lastOpDate, setLastOpDate] = useState<string>(() => getOperationalDateIso());
+  const [lastActiveShift, setLastActiveShift] = useState<VehicleHygieneShift>(() =>
+    getCurrentTransportationShift(),
+  );
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowTick(new Date()), 60_000);
+    const id = window.setInterval(() => {
+      const currentNow = new Date();
+      setNowTick(currentNow);
+      const nextOpDate = getOperationalDateIso(currentNow);
+      const nextShift = getCurrentTransportationShift(currentNow);
+      if (nextOpDate !== lastOpDate) {
+        setLastOpDate(nextOpDate);
+        setLogDateSafe(nextOpDate);
+        setSelectedShift(nextShift);
+        setLastActiveShift(nextShift);
+      } else if (nextShift !== lastActiveShift) {
+        setLastActiveShift(nextShift);
+        if (logDate === nextOpDate) {
+          setSelectedShift(nextShift);
+        }
+      }
+    }, 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [lastOpDate, lastActiveShift, logDate, setLogDateSafe, setSelectedShift]);
 
   const [logs, setLogs] = useState<VehicleHygieneLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -180,8 +219,10 @@ export function VehicleHygieneChecklistPanel({
   );
   const [driverName, setDriverName] = useState('');
   const [staffGaName, setStaffGaName] = useState(userName);
+  const [igdName, setIgdName] = useState('');
   const [driverSignature, setDriverSignature] = useState('');
   const [staffGaSignature, setStaffGaSignature] = useState('');
+  const [igdSignature, setIgdSignature] = useState('');
 
   const [photoPreviews, setPhotoPreviews] = useState<Record<string, string>>({});
   const [cameraTargetKey, setCameraTargetKey] = useState<string | null>(null);
@@ -189,6 +230,8 @@ export function VehicleHygieneChecklistPanel({
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [dirtyAfterSave, setDirtyAfterSave] = useState(false);
+  const [justSavedKey, setJustSavedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const patentBarcodeId = useMemo(
@@ -251,13 +294,19 @@ export function VehicleHygieneChecklistPanel({
       setStaffGaName(activeLog.staffGaName || userName);
       setDriverSignature(activeLog.signatureData || '');
       setStaffGaSignature(activeLog.staffGaSignatureData || '');
+      setIgdName(activeLog.igdParaf || '');
+      setIgdSignature(activeLog.igdSignatureData || '');
     } else {
       setItems(baseItems);
       setDriverName('');
       setStaffGaName(userName);
+      setIgdName('');
       setDriverSignature('');
       setStaffGaSignature('');
+      setIgdSignature('');
     }
+    setDirtyAfterSave(false);
+    setDirtyAfterSave(false);
     setFeedback(null);
   }, [logByShift, selectedShift, category, selectedPlate, userName]);
 
@@ -268,24 +317,18 @@ export function VehicleHygieneChecklistPanel({
   );
   const isLocked = activeShiftStatus.locked || readOnlyMode;
 
-  const submittedShifts = useMemo(
-    () => (['P', 'S', 'M'] as const).filter((s) => Boolean(logByShift[s])),
-    [logByShift],
-  );
-
-  const shiftReminders = useMemo(
-    () => getOperationalPendingShiftReminders(submittedShifts, logDate, nowTick),
-    [submittedShifts, logDate, nowTick],
-  );
-
-  const pendingShiftCount = useMemo(
-    () => shiftReminders.filter((r) => !r.submitted).length,
-    [shiftReminders],
-  );
+  const isAmbulance = category === 'Ambulance';
 
   const validation = useMemo(
-    () => validateChecklistSubmission(items, driverSignature, staffGaSignature),
-    [items, driverSignature, staffGaSignature],
+    () =>
+      validateChecklistSubmission(
+        items,
+        driverSignature,
+        staffGaSignature,
+        isAmbulance,
+        igdSignature,
+      ),
+    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature],
   );
 
   const itemByKey = useMemo(() => {
@@ -308,12 +351,14 @@ export function VehicleHygieneChecklistPanel({
         };
       }),
     );
+    setDirtyAfterSave(true);
     setFeedback(null);
   };
 
   const setItemFindingNote = (key: string, note: string) => {
     if (isLocked) return;
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, findingNote: note } : it)));
+    setDirtyAfterSave(true);
     setFeedback(null);
   };
 
@@ -324,6 +369,7 @@ export function VehicleHygieneChecklistPanel({
         it.key === key ? { ...it, findingPhotoId: '', findingPhotoName: '' } : it,
       ),
     );
+    setDirtyAfterSave(true);
     setFeedback(null);
   };
 
@@ -377,6 +423,7 @@ export function VehicleHygieneChecklistPanel({
           : it,
       ),
     );
+    setDirtyAfterSave(true);
     setFeedback(null);
   };
 
@@ -384,9 +431,14 @@ export function VehicleHygieneChecklistPanel({
     return photoPreviews[attachmentId] ?? '';
   };
 
+  const currentShiftKey = `${selectedPlate}|${logDate}|${selectedShift}`;
+
   const handleSave = async () => {
     if (isLocked) {
-      setFeedback({ type: 'err', text: `Tanggal ${formatIsoToDdMmYyyy(logDate)} sudah terkunci.` });
+      setFeedback({
+        type: 'err',
+        text: activeShiftStatus.reason || `Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) terkunci otomatis.`,
+      });
       return;
     }
 
@@ -427,10 +479,14 @@ export function VehicleHygieneChecklistPanel({
         driverParaf: driverName.trim() || userName,
         staffGaName: staffGaName.trim() || userName,
         staffGaSignatureData: staffGaSignature,
+        igdParaf: isAmbulance ? igdName.trim() : '',
+        igdSignatureData: isAmbulance ? igdSignature : '',
         picName: driverName.trim() || userName,
         notes: findingSummary,
       });
 
+      setJustSavedKey(currentShiftKey);
+      setDirtyAfterSave(false);
       setFeedback({
         type: 'ok',
         text: `Checklist Kebersihan ${selectedPlate} Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) berhasil disimpan.`,
@@ -448,6 +504,7 @@ export function VehicleHygieneChecklistPanel({
   };
 
   const activeShiftSaved = Boolean(logByShift[selectedShift]);
+  const isButtonShowingSaved = (activeShiftSaved || justSavedKey === currentShiftKey) && !dirtyAfterSave;
   const activeCameraItem = cameraTargetKey ? itemByKey.get(cameraTargetKey) : null;
   const displayOfficer = driverName.trim() || logByShift[selectedShift]?.driverParaf || '-';
 
@@ -568,54 +625,8 @@ export function VehicleHygieneChecklistPanel({
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              {!controlledCategory && allowedCategories.length > 1 && (
-                <select
-                  aria-label="Pilih Kategori Kebersihan Armada"
-                  value={category}
-                  onChange={(e) => setCategorySafe(e.target.value as VehicleHygieneCategory)}
-                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-[#0D3B7A] dark:text-sky-300"
-                >
-                  {allowedCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80 backdrop-blur-md border border-white/60 dark:border-slate-700">
-                {SHIFT_COLUMNS.map((sc) => {
-                  const isSelected = selectedShift === sc.key;
-                  const isSaved = Boolean(logByShift[sc.key]);
-                  return (
-                    <button
-                      key={sc.key}
-                      type="button"
-                      onClick={() => setSelectedShift(sc.key)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                        isSelected
-                          ? 'bg-gradient-to-r from-[#00A859] to-[#059669] text-white shadow-sm'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/70'
-                      }`}
-                    >
-                      <span>{sc.headerLabel}</span>
-                      {isSaved && (
-                        <CheckCircle2
-                          className={`w-3.5 h-3.5 ${isSelected ? 'text-white' : 'text-emerald-600'}`}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1.5 rounded-xl bg-white/85 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                Terisi: {validation.filledItems} / {validation.totalItems} Item
-              </span>
               {activeShiftSaved ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -632,6 +643,16 @@ export function VehicleHygieneChecklistPanel({
         </div>
       </div>
 
+      {/* ==================== AUTOLOCK BANNER (SEMUA ROLE: SUPER ADMIN, ADMIN, USER) ==================== */}
+      {activeShiftStatus.locked && (
+        <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/60 px-4 py-3 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-2.5 shadow-sm">
+          <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            <strong>Autolock Aktif:</strong> {activeShiftStatus.reason}. Pengisian ceklist (Super Admin, Admin, dan User) hanya dapat dilakukan saat shift yang sedang berlangsung.
+          </span>
+        </div>
+      )}
+
       {/* ==================== 5-COLUMN 3-SHIFT HYGIENE CHECKLIST TABLE ==================== */}
       <div className="rounded-3xl overflow-hidden bg-white/82 dark:bg-slate-900/82 backdrop-blur-xl border border-white/70 dark:border-slate-700/70 shadow-[0_12px_36px_-14px_rgba(13,59,122,0.16)]">
         <div className="overflow-x-auto">
@@ -644,19 +665,36 @@ export function VehicleHygieneChecklistPanel({
                 {SHIFT_COLUMNS.map((sc) => {
                   const isActiveCol = selectedShift === sc.key;
                   const isSaved = Boolean(logByShift[sc.key]);
+                  const colStatus = getOperationalShiftStatus(sc.key, logDate, nowTick);
+                  const opTodayStr = getOperationalDateIso(nowTick);
+                  const colPhase =
+                    logDate < opTodayStr
+                      ? 'elapsed'
+                      : logDate > opTodayStr
+                        ? 'upcoming'
+                        : getTransportationShiftPhase(sc.key, nowTick);
+
+                  const headerColorCls = isSaved
+                    ? 'bg-[#00A859] text-white'
+                    : colPhase === 'elapsed' || colPhase === 'active'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'bg-slate-500/90 text-slate-100';
+
                   return (
                     <th
                       key={sc.key}
                       onClick={() => setSelectedShift(sc.key)}
-                      className={`px-3 py-3 text-center cursor-pointer transition-colors w-[15%] ${
-                        isActiveCol ? 'bg-emerald-500/90 text-white' : 'hover:bg-white/10'
+                      title={`${sc.headerLabel} (${sc.windowLabel}) — ${isSaved ? 'Sudah Terisi' : colPhase === 'upcoming' ? 'Belum Masuk Waktu Shift' : 'Belum Terisi'} ${colStatus.locked ? '(Terkunci Otomatis)' : '(Aktif)'}`}
+                      className={`px-3 py-3 text-center cursor-pointer transition-all w-[15%] border-l border-white/20 ${headerColorCls} ${
+                        isActiveCol ? 'ring-2 ring-inset ring-white/80' : 'hover:brightness-110'
                       }`}
                     >
-                      <div className="text-xs font-extrabold tracking-wide whitespace-nowrap">
-                        {sc.headerLabel}
+                      <div className="text-xs font-extrabold tracking-wide whitespace-nowrap inline-flex items-center justify-center gap-1">
+                        {colStatus.locked && <Lock className="w-3 h-3 shrink-0 opacity-90" />}
+                        <span>{sc.headerLabel}</span>
                       </div>
-                      <div className="text-[10px] text-white/85 font-medium mt-0.5 whitespace-nowrap">
-                        {sc.windowLabel} {isSaved ? '· ✓' : ''}
+                      <div className="text-[10px] text-white/90 font-medium mt-0.5 whitespace-nowrap">
+                        {sc.windowLabel} {isSaved ? '· ✓' : colPhase === 'upcoming' ? '· Belum' : '· Belum Isi'}
                       </div>
                     </th>
                   );
@@ -706,7 +744,7 @@ export function VehicleHygieneChecklistPanel({
               Dokumentasi &amp; Validasi Pemeriksaan — Shift {selectedShift}
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Seluruh item wajib terisi 100%, setiap temuan wajib disertai keterangan + foto kamera langsung, serta kedua tanda tangan digital.
+              Seluruh item wajib terisi 100%, setiap temuan wajib disertai keterangan + foto kamera langsung, serta {isAmbulance ? 'ketiga' : 'kedua'} tanda tangan digital.
             </p>
           </div>
           <span className="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-[#1D63B8]/10 text-[#0D3B7A] dark:text-sky-300 border border-[#1D63B8]/20">
@@ -714,7 +752,7 @@ export function VehicleHygieneChecklistPanel({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className={`grid grid-cols-1 gap-4 ${isAmbulance ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
           <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#0D3B7A] dark:text-sky-300">
@@ -778,6 +816,40 @@ export function VehicleHygieneChecklistPanel({
               disabled={isLocked}
             />
           </div>
+
+          {isAmbulance && (
+            <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#0D3B7A] dark:text-sky-300">
+                  TTD DIGITAL KANIT/PJ IGD
+                </span>
+                {igdSignature ? (
+                  <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
+                ) : (
+                  <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
+                )}
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Nama Kanit / PJ IGD
+                </label>
+                <input
+                  type="text"
+                  disabled={isLocked}
+                  value={igdName}
+                  onChange={(e) => setIgdName(e.target.value)}
+                  placeholder="Nama Kanit / PJ IGD"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35 disabled:opacity-60"
+                />
+              </div>
+              <SignaturePad
+                label="Tanda Tangan Digital"
+                value={igdSignature}
+                onChange={setIgdSignature}
+                disabled={isLocked}
+              />
+            </div>
+          )}
         </div>
 
         {feedback && (
@@ -812,7 +884,7 @@ export function VehicleHygieneChecklistPanel({
                 <span>
                   Lengkapi <strong>{validation.unfilledKeys.length}</strong> item belum diisi,{' '}
                   <strong>{validation.missingFindingNoteKeys.length}</strong> keterangan temuan,{' '}
-                  <strong>{validation.missingFindingPhotoKeys.length}</strong> foto temuan, dan kedua TTD digital.
+                  <strong>{validation.missingFindingPhotoKeys.length}</strong> foto temuan, dan {isAmbulance ? 'ketiga' : 'kedua'} TTD digital.
                 </span>
               )}
             </div>
@@ -821,56 +893,18 @@ export function VehicleHygieneChecklistPanel({
               type="button"
               disabled={saving || isLocked}
               onClick={handleSave}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] hover:brightness-105 text-white text-xs sm:text-sm font-bold shadow-lg shadow-[#0D3B7A]/20 transition-all disabled:opacity-50"
+              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-bold shadow-lg transition-all disabled:opacity-50 ${
+                isButtonShowingSaved
+                  ? 'bg-[#00A859] shadow-[#00A859]/25'
+                  : 'bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] hover:brightness-105 shadow-[#0D3B7A]/20'
+              }`}
             >
-              <Save className="w-4 h-4" />
-              {saving ? 'Menyimpan...' : `Simpan Kebersihan Shift ${selectedShift}`}
+              {isButtonShowingSaved ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+              {saving ? 'Menyimpan...' : isButtonShowingSaved ? 'Disimpan' : `Simpan Kebersihan Shift ${selectedShift}`}
             </button>
           </div>
         )}
       </div>
-
-      {/* ==================== BOTTOM SOFT-RED SHIFT REMINDER BANNER ==================== */}
-      {pendingShiftCount > 0 ? (
-        <div className="rounded-3xl bg-rose-50/85 dark:bg-rose-950/35 backdrop-blur-xl border border-rose-200/90 dark:border-rose-800/70 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-rose-100 dark:bg-rose-900/60 border border-rose-200 dark:border-rose-700 flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-300" />
-            </div>
-            <div>
-              <div className="text-sm font-extrabold text-rose-800 dark:text-rose-200">
-                Pengingat Ceklist Shift Belum Terisi ({selectedPlate} · {formatIsoToDdMmYyyy(logDate)})
-              </div>
-              <div className="text-xs text-rose-700/90 dark:text-rose-300/90 font-medium mt-0.5">
-                Pagi (07:00 - 14:00) · Siang (14:00 - 21:00) · Malam (21:00 - 07:00)
-              </div>
-            </div>
-          </div>
-
-          <span className="self-start sm:self-center shrink-0 px-3.5 py-1.5 rounded-full bg-rose-600 text-white text-xs font-extrabold tracking-wide shadow-sm tabular-nums">
-            {pendingShiftCount} SHIFT PENDING
-          </span>
-        </div>
-      ) : (
-        <div className="rounded-3xl bg-emerald-50/85 dark:bg-emerald-950/35 backdrop-blur-xl border border-emerald-200/90 dark:border-emerald-800/70 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-100 dark:bg-emerald-900/60 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-300" />
-            </div>
-            <div>
-              <div className="text-sm font-extrabold text-emerald-800 dark:text-emerald-200">
-                Seluruh Shift Kebersihan Terisi ({selectedPlate} · {formatIsoToDdMmYyyy(logDate)})
-              </div>
-              <div className="text-xs text-emerald-700/90 dark:text-emerald-300/90">
-                Pagi (07:00 - 14:00) · Siang (14:00 - 21:00) · Malam (21:00 - 07:00)
-              </div>
-            </div>
-          </div>
-          <span className="self-start sm:self-center shrink-0 px-3.5 py-1.5 rounded-full bg-[#00A859] text-white text-xs font-extrabold tracking-wide">
-            3/3 SHIFT LENGKAP
-          </span>
-        </div>
-      )}
 
       {/* ==================== CAMERA-ONLY MODAL ==================== */}
       <CameraCaptureModal
@@ -883,7 +917,7 @@ export function VehicleHygieneChecklistPanel({
       />
 
       {/* ==================== PHOTO LIGHTBOX ==================== */}
-      {lightboxPhoto && (
+      {lightboxPhoto && lightboxPhoto.src && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4"
           role="dialog"
@@ -972,7 +1006,7 @@ function HygieneSectionRows({
           colSpan={5}
           className="px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#0D3B7A] dark:text-sky-300"
         >
-          Kelompok {groupIndex} — {sectionTitle}
+          {(['A', 'B', 'C', 'D'][groupIndex - 1] ?? String(groupIndex))}. {sectionTitle}
         </td>
       </tr>
 
@@ -1094,14 +1128,22 @@ function HygieneSectionRows({
                     </button>
                   </div>
 
-                  {activeState?.findingPhotoId ? (
+                  {activeState?.findingPhotoId ? (() => {
+                    const thumbSrc = resolvePhotoUrl(activeState.findingPhotoId);
+                    return (
                     <div className="flex items-center justify-between gap-2 bg-white/85 dark:bg-slate-900/75 rounded-lg px-2 py-1 border border-slate-200/80 dark:border-slate-700">
                       <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={resolvePhotoUrl(activeState.findingPhotoId)}
-                          alt={activeState.findingPhotoName || 'Bukti foto temuan'}
-                          className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={activeState.findingPhotoName || 'Bukti foto temuan'}
+                            className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+                            <Camera className="w-3.5 h-3.5 text-slate-400" />
+                          </div>
+                        )}
                         <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
                           {activeState.findingPhotoName || 'Foto kamera terlampir'}
                         </span>
@@ -1109,13 +1151,16 @@ function HygieneSectionRows({
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            onPreviewPhoto(
-                              resolvePhotoUrl(activeState.findingPhotoId!),
-                              `${tpl.label} — ${activeState.findingNote || 'Bukti Temuan'}`,
-                            )
-                          }
-                          className="p-1 rounded-md text-[#1D63B8] hover:bg-sky-50 dark:hover:bg-slate-800"
+                          disabled={!thumbSrc}
+                          onClick={() => {
+                            if (thumbSrc) {
+                              onPreviewPhoto(
+                                thumbSrc,
+                                `${tpl.label} — ${activeState.findingNote || 'Bukti Temuan'}`,
+                              );
+                            }
+                          }}
+                          className="p-1 rounded-md text-[#1D63B8] hover:bg-sky-50 dark:hover:bg-slate-800 disabled:opacity-40"
                           aria-label="Lihat foto bukti"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -1132,7 +1177,8 @@ function HygieneSectionRows({
                         )}
                       </div>
                     </div>
-                  ) : (
+                    );
+                  })() : (
                     <div className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
                       {missingNote && missingPhoto
                         ? 'Wajib isi keterangan & ambil foto kamera'

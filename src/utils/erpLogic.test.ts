@@ -24,7 +24,9 @@ import {
   getDefaultDashboardAccessRules,
   getDefaultPermissionForRoleModule,
   getMonthTurnoverInfo,
+  getOperationalDateIso,
   getOperationalPendingShiftReminders,
+  getOperationalShiftStatus,
   getPendingShiftReminders,
   getServiceOdometerIntervalKm,
   getTransportationShiftBadgeState,
@@ -433,8 +435,8 @@ test('formatIndonesianMonthYear and all 5 daily vehicle checklist templates matc
   );
 });
 
-test('ROLE_MATRIX_TREE defines exact 12-module hierarchy and 23 leaf keys', () => {
-  assert.equal(ROLE_MATRIX_TREE.length, 12);
+test('ROLE_MATRIX_TREE defines revised 7-group hierarchy and 26 leaf keys', () => {
+  assert.equal(ROLE_MATRIX_TREE.length, 7);
   assert.deepEqual(
     ROLE_MATRIX_TREE.map((g) => g.label),
     [
@@ -443,20 +445,16 @@ test('ROLE_MATRIX_TREE defines exact 12-module hierarchy and 23 leaf keys', () =
       'Aset Non Medis',
       'Pengelolaan Parkir',
       'Driver & Transport',
-      'SLA',
-      'Security',
-      'Cleaning Service',
-      'Linen & Laundry',
-      'Hygiene',
       'Perizinan',
       'Budget',
     ],
   );
-  assert.equal(ROLE_MATRIX_TREE[0].children?.length, 7);
-  assert.equal(DASHBOARD_MATRIX_KEYS.length, 7);
+  assert.equal(ROLE_MATRIX_TREE[0].children?.length, 8);
+  assert.equal(DASHBOARD_MATRIX_KEYS.length, 8);
   assert.equal(ROLE_MATRIX_TREE[3].children?.length, 4);
-  assert.equal(ROLE_MATRIX_TREE[4].children?.length, 3);
-  assert.equal(ROLE_MATRIX_ALL_KEYS.length, 23);
+  assert.equal(ROLE_MATRIX_TREE[4].children?.length, 4);
+  assert.equal(ROLE_MATRIX_TREE[5].children?.[0].subItems?.length, 4);
+  assert.equal(ROLE_MATRIX_ALL_KEYS.length, 26);
 });
 
 test('Role Access Matrix rules enforce 4-role guardrails and View dependency', () => {
@@ -674,12 +672,20 @@ test('Kartu Pemeriksaan Mobil metadata, operational status labels, and strict ma
   });
   assert.equal(formatIsoToDdMmYyyy('2026-12-09'), '09/12/2026');
 
-  // Pending shift reminders use 07:00-14:00, 14:00-21:00, 21:00-07:00
-  const reminders = getOperationalPendingShiftReminders([], '2026-12-09', new Date(2026, 11, 9, 15, 0, 0));
+  // Pending shift reminders use 07:01-14:00, 14:00-21:00, 21:00-07:00 (07:01 operational day refresh)
+  const sampleAfternoon = new Date(2026, 11, 9, 15, 0, 0);
+  const reminders = getOperationalPendingShiftReminders([], '2026-12-09', sampleAfternoon);
   assert.equal(reminders.filter((r) => !r.submitted).length, 3);
-  assert.equal(reminders[0].windowLabel, '07:00 - 14:00');
+  assert.equal(reminders[0].windowLabel, '07:01 - 14:00');
   assert.equal(reminders[1].windowLabel, '14:00 - 21:00');
   assert.equal(reminders[2].windowLabel, '21:00 - 07:00');
+  // Operational day cutoff at 07:01
+  assert.equal(getOperationalDateIso(new Date(2026, 11, 9, 7, 0, 0)), '2026-12-08');
+  assert.equal(getOperationalDateIso(new Date(2026, 11, 9, 7, 1, 0)), '2026-12-09');
+  // Autolock applies to elapsed and upcoming shifts
+  assert.equal(getOperationalShiftStatus('P', '2026-12-09', sampleAfternoon).locked, true);
+  assert.equal(getOperationalShiftStatus('S', '2026-12-09', sampleAfternoon).locked, false);
+  assert.equal(getOperationalShiftStatus('M', '2026-12-09', sampleAfternoon).locked, true);
 
   // Strict mandatory validation blocks partial checks, missing finding note/photo, or missing signatures
   const incomplete = validateChecklistSubmission(

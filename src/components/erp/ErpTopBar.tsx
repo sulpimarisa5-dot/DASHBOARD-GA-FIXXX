@@ -1,5 +1,4 @@
 import {
-  Bell,
   Building2,
   Menu,
   Moon,
@@ -41,18 +40,18 @@ export function ErpTopBar({
   onToggleTheme,
   onOpenMobileMenu,
 }: ErpTopBarProps) {
-  const [notifOpen, setNotifOpen] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
-
-  const badgeCount = notifications.length;
+  void notifications;
   const isDashboardHome = !activeMenu || activeMenu === 'dashboard';
   const isMortuaryMenu = activeMenu === 'mortuary' || activeMenu === 'mortuary-history';
   const isDriverTransportMenu =
     activeMenu === 'fleet' ||
     activeMenu === 'fleet-usage' ||
     activeMenu === 'fleet-log' ||
+    activeMenu === 'fleet-findings' ||
     activeMenu === 'vehicle-maintenance' ||
     activeMenu === 'div-driver-ambulance';
+  const isGoogleDriveMenu = activeMenu === 'google-drive';
   const headerTitle = isMortuaryMenu
     ? 'Pengelolaan Jenazah (Mortuary)'
     : isDashboardHome
@@ -62,10 +61,12 @@ export function ErpTopBar({
     ? 'Digital Logbook & Mortuary Records Management'
     : isDriverTransportMenu
       ? 'Reliable Mobility, Safe Journey, Exceptional Service'
-      : 'Pusat Monitoring Operasional General Affairs';
+      : isGoogleDriveMenu
+        ? 'Penyimpanan & Manajemen Dokumen Cloud Google Drive'
+        : 'Pusat Monitoring Operasional General Affairs';
 
   return (
-    <header className="sticky top-1.5 sm:top-2.5 lg:top-3 z-30 mx-2 sm:mx-3 lg:mx-6 mt-1.5 sm:mt-2.5 lg:mt-3">
+    <header className="relative z-30 mx-2 sm:mx-3 lg:mx-6 mt-1.5 sm:mt-2.5 lg:mt-3">
       <div
         className="relative overflow-visible rounded-[18px] sm:rounded-[22px] border border-white/30 dark:border-white/20 backdrop-blur-xl px-2 sm:px-3.5 lg:px-5 py-1.5 sm:py-2 lg:py-2.5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-3 lg:gap-4 header-emboss-raised min-h-[58px] sm:min-h-[68px] lg:min-h-[78px]"
         style={{
@@ -155,79 +156,6 @@ export function ErpTopBar({
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-50 shrink-0" />
             <span>GA AI</span>
           </button>
-
-          {/* Tactile Notifications Bell */}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label="Buka notifikasi operasional"
-              className="relative inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full header-btn-tactile text-white cursor-pointer"
-            >
-              <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              {badgeCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-rose-600 ring-2 ring-[#0D3B7A] shadow-sm text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center font-mono tabular-nums">
-                  {badgeCount}
-                </span>
-              )}
-            </button>
-
-            {notifOpen && (
-              <div className="fixed sm:absolute right-2 sm:right-0 top-[68px] sm:top-auto sm:mt-2.5 w-[min(320px,calc(100vw-1rem))] liquid-glass-strong rounded-2xl z-50 overflow-hidden text-slate-900 dark:text-slate-100 shadow-2xl">
-                <div className="px-4 py-3 bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#16803C] text-white flex items-center justify-between">
-                  <span className="text-xs font-bold">
-                    Pengingat &amp; Notifikasi GA ({notifications.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setNotifOpen(false)}
-                    className="px-2.5 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[11px] font-semibold text-white cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-slate-200/60 dark:divide-slate-700/60">
-                  {notifications.length === 0 ? (
-                    <p className="p-4 text-xs text-slate-500 text-center">
-                      Tidak ada pengingat mendesak saat ini.
-                    </p>
-                  ) : (
-                    notifications.map((n) => (
-                      <button
-                        key={n.id}
-                        type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          onNavigateMenu(n.targetMenu);
-                        }}
-                        className="w-full text-left px-4 py-3 hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#0D3B7A] dark:text-white truncate">
-                            {n.title}
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono tabular-nums shrink-0 ${
-                              n.severity === 'critical'
-                                ? 'text-rose-600 font-bold'
-                                : n.severity === 'warning'
-                                  ? 'text-amber-600 font-semibold'
-                                  : 'text-[#1D63B8]'
-                            }`}
-                          >
-                            {n.dueDate}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                          {n.subtitle}
-                        </p>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
 
           {/* Tactile Dark / Light Theme Toggle */}
           <button

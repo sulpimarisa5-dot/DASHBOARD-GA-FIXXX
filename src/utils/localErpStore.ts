@@ -23,6 +23,7 @@ import {
   type ErpUser,
   type FacilityTourRecord,
   type FleetComplianceAlertItem,
+  type FleetFindingItem,
   type FleetOperationalLogRecord,
   type GaBudgetRecord,
   type GaLicenseRecord,
@@ -45,6 +46,7 @@ import {
   type MortuaryApdChecklistRecord,
   type MortuaryRecord,
   type OperationalChecklistMonitorRecord,
+  type OperasionalKendaraanNotificationItem,
   type ParkingCardRecord,
   type ParkingTransactionRecord,
   type PinRoleProfileKey,
@@ -72,12 +74,16 @@ import {
   filterActiveFacilityTours,
   filterActiveWorkPrograms,
   getCurrentTransportationShift,
+  getOperationalDateIso,
   getDefaultDashboardAccessRules,
   getDefaultPermissionForRoleModule,
   getLocalIsoDate,
   getMonthTurnoverInfo,
   getMortuaryMissingFields,
+  getServiceDateAlertWindowDays,
+  getServiceOdometerAlertThresholdKm,
   getServiceOdometerIntervalKm,
+  getTransportationShiftPhase,
   isMaintenanceCompletedStatus,
   isMaintenanceDueActiveStatus,
   isMeetingRoomUsedForDate,
@@ -204,8 +210,11 @@ function addDaysIso(baseIso: string, deltaDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const EXTRA_SIDEBAR_PERMISSION_KEYS = ['sla', 'security', 'cleaning', 'linen', 'hygiene'] as const;
+
 export function buildPermissionsForRole(roleCode: ErpRoleCode): RolePermissionEntry[] {
-  const base = ROLE_MATRIX_ALL_KEYS.map((k) => getDefaultPermissionForRoleModule(roleCode, k));
+  const allKeys = Array.from(new Set([...ROLE_MATRIX_ALL_KEYS, ...EXTRA_SIDEBAR_PERMISSION_KEYS]));
+  const base = allKeys.map((k) => getDefaultPermissionForRoleModule(roleCode, k));
   return syncDerivedModulePermissions(roleCode, base);
 }
 
@@ -214,13 +223,33 @@ export function buildScopedPermissions(
   canEdit = true,
 ): RolePermissionEntry[] {
   const allowSet = new Set(allowedKeys);
-  const entries: RolePermissionEntry[] = ROLE_MATRIX_ALL_KEYS.map((moduleKey) => {
+  const allKeys = Array.from(new Set([...ROLE_MATRIX_ALL_KEYS, ...EXTRA_SIDEBAR_PERMISSION_KEYS]));
+  const entries: RolePermissionEntry[] = allKeys.map((moduleKey) => {
     const allowed = allowSet.has(moduleKey);
     return {
       moduleKey,
       canView: allowed,
       canCreate: allowed,
       canEdit: allowed && canEdit,
+      canDelete: false,
+      canApprove: false,
+    };
+  });
+  return syncDerivedModulePermissions('USER', entries);
+}
+
+export function buildAllInputOnlyPermissions(): RolePermissionEntry[] {
+  const superAdminOnly = new Set(['users', 'settings', 'master-data']);
+  const allKeys = Array.from(
+    new Set([...ROLE_MATRIX_ALL_KEYS, ...EXTRA_SIDEBAR_PERMISSION_KEYS, 'fleet-findings']),
+  );
+  const entries: RolePermissionEntry[] = allKeys.map((moduleKey) => {
+    const allowed = !superAdminOnly.has(moduleKey);
+    return {
+      moduleKey,
+      canView: allowed,
+      canCreate: allowed,
+      canEdit: false,
       canDelete: false,
       canApprove: false,
     };
@@ -349,6 +378,22 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Cleaning Service',
       subDivisionScope: 'Kebersihan & Sweeping',
       pinProfileKey: 'cleaning',
+      status: 'Aktif',
+      createdAt: nowIso,
+    },
+    {
+      id: 'usr-all-input',
+      name: 'User Semua Bagian',
+      email: 'user.ga@mhkn.local',
+      employeeId: 'GA-0000',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Semua Bagian (Input Saja)',
+      departmentId: 'dept-ga',
+      departmentName: 'General Affairs',
+      divisionScope: 'Semua Bagian',
+      subDivisionScope: 'Hanya Isi Data (Tanpa Edit & Hapus)',
+      pinProfileKey: 'all_input',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -1100,6 +1145,28 @@ export function resolvePinProfile(pin: string, officerName?: string): {
     return { token: 'local-pin-cleaning-3333', user, permissions, targetMenu: 'div-cleaning-sweeping' };
   }
 
+  if (cleanPin === '0000') {
+    const name = savedCustomName('all_input', 'User Semua Bagian');
+    const user: ErpUser = {
+      id: 'usr-all-input',
+      name,
+      email: 'user.ga@mhkn.local',
+      employeeId: 'GA-0000',
+      roleId: 'role-user',
+      roleCode: 'USER',
+      roleName: 'User Semua Bagian (Input Saja)',
+      departmentId: 'dept-ga',
+      departmentName: 'General Affairs',
+      divisionScope: 'Semua Bagian',
+      subDivisionScope: 'Hanya Isi Data (Tanpa Edit & Hapus)',
+      pinProfileKey: 'all_input',
+      status: 'Aktif',
+      createdAt: nowIso,
+    };
+    const permissions = buildAllInputOnlyPermissions();
+    return { token: 'local-pin-all-input-0000', user, permissions, targetMenu: 'dashboard' };
+  }
+
   if (cleanPin === '6666') {
     const name = savedCustomName('admin_ga', 'Admin General Affair');
     const adminRec = db.users.find((u) => u.roleCode === 'SUPER_ADMIN');
@@ -1157,9 +1224,9 @@ export function buildDashboardSummaryFromLocalDb(
 
   // 1. Scheduled Servis, Uji KIR, and Pajak Kendaraan (derived strictly from recorded schedules)
   const pendingMaintSchedules = db.vehicleMaintenance
-    .filter((m) => !isMaintenanceCompletedStatus(m.status) && Boolean(m.nextServiceDate || m.serviceDate))
+    .filter((m) => !isMaintenanceCompletedStatus(m.status))
     .map((m) => {
-      const dueDate = m.nextServiceDate || m.serviceDate;
+      const dueDate = m.nextServiceDate || m.serviceDate || '';
       const isDueActive = isMaintenanceDueActiveStatus(m.status);
       return {
         id: m.id,
@@ -1172,10 +1239,10 @@ export function buildDashboardSummaryFromLocalDb(
         lastChecklistDate: m.lastChecklistDate || m.serviceDate,
         dueDate,
         isDueActive,
-        daysRemaining: isDueActive ? -1 : diffDaysFromDate(dueDate),
+        daysRemaining: isDueActive ? -1 : dueDate ? diffDaysFromDate(dueDate) : 999,
       };
     })
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    .sort((a, b) => (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31'));
 
   const pendingKirSchedules = db.vehicleTax
     .filter((t) => t.paymentStatus !== 'Lunas' && Boolean(t.dueDate) && /kir/i.test(t.taxType))
@@ -1537,11 +1604,12 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
+  const operationalToday = getOperationalDateIso();
   const fleetDailyUnits: DashboardFleetDailyUnitStatus[] = db.vehicles.map((v, idx) => {
     const kind: 'mobil' | 'ambulance' | 'motor' =
       v.vehicleType === 'Ambulance' ? 'ambulance' : v.vehicleType === 'Motor' ? 'motor' : 'mobil';
     const logsToday = db.fleetOperationalLogs.filter(
-      (l) => l.logDate === today && l.plateNumber === v.plateNumber,
+      (l) => l.logDate === operationalToday && l.plateNumber === v.plateNumber,
     );
     return {
       plateNumber: v.plateNumber,
@@ -1672,6 +1740,313 @@ export function buildDashboardSummaryFromLocalDb(
   const nearestKir = pendingKirSchedules[0] ?? null;
   const nearestTax = pendingTaxOnlySchedules[0] ?? null;
   const nearestGps = pendingGpsSchedules[0] ?? null;
+
+  // ==================== OPERASIONAL KENDARAAN UNIFIED NOTIFICATION HUB ====================
+  const nowRef = new Date();
+  const currentHour = nowRef.getHours();
+  const isWashNightWindow = currentHour >= 21 || currentHour < 6;
+  const operasionalKendaraanNotifications: OperasionalKendaraanNotificationItem[] = [];
+  const formatDdMmYyLocal = (iso: string | undefined): string => {
+    if (!iso) return '-';
+    const parts = iso.slice(0, 10).split('-');
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso;
+  };
+  const formatDayCountText = (daysRemaining: number): string => {
+    if (daysRemaining === 0) return 'Hari ini';
+    if (daysRemaining < 0) return `Terlambat ${Math.abs(daysRemaining)} hari`;
+    return `${daysRemaining} hari lagi`;
+  };
+
+  // 1. Checklist Monitoring Kendaraan (hanya shift berjalan atau sudah lewat hari ini, hilang bila selesai semua)
+  for (const win of TRANSPORTATION_SHIFT_WINDOWS) {
+    const phase = getTransportationShiftPhase(win.key, nowRef);
+    if (phase !== 'active' && phase !== 'elapsed') continue;
+    const unchecked = fleetDailyUnits.filter((u) => !u.shifts[win.key]);
+    if (unchecked.length === 0) continue;
+    operasionalKendaraanNotifications.push({
+      id: `ok-chk-${win.key}-${today}`,
+      category: 'Checklist',
+      title: `Checklist ${win.label} (${win.windowText})`,
+      subtitle: `${formatDdMmYyLocal(today)} · ${unchecked.length}/${totalVehicles} belum diceklis`,
+      badgeText: `${unchecked.length} Belum`,
+      severity: 'critical',
+      dueDate: today,
+      daysRemaining: 0,
+      targetMenu: 'dashboard-operational-checklist',
+      shiftKey: win.key,
+    });
+  }
+
+  // 2. Servis Kendaraan:
+  //    a) Belum terjadwal tapi odometer tersinkronisasi ceklist harian >= 9.000 km (Mobil/Ambulance) atau >= 1.000 km (Motor) -> otomatis masuk notifikasi (kritis/merah)
+  //    b) Sudah dijadwalkan servis (belum selesai) meskipun odo belum memenuhi target / tanggal masih jauh -> tetap masuk pengingat aktif & Dashboard Operasional Kendaraan
+  const maxChecklistOdoByPlate = new Map<string, number>();
+  for (const log of db.fleetOperationalLogs ?? []) {
+    const odo = Number(log.odometer) || 0;
+    if (odo <= 0) continue;
+    const normPlate = log.plateNumber.trim().toUpperCase();
+    const prev = maxChecklistOdoByPlate.get(normPlate) ?? 0;
+    if (odo > prev) maxChecklistOdoByPlate.set(normPlate, odo);
+  }
+
+  const notifiedServiceVehicleKeys = new Set<string>();
+  for (const v of db.vehicles) {
+    const normPlate = v.plateNumber.trim().toUpperCase();
+    const thresholdKm = getServiceOdometerAlertThresholdKm(v.vehicleType || '');
+    const baselineOdo = typeof v.lastServiceOdometer === 'number' ? v.lastServiceOdometer : 0;
+    const currentOdo = Math.max(
+      Number(v.currentOdometer) || 0,
+      maxChecklistOdoByPlate.get(normPlate) ?? 0,
+    );
+    const deltaKm = Math.max(0, currentOdo - baselineOdo);
+    const hasCompletedLatest = db.vehicleMaintenance.some(
+      (m) =>
+        (m.vehicleId === v.id || m.plateNumber.trim().toUpperCase() === normPlate) &&
+        isMaintenanceCompletedStatus(m.status) &&
+        m.odometer >= currentOdo &&
+        currentOdo > 0,
+    );
+    if (deltaKm >= thresholdKm && !hasCompletedLatest) {
+      const vKey = v.id || normPlate;
+      notifiedServiceVehicleKeys.add(vKey);
+      notifiedServiceVehicleKeys.add(normPlate);
+      operasionalKendaraanNotifications.push({
+        id: `ok-srv-odo-${vKey}`,
+        category: 'Servis',
+        title: `Servis ${v.name} (${v.plateNumber})`,
+        subtitle: `KM ${deltaKm.toLocaleString('id-ID')} / ${thresholdKm.toLocaleString('id-ID')} km`,
+        badgeText: `${deltaKm.toLocaleString('id-ID')} KM`,
+        severity: 'critical',
+        plateNumber: v.plateNumber,
+        targetMenu: 'vehicle-maintenance',
+      });
+    }
+  }
+
+  for (const srv of pendingMaintSchedules) {
+    const normSrvPlate = srv.plateNumber.trim().toUpperCase();
+    const vObj = db.vehicles.find(
+      (v) => v.id === srv.vehicleId || v.plateNumber.trim().toUpperCase() === normSrvPlate,
+    );
+    const vKey = srv.vehicleId || normSrvPlate;
+    if (notifiedServiceVehicleKeys.has(vKey) || notifiedServiceVehicleKeys.has(normSrvPlate)) continue;
+
+    const typeOrName = vObj?.vehicleType || srv.vehicleName || '';
+    const thresholdKm = getServiceOdometerAlertThresholdKm(typeOrName);
+    const intervalKm = getServiceOdometerIntervalKm(typeOrName);
+    const remainingKmTrigger = Math.max(0, intervalKm - thresholdKm);
+    const curOdo = Math.max(
+      Number(vObj?.currentOdometer ?? srv.odometer) || 0,
+      maxChecklistOdoByPlate.get(normSrvPlate) ?? 0,
+    );
+    const nextOdo = Number(srv.nextServiceOdometer) || 0;
+    const odoNearTarget = nextOdo > 0 && curOdo > 0 && nextOdo - curOdo <= remainingKmTrigger;
+    const isCritical = srv.isDueActive || (Boolean(srv.dueDate) && srv.daysRemaining <= 0) || odoNearTarget;
+
+    notifiedServiceVehicleKeys.add(vKey);
+    notifiedServiceVehicleKeys.add(normSrvPlate);
+
+    const windowDays = getServiceDateAlertWindowDays(typeOrName);
+    const subtitle = srv.isDueActive
+      ? `Jatuh tempo servis · ${curOdo.toLocaleString('id-ID')} km`
+      : odoNearTarget && srv.daysRemaining > windowDays
+        ? `KM ${curOdo.toLocaleString('id-ID')} / ${nextOdo.toLocaleString('id-ID')} km`
+        : srv.dueDate
+          ? `${formatDdMmYyLocal(srv.dueDate)} · ${formatDayCountText(srv.daysRemaining)}`
+          : `Terjadwal · ${curOdo.toLocaleString('id-ID')} km`;
+
+    operasionalKendaraanNotifications.push({
+      id: `ok-srv-date-${srv.id}`,
+      category: 'Servis',
+      title: `Servis ${srv.vehicleName} (${srv.plateNumber})`,
+      subtitle,
+      badgeText: srv.isDueActive
+        ? 'Jatuh Tempo'
+        : odoNearTarget && (!srv.dueDate || srv.daysRemaining > windowDays)
+          ? `Sisa ${Math.max(0, nextOdo - curOdo).toLocaleString('id-ID')} KM`
+          : !srv.dueDate
+            ? 'Terjadwal'
+            : srv.daysRemaining === 0
+              ? 'Hari Ini'
+              : srv.daysRemaining < 0
+                ? `Terlambat ${Math.abs(srv.daysRemaining)} hr`
+                : `H-${srv.daysRemaining}`,
+      severity: isCritical ? 'critical' : 'info',
+      ...(srv.dueDate ? { dueDate: srv.dueDate } : {}),
+      daysRemaining: srv.isDueActive ? -1 : srv.dueDate ? srv.daysRemaining : 999,
+      plateNumber: srv.plateNumber,
+      targetMenu: 'vehicle-maintenance',
+    });
+  }
+
+  // 3. GPS (due date <= 1 bulan / 30 hari mendatang, belum Lunas, belum terlewat)
+  for (const gps of pendingGpsSchedules) {
+    if (gps.daysRemaining >= 0 && gps.daysRemaining <= 30) {
+      operasionalKendaraanNotifications.push({
+        id: `ok-gps-${gps.id}`,
+        category: 'GPS',
+        title: `GPS ${gps.vehicleName} (${gps.plateNumber})`,
+        subtitle: `${formatDdMmYyLocal(gps.dueDate)} · ${formatDayCountText(gps.daysRemaining)}`,
+        badgeText: gps.daysRemaining === 0 ? 'Hari Ini' : `H-${gps.daysRemaining}`,
+        severity: gps.daysRemaining <= 0 ? 'critical' : 'info',
+        dueDate: gps.dueDate,
+        daysRemaining: gps.daysRemaining,
+        plateNumber: gps.plateNumber,
+        targetMenu: 'vehicle-tax',
+      });
+    }
+  }
+
+  // 4. SIM Driver (due date <= 1 bulan / 30 hari mendatang, belum terlewat)
+  for (const sim of db.driverSims ?? []) {
+    if (!sim.expiryDate) continue;
+    const days = diffDaysFromDate(sim.expiryDate);
+    if (days >= 0 && days <= 30) {
+      operasionalKendaraanNotifications.push({
+        id: `ok-sim-${sim.id}`,
+        category: 'SIM',
+        title: `${sim.simType} — ${sim.driverName}`,
+        subtitle: `${formatDdMmYyLocal(sim.expiryDate)} · ${formatDayCountText(days)}`,
+        badgeText: days === 0 ? 'Hari Ini' : `H-${days}`,
+        severity: days <= 0 ? 'critical' : 'info',
+        dueDate: sim.expiryDate,
+        daysRemaining: days,
+        targetMenu: 'driver-sim',
+      });
+    }
+  }
+
+  // 5. Pajak (due date <= 2 bulan / 60 hari mendatang, belum Lunas, belum terlewat)
+  for (const tax of pendingTaxOnlySchedules) {
+    if (tax.daysRemaining >= 0 && tax.daysRemaining <= 60) {
+      operasionalKendaraanNotifications.push({
+        id: `ok-tax-${tax.id}`,
+        category: 'Pajak',
+        title: `Pajak ${tax.vehicleName} (${tax.plateNumber})`,
+        subtitle: `${formatDdMmYyLocal(tax.dueDate)} · ${formatDayCountText(tax.daysRemaining)}`,
+        badgeText: tax.daysRemaining === 0 ? 'Hari Ini' : `H-${tax.daysRemaining}`,
+        severity: tax.daysRemaining <= 0 ? 'critical' : 'info',
+        dueDate: tax.dueDate,
+        daysRemaining: tax.daysRemaining,
+        plateNumber: tax.plateNumber,
+        targetMenu: 'vehicle-tax',
+      });
+    }
+  }
+
+  // 6. Uji KIR (due date <= 1 bulan / 30 hari mendatang, belum Lunas, belum terlewat)
+  for (const kir of pendingKirSchedules) {
+    if (kir.daysRemaining >= 0 && kir.daysRemaining <= 30) {
+      operasionalKendaraanNotifications.push({
+        id: `ok-kir-${kir.id}`,
+        category: 'Uji KIR',
+        title: `Uji KIR ${kir.vehicleName} (${kir.plateNumber})`,
+        subtitle: `${formatDdMmYyLocal(kir.dueDate)} · ${formatDayCountText(kir.daysRemaining)}`,
+        badgeText: kir.daysRemaining === 0 ? 'Hari Ini' : `H-${kir.daysRemaining}`,
+        severity: kir.daysRemaining <= 0 ? 'critical' : 'info',
+        dueDate: kir.dueDate,
+        daysRemaining: kir.daysRemaining,
+        plateNumber: kir.plateNumber,
+        targetMenu: 'vehicle-tax',
+      });
+    }
+  }
+
+  // 7. Pencucian Kendaraan (Bulanan: H-7 s/d H-0; Mingguan: muncul pukul 21:00 - 06:00)
+  const dailyFindings: FleetFindingItem[] = [];
+  const weeklyFindings: FleetFindingItem[] = [];
+
+  for (const w of pendingWashSchedules) {
+    const isWeekly = /minggu|weekly/i.test(w.washType || '');
+    if (isWeekly) {
+      const inWeeklyWindow =
+        isWashNightWindow &&
+        (w.daysRemaining === 0 || (currentHour < 6 && w.daysRemaining === -1));
+      if (inWeeklyWindow) {
+        operasionalKendaraanNotifications.push({
+          id: `ok-wash-w-${w.id}`,
+          category: 'Pencucian',
+          title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · 21.00-06.00 · Hari ini`,
+          badgeText: 'Malam Ini',
+          severity: 'critical',
+          dueDate: w.dueDate,
+          daysRemaining: w.daysRemaining,
+          plateNumber: w.plateNumber,
+          targetMenu: 'vehicle-maintenance',
+        });
+      }
+      // Jika tidak dilaksanakan & sudah lewat hari -> masuk Temuan Weekly
+      if (w.daysRemaining < 0 && !(currentHour < 6 && w.daysRemaining === -1)) {
+        weeklyFindings.push({
+          id: `find-w-wash-${w.id}`,
+          period: 'weekly',
+          category: 'Pencucian Kendaraan',
+          date: w.dueDate,
+          plateNumber: w.plateNumber,
+          vehicleLabel: w.vehicleName || w.plateNumber,
+          detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${Math.abs(w.daysRemaining)} hari).`,
+          targetMenu: 'vehicle-maintenance',
+        });
+      }
+    } else if (w.daysRemaining >= 0 && w.daysRemaining <= 7) {
+      operasionalKendaraanNotifications.push({
+        id: `ok-wash-m-${w.id}`,
+        category: 'Pencucian',
+        title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
+        subtitle: `${formatDdMmYyLocal(w.dueDate)} · ${formatDayCountText(w.daysRemaining)}`,
+        badgeText: w.daysRemaining === 0 ? 'Hari Ini' : `H-${w.daysRemaining}`,
+        severity: w.daysRemaining <= 0 ? 'critical' : 'info',
+        dueDate: w.dueDate,
+        daysRemaining: w.daysRemaining,
+        plateNumber: w.plateNumber,
+        targetMenu: 'vehicle-maintenance',
+      });
+    }
+  }
+
+  // Temuan Daily: Checklist Monitoring Kendaraan yang terlewat (kemarin + tanggal sebelumnya s/d H-7 yang punya aktivitas log)
+  const loggedDatesSet = new Set(db.fleetOperationalLogs.map((l) => l.logDate));
+  const checkDatesForFindings: string[] = [];
+  for (let delta = 1; delta <= 7; delta++) {
+    const dStr = addDaysIso(today, -delta);
+    if (delta === 1 || loggedDatesSet.has(dStr)) {
+      checkDatesForFindings.push(dStr);
+    }
+  }
+  for (const fDate of checkDatesForFindings) {
+    for (const v of db.vehicles) {
+      for (const win of TRANSPORTATION_SHIFT_WINDOWS) {
+        const done = db.fleetOperationalLogs.some(
+          (l) => l.logDate === fDate && l.plateNumber === v.plateNumber && l.shift === win.key,
+        );
+        if (!done) {
+          dailyFindings.push({
+            id: `find-d-${fDate}-${v.plateNumber}-${win.key}`,
+            period: 'daily',
+            category: 'Checklist Monitoring',
+            date: fDate,
+            plateNumber: v.plateNumber,
+            vehicleLabel: v.name,
+            detail: `Checklist Shift ${win.label} (${win.windowText}) tidak dilaksanakan pada tanggal ${fDate}.`,
+            shiftKey: win.key,
+            targetMenu: 'dashboard-operational-checklist',
+          });
+        }
+      }
+    }
+  }
+
+  const sevRank: Record<'critical' | 'warning' | 'info', number> = {
+    critical: 0,
+    warning: 1,
+    info: 2,
+  };
+  operasionalKendaraanNotifications.sort((a, b) => {
+    const sr = sevRank[a.severity] - sevRank[b.severity];
+    if (sr !== 0) return sr;
+    return (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999);
+  });
 
   return {
     kpis: {
@@ -1844,6 +2219,11 @@ export function buildDashboardSummaryFromLocalDb(
           M: { checkedCount: mCount, totalCount: totalVehicles, completed: mCount === totalVehicles && totalVehicles > 0 },
         },
         units: fleetDailyUnits,
+      },
+      operasionalKendaraanNotifications,
+      fleetFindings: {
+        daily: dailyFindings,
+        weekly: weeklyFindings,
       },
     },
     workPrograms: {

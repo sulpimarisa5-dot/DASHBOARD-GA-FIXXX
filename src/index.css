@@ -572,7 +572,11 @@
     display: none !important;
   }
 
-  body {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #0f172a !important;
   }
@@ -581,6 +585,7 @@
     padding: 0 !important;
     margin: 0 !important;
     overflow: visible !important;
+    height: auto !important;
   }
 
   .print-report-sheet {

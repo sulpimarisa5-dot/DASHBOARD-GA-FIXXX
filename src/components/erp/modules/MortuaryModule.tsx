@@ -344,6 +344,7 @@ export function MortuaryModule({
     setDocumentationPhotos(Array.isArray(d.documentationPhotos) ? d.documentationPhotos : []);
     setSecurityOfficerName(d.securityOfficerName ?? '');
     setSecurityOfficerSignature(d.securityOfficerSignature ?? '');
+    document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -466,6 +467,7 @@ export function MortuaryModule({
     }
     setError(null);
     setSlide(2);
+    document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -624,7 +626,8 @@ export function MortuaryModule({
 
       await load();
       await onChecklistChanged?.();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan Form Logbook & Informasi Petugas.');
     } finally {
@@ -1846,7 +1849,8 @@ export function MortuaryModule({
                     onClick={() => {
                       setError(null);
                       setSlide(1);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl glass-raised text-xs font-bold text-[#0D3B7A] dark:text-slate-200 hover:brightness-[1.03]"
                   >

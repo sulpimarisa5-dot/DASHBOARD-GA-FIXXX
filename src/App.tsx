@@ -21,6 +21,7 @@ import { DashboardModule } from './components/erp/modules/DashboardModule';
 import { DatabaseWorksheetModule } from './components/erp/modules/DatabaseWorksheetModule';
 import { DivisionOperationsModule } from './components/erp/modules/DivisionOperationsModule';
 import { FleetManagementModule } from './components/erp/modules/FleetManagementModule';
+import { GoogleDriveModule } from './components/erp/modules/GoogleDriveModule';
 import { HygieneModule } from './components/erp/modules/HygieneModule';
 import { LinenLaundryModule } from './components/erp/modules/LinenLaundryModule';
 import {
@@ -122,6 +123,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   fleet: 'Driver & Transport · Ceklist Kendaraan Operasional',
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
   'fleet-log': 'Driver & Transport · Log Kendaraan',
+  'fleet-findings': 'Driver & Transport · Temuan',
   'driver-sim': 'Perizinan · Perizinan Kendaraan · SIM Driver',
   'vehicle-maintenance': 'Driver & Transport · Perawatan Kendaraan',
   'vehicle-tax': 'Perizinan · Perizinan Kendaraan',
@@ -141,6 +143,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-hygiene-pest': 'Hygiene · Pest Control & Uji Lab',
   'div-hygiene-audit': 'Hygiene · Audit Hygiene RS',
   reports: 'Report Center',
+  'google-drive': 'Google Drive',
   settings: 'Settings · Pengaturan & Audit Log',
   users: 'Settings · User Management',
   'master-data': 'Settings · Master Data',
@@ -573,11 +576,13 @@ export default function App() {
         user.pinProfileKey ||
         (user.roleCode === 'SUPER_ADMIN'
           ? 'admin_ga'
-          : (user.divisionScope || '').toLowerCase().includes('linen')
-            ? 'linen'
-            : (user.divisionScope || '').toLowerCase().includes('cleaning')
-              ? 'cleaning'
-              : 'security');
+          : (user.divisionScope || '').toLowerCase().includes('semua')
+            ? 'all_input'
+            : (user.divisionScope || '').toLowerCase().includes('linen')
+              ? 'linen'
+              : (user.divisionScope || '').toLowerCase().includes('cleaning')
+                ? 'cleaning'
+                : 'security');
       window.localStorage.setItem(`mhkn_ga_officer_name_${profileKey}`, trimmed);
     }
     if (token) {
@@ -616,6 +621,12 @@ export default function App() {
     if (token && from && to) loadDashboard(token, from, to, meetingDate);
   };
 
+  const scrollMainToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const el = document.getElementById('erp-main-scroll');
+    if (el) el.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const handleSelectMenu = (menu: ErpMenuId) => {
     setActiveMenu((prev) => {
       if (prev !== menu) {
@@ -623,6 +634,7 @@ export default function App() {
       }
       return menu;
     });
+    scrollMainToTop();
     if (menu.startsWith('dashboard') && token) {
       loadDashboard(token, dateFrom, dateTo, meetingDate);
     }
@@ -642,6 +654,7 @@ export default function App() {
       }
       return hist.slice(0, -1);
     });
+    scrollMainToTop();
   };
 
   const handleOpenVehicleChecklist = (vehicle: SelectedChecklistVehicle) => {
@@ -847,12 +860,15 @@ export default function App() {
       case 'fleet':
       case 'fleet-usage':
       case 'fleet-log':
+      case 'fleet-findings':
         return (
           activeMenu === 'fleet-usage'
             ? checkGranularAccess('fleet-usage', 'fleet')
             : activeMenu === 'fleet-log'
               ? checkGranularAccess('fleet-log', 'fleet')
-              : checkAccess('fleet')
+              : activeMenu === 'fleet-findings'
+                ? checkGranularAccess('fleet-findings', 'fleet')
+                : checkAccess('fleet')
         ) ? (
           <FleetManagementModule
             token={token}
@@ -861,6 +877,7 @@ export default function App() {
             userName={user.name}
             departments={departments}
             fleetDailyStatus={dashboardData?.operationalChecklistMonitor?.fleetDailyStatus}
+            fleetFindings={dashboardData?.operationalChecklistMonitor?.fleetFindings}
             selectedShift={transportMonitorShift}
             onSelectShift={setTransportMonitorShift}
             sectionMode={
@@ -868,7 +885,9 @@ export default function App() {
                 ? 'usage'
                 : activeMenu === 'fleet-log'
                   ? 'log'
-                  : 'checklist'
+                  : activeMenu === 'fleet-findings'
+                    ? 'findings'
+                    : 'checklist'
             }
             onSelectVehicle={handleOpenVehicleChecklist}
             onNavigate={handleSelectMenu}
@@ -1058,6 +1077,8 @@ export default function App() {
         ) : (
           <AccessDenied />
         );
+      case 'google-drive':
+        return <GoogleDriveModule />;
       case 'div-hygiene-kendaraan':
       case 'div-hygiene-periodik':
       case 'div-hygiene-coating':
@@ -1226,7 +1247,10 @@ export default function App() {
           onOpenMobileMenu={() => setMobileOpen(true)}
         />
 
-        <main className="flex-1 w-full max-w-full p-2.5 sm:p-4 lg:p-6 overflow-x-clip space-y-3.5 sm:space-y-4">
+        <main
+          id="erp-main-scroll"
+          className="flex-1 w-full max-w-full p-2.5 sm:p-4 lg:p-6 overflow-x-clip space-y-3.5 sm:space-y-4"
+        >
           {recoveryKeyBanner && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5">
@@ -1298,6 +1322,12 @@ export default function App() {
                 label: 'Log Kendaraan',
                 visible: checkGranularAccess('fleet-log', 'fleet'),
                 activeFor: ['fleet-log'],
+              },
+              {
+                id: 'fleet-findings',
+                label: 'Temuan',
+                visible: checkGranularAccess('fleet-findings', 'fleet'),
+                activeFor: ['fleet-findings'],
               },
             ];
             const perizinanTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [

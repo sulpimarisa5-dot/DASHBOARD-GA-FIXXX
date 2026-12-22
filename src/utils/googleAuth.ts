@@ -1,10 +1,31 @@
 import { getApps, initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, signInWithPopup, signOut, type Auth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.activity',
+  'https://www.googleapis.com/auth/drive.activity.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/drive.apps.readonly',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.install',
+  'https://www.googleapis.com/auth/drive.meet.readonly',
+  'https://www.googleapis.com/auth/drive.metadata',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+  'https://www.googleapis.com/auth/drive.photos.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.scripts',
 ];
 
 export type GoogleAuthErrorCode =
@@ -57,6 +78,7 @@ let cachedAuth: Auth | null = null;
 let cachedProvider: GoogleAuthProvider | null = null;
 // In-memory access token cache (never stored in localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
+let isSigningIn = false;
 
 export function getCurrentOrigin(): string {
   if (typeof window === 'undefined' || !window.location) return '';
@@ -404,6 +426,7 @@ export async function signInWithGooglePopup(): Promise<GoogleSignInResult> {
   const { auth, provider } = getFirebaseAuthAndProvider();
 
   try {
+    isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const accessToken = credential?.accessToken;
@@ -462,11 +485,64 @@ export async function signInWithGooglePopup(): Promise<GoogleSignInResult> {
       'Gagal melakukan autentikasi Google. Silakan gunakan Aktivasi Akun Manual di bawah.',
       { origin },
     );
+  } finally {
+    isSigningIn = false;
   }
+}
+
+export function getGoogleDriveScopes(): readonly string[] {
+  return SCOPES;
 }
 
 export function getCachedGoogleAccessToken(): string | null {
   return cachedAccessToken;
+}
+
+export function clearCachedGoogleAccessToken(): void {
+  cachedAccessToken = null;
+}
+
+export function initGoogleAuth(
+  onAuthSuccess?: (user: User | null, token: string) => void,
+  onAuthFailure?: () => void,
+): () => void {
+  if (!firebaseConfig?.apiKey || !firebaseConfig?.authDomain) {
+    if (cachedAccessToken) {
+      onAuthSuccess?.(null, cachedAccessToken);
+    } else {
+      onAuthFailure?.();
+    }
+    return () => {};
+  }
+
+  let authInstance: Auth;
+  try {
+    authInstance = getFirebaseAuthAndProvider().auth;
+  } catch {
+    if (cachedAccessToken) {
+      onAuthSuccess?.(null, cachedAccessToken);
+    } else {
+      onAuthFailure?.();
+    }
+    return () => {};
+  }
+
+  return onAuthStateChanged(authInstance, (user: User | null) => {
+    if (user) {
+      if (cachedAccessToken) {
+        onAuthSuccess?.(user, cachedAccessToken);
+      } else if (!isSigningIn) {
+        cachedAccessToken = null;
+        onAuthFailure?.();
+      }
+    } else if (cachedAccessToken && !isSigningIn) {
+      // Allow GIS-only token session when user signed in via GIS token client
+      onAuthSuccess?.(null, cachedAccessToken);
+    } else if (!isSigningIn) {
+      cachedAccessToken = null;
+      onAuthFailure?.();
+    }
+  });
 }
 
 export async function signOutGoogle(): Promise<void> {

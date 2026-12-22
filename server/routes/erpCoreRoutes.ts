@@ -208,7 +208,7 @@ const PIN_ROLE_CONFIG: Record<
   string,
   {
     id: string;
-    pinProfileKey: 'security' | 'linen' | 'cleaning' | 'admin_ga';
+    pinProfileKey: 'security' | 'linen' | 'cleaning' | 'all_input' | 'admin_ga';
     defaultName: string;
     email: string;
     employeeId: string;
@@ -258,6 +258,19 @@ const PIN_ROLE_CONFIG: Record<
     divisionScope: 'Cleaning Service',
     subDivisionScope: 'Seluruh Sub-Bagian',
     defaultMenu: 'div-cleaning-sweeping',
+  },
+  '0000': {
+    id: 'usr-pin-all-input',
+    pinProfileKey: 'all_input',
+    defaultName: 'User Semua Bagian',
+    email: 'user.ga@mayapada.co.id',
+    employeeId: 'GA-USR-0000',
+    roleId: 'role-user',
+    roleCode: 'USER',
+    roleName: 'User Semua Bagian (Input Saja)',
+    divisionScope: 'Semua Bagian',
+    subDivisionScope: 'Hanya Isi Data (Tanpa Edit & Hapus)',
+    defaultMenu: 'dashboard',
   },
   '6666': {
     id: 'usr-pin-admin-ga',
@@ -320,20 +333,36 @@ erpCoreRouter.post('/auth/pin-login', (req, res) => {
 
   // Ensure USER role has operational permissions for Security, Linen, Cleaning, SLA & Inspections
   const permissions = getPermissionsForRole(cfg.roleId);
+  const superAdminOnlyKeys = new Set(['users', 'settings', 'master-data']);
   const ensuredPerms =
-    cfg.roleCode === 'USER'
+    cfg.pinProfileKey === 'all_input'
       ? syncDerivedModulePermissions(
           'USER',
           permissions.map((p) => {
-            if (['security', 'linen', 'cleaning', 'sla', 'inspections', 'division-ops'].includes(p.moduleKey)) {
-              return { ...p, canView: true, canCreate: true, canEdit: true };
-            }
-            return p;
+            const allowed = !superAdminOnlyKeys.has(p.moduleKey);
+            return {
+              ...p,
+              canView: allowed,
+              canCreate: allowed,
+              canEdit: false,
+              canDelete: false,
+              canApprove: false,
+            };
           }),
         )
-      : permissions;
+      : cfg.roleCode === 'USER'
+        ? syncDerivedModulePermissions(
+            'USER',
+            permissions.map((p) => {
+              if (['security', 'linen', 'cleaning', 'sla', 'inspections', 'division-ops'].includes(p.moduleKey)) {
+                return { ...p, canView: true, canCreate: true, canEdit: true };
+              }
+              return p;
+            }),
+          )
+        : permissions;
 
-  if (cfg.roleCode === 'USER') {
+  if (cfg.roleCode === 'USER' && cfg.pinProfileKey !== 'all_input') {
     const upsertPerm = db.prepare(
       `INSERT INTO permissions (id, role_id, module_key, can_view, can_create, can_edit, can_delete, can_approve)
        VALUES (?, 'role-user', ?, 1, 1, 1, 0, 0)

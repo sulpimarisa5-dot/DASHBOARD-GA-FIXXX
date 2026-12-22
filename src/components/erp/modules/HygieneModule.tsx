@@ -1,31 +1,49 @@
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   Droplets,
+  FileSpreadsheet,
+  FileText,
   Package,
   Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Truck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type {
+  DashboardFleetDailyChecklistSummary,
   ErpMenuId,
   ErpRoleCode,
   HygieneCategoryKey,
   HygieneDispenserItemRecord,
   HygieneRefillLogRecord,
   RolePermissionEntry,
+  SelectedChecklistVehicle,
   VehicleHygieneCategory,
+  VehicleHygieneLogRecord,
+  VehicleHygieneShift,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
-import { hasGranularModulePermission } from '../../../utils/erpLogic';
+import {
+  canUseChecklistInputMode,
+  getCurrentTransportationShift,
+  getLocalIsoDate,
+  hasGranularModulePermission,
+  resolveChecklistInteractionMode,
+} from '../../../utils/erpLogic';
+import {
+  exportChecklistDailyPdf,
+  exportChecklistMonthlyExcel,
+} from '../../../utils/exportUtils';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { HygieneLogisticsPanel } from '../HygieneLogisticsPanel';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
+import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
 import { VehicleHygieneChecklistPanel } from '../VehicleHygieneChecklistPanel';
 import { DivisionOperationsModule } from './DivisionOperationsModule';
 
@@ -79,6 +97,131 @@ export function HygieneModule({
 
   // Vehicle Hygiene state (synced 2-way via DB)
   const [selectedVehCategory, setSelectedVehCategory] = useState<VehicleHygieneCategory>('Mobil');
+  const [selectedHygieneVehicle, setSelectedHygieneVehicle] = useState<SelectedChecklistVehicle | null>(null);
+  const [hygieneMonitorShift, setHygieneMonitorShift] = useState<VehicleHygieneShift>(() =>
+    getCurrentTransportationShift(),
+  );
+  const [hygieneTodayLogs, setHygieneTodayLogs] = useState<VehicleHygieneLogRecord[]>([]);
+  const canEditHygieneChecklistMode = canUseChecklistInputMode(roleCode) && (canCreate || canEdit);
+  const [requestedHygieneMode, setRequestedHygieneMode] = useState<'view' | 'edit'>(() =>
+    canUseChecklistInputMode(roleCode) && (canCreate || canEdit) ? 'edit' : 'view',
+  );
+  const activeHygieneMode = resolveChecklistInteractionMode(
+    roleCode,
+    canEditHygieneChecklistMode ? requestedHygieneMode : 'view',
+  );
+  const [hygienePdfDate, setHygienePdfDate] = useState<string>(() => getLocalIsoDate());
+  const [hygieneExcelMonth, setHygieneExcelMonth] = useState<string>(() => getLocalIsoDate().slice(0, 7));
+  const [hygieneExporting, setHygieneExporting] = useState<'pdf' | 'excel' | null>(null);
+  const [hygieneExportError, setHygieneExportError] = useState<string | null>(null);
+
+  const loadHygieneTodayLogs = useCallback(async () => {
+    try {
+      const targetDate = hygienePdfDate || getLocalIsoDate();
+      const res = await erpApi.getVehicleHygieneLogs(token, { logDate: targetDate });
+      setHygieneTodayLogs(res.logs ?? []);
+    } catch {
+      setHygieneTodayLogs([]);
+    }
+  }, [token, hygienePdfDate]);
+
+  useEffect(() => {
+    if (menuId !== 'div-hygiene-kendaraan') {
+      setSelectedHygieneVehicle(null);
+      return;
+    }
+    void loadHygieneTodayLogs();
+  }, [menuId, loadHygieneTodayLogs]);
+
+  const hygieneDailySummary = useMemo<DashboardFleetDailyChecklistSummary>(() => {
+    const baseUnits: DashboardFleetDailyChecklistSummary['units'] = [
+      { plateNumber: 'B 1362 CJC', vehicleLabel: 'Fortuner', kind: 'mobil', column: 1, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 7119 IE', vehicleLabel: 'Shuttle Hiace', kind: 'mobil', column: 1, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 1794 SIX', vehicleLabel: 'Ambulance Hiace', kind: 'ambulance', column: 1, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 4368 SPT', vehicleLabel: 'Motor Beat', kind: 'motor', column: 1, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 2898 SRA', vehicleLabel: 'Avanza', kind: 'mobil', column: 2, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 2683 SRB', vehicleLabel: 'Avanza', kind: 'mobil', column: 2, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 1792 SIX', vehicleLabel: 'Ambulance Luxio', kind: 'ambulance', column: 2, shifts: { P: false, S: false, M: false } },
+      { plateNumber: 'B 4374 SKW', vehicleLabel: 'Motor Mio', kind: 'motor', column: 2, shifts: { P: false, S: false, M: false } },
+    ];
+    const logMap = new Map<string, { P: boolean; S: boolean; M: boolean }>();
+    for (const log of hygieneTodayLogs) {
+      const key = log.plateNumber.trim().toUpperCase();
+      const entry = logMap.get(key) ?? { P: false, S: false, M: false };
+      if (log.shift === 'P' || log.shift === 'S' || log.shift === 'M') {
+        entry[log.shift] = true;
+      }
+      logMap.set(key, entry);
+    }
+    const units = baseUnits.map((u) => {
+      const shifts = logMap.get(u.plateNumber.trim().toUpperCase()) ?? { P: false, S: false, M: false };
+      return { ...u, shifts };
+    });
+    const totalVehicles = units.length;
+    const countShift = (s: 'P' | 'S' | 'M') => {
+      const checkedCount = units.filter((u) => u.shifts[s]).length;
+      return { checkedCount, totalCount: totalVehicles, completed: totalVehicles > 0 && checkedCount === totalVehicles };
+    };
+    const activeShift = hygieneMonitorShift;
+    const pendingVehicleCount = units.filter((u) => !u.shifts[activeShift]).length;
+    return {
+      date: hygienePdfDate || getLocalIsoDate(),
+      pendingVehicleCount,
+      totalVehicles,
+      shifts: {
+        P: countShift('P'),
+        S: countShift('S'),
+        M: countShift('M'),
+      },
+      units,
+    };
+  }, [hygieneTodayLogs, hygienePdfDate, hygieneMonitorShift]);
+
+  const handleExportHygienePdf = async () => {
+    setHygieneExporting('pdf');
+    setHygieneExportError(null);
+    try {
+      const targetDate = hygienePdfDate || getLocalIsoDate();
+      const res = await erpApi.getVehicleHygieneLogs(token, {
+        logDate: targetDate,
+        category: selectedVehCategory,
+      });
+      exportChecklistDailyPdf({
+        title: 'Checklist Kebersihan Kendaraan Operasional',
+        categoryLabel: selectedVehCategory,
+        dateIso: targetDate,
+        generatedBy: userName,
+        logs: res.logs,
+      });
+    } catch (err) {
+      setHygieneExportError(err instanceof Error ? err.message : 'Gagal mengekspor laporan PDF harian.');
+    } finally {
+      setHygieneExporting(null);
+    }
+  };
+
+  const handleExportHygieneExcel = async () => {
+    setHygieneExporting('excel');
+    setHygieneExportError(null);
+    try {
+      const targetMonth = hygieneExcelMonth || getLocalIsoDate().slice(0, 7);
+      const res = await erpApi.getVehicleHygieneLogs(token, {
+        month: targetMonth,
+        category: selectedVehCategory,
+      });
+      exportChecklistMonthlyExcel({
+        title: 'Checklist Kebersihan Kendaraan Operasional',
+        categoryLabel: selectedVehCategory,
+        monthIso: targetMonth,
+        generatedBy: userName,
+        logs: res.logs,
+      });
+    } catch (err) {
+      setHygieneExportError(err instanceof Error ? err.message : 'Gagal mengekspor laporan Excel bulanan.');
+    } finally {
+      setHygieneExporting(null);
+    }
+  };
 
   // Dispenser / Monitoring state
   const activeTabMeta = HYGIENE_TABS.find((t) => t.id === menuId) ?? HYGIENE_TABS[0];
@@ -306,44 +449,196 @@ export function HygieneModule({
     <div className="space-y-4">
       <HygieneTabBar activeMenu={menuId} onSelectMenu={onSelectMenu} />
 
-      {/* Ocean Blue Header Banner */}
-      <div className="glass-ocean-header rounded-2xl p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-100">
-            Divisi General Affairs · Modul Hygiene
+      {/* Glass Header for Kebersihan Kendaraan Operasional vs Ocean Blue Banner for other tabs */}
+      {menuId === 'div-hygiene-kendaraan' ? (
+        <div className="rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-white/75 dark:border-slate-700/70 shadow-[0_12px_36px_-14px_rgba(13,59,122,0.16)] p-5 space-y-4">
+          {/* Top Row: Back + Interactive Breadcrumb */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedHygieneVehicle) {
+                    setSelectedHygieneVehicle(null);
+                  } else {
+                    onSelectMenu('dashboard');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700 text-xs font-bold text-[#0D3B7A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-sm transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+
+              <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onSelectMenu('dashboard')}
+                  className="text-slate-500 dark:text-slate-400 hover:text-[#1D63B8] dark:hover:text-sky-300 transition-colors cursor-pointer"
+                >
+                  GA Operations
+                </button>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => onSelectMenu('div-hygiene-periodik')}
+                  className="text-slate-500 dark:text-slate-400 hover:text-[#1D63B8] dark:hover:text-sky-300 transition-colors cursor-pointer"
+                >
+                  Hygiene
+                </button>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {selectedHygieneVehicle ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHygieneVehicle(null)}
+                      className="text-slate-500 dark:text-slate-400 hover:text-[#1D63B8] dark:hover:text-sky-300 transition-colors cursor-pointer"
+                    >
+                      Checklist Kebersihan Kendaraan Operasional
+                    </button>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="text-[#0D3B7A] dark:text-white font-extrabold font-mono">
+                      {selectedHygieneVehicle.plateNumber}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[#0D3B7A] dark:text-white font-extrabold">
+                    Checklist Kebersihan Kendaraan Operasional
+                  </span>
+                )}
+              </nav>
+            </div>
           </div>
-          <h1 className="text-xl font-bold tracking-tight">{activeTabMeta.label}</h1>
-          <p className="text-xs text-sky-100/90">
-            {menuId === 'div-hygiene-kendaraan'
-              ? 'Ceklis harian kebersihan armada operasional (Mobil, Motor, Ambulance) 3 shift tersinkronisasi dengan Operational Checklist & Barcode.'
-              : menuId === 'div-hygiene-logistik'
+
+          {/* Title + Compact Segmented Switcher ("Melihat" | "Mengisi") + Export Controls */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pt-1">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
+                  Checklist Kebersihan Kendaraan Operasional
+                </h1>
+
+                <div
+                  role="group"
+                  aria-label="Mode Checklist Kebersihan Kendaraan Operasional"
+                  className="inline-flex p-[1.5px] rounded-2xl bg-gradient-to-r from-[#1D63B8]/65 via-[#0D3B7A]/40 to-[#00A859]/70 shadow-sm shrink-0"
+                >
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-[14.5px] bg-white/85 dark:bg-slate-900/85 backdrop-blur-md">
+                    <button
+                      type="button"
+                      aria-pressed={activeHygieneMode === 'view'}
+                      onClick={() => setRequestedHygieneMode('view')}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                        activeHygieneMode === 'view'
+                          ? 'bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] text-white shadow-sm'
+                          : 'text-[#0D3B7A] dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
+                      }`}
+                    >
+                      Melihat
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEditHygieneChecklistMode}
+                      aria-pressed={activeHygieneMode === 'edit'}
+                      onClick={() => {
+                        if (canEditHygieneChecklistMode) setRequestedHygieneMode('edit');
+                      }}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                        activeHygieneMode === 'edit'
+                          ? 'bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] text-white shadow-sm cursor-pointer'
+                          : canEditHygieneChecklistMode
+                            ? 'text-[#0D3B7A] dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 cursor-pointer'
+                            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-55'
+                      }`}
+                    >
+                      Mengisi
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Terintegrasi langsung dengan Kartu Kebersihan Kendaraan &amp; menu Hygiene.
+              </p>
+            </div>
+
+            {/* Export Panel */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
+                <input
+                  type="date"
+                  aria-label="Tanggal Harian Export PDF"
+                  value={hygienePdfDate}
+                  onChange={(e) => {
+                    if (e.target.value) setHygienePdfDate(e.target.value);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
+                />
+                <button
+                  type="button"
+                  disabled={hygieneExporting !== null}
+                  onClick={handleExportHygienePdf}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                  title="Ekspor laporan harian ke PDF (3 kolom shift: Pagi, Siang, Malam)"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  {hygieneExporting === 'pdf' ? 'Menyiapkan PDF...' : 'Export to PDF'}
+                </button>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
+                <input
+                  type="month"
+                  aria-label="Bulan Export Excel"
+                  value={hygieneExcelMonth}
+                  onChange={(e) => {
+                    if (e.target.value) setHygieneExcelMonth(e.target.value);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00A859]/35"
+                />
+                <button
+                  type="button"
+                  disabled={hygieneExporting !== null}
+                  onClick={handleExportHygieneExcel}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00A859] to-[#059669] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                  title="Ekspor rekap bulanan ke Excel (3 kolom shift: P, S, M)"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  {hygieneExporting === 'excel' ? 'Menyiapkan Excel...' : 'Export to Excel'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {hygieneExportError && (
+            <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+              <span>{hygieneExportError}</span>
+              <button
+                type="button"
+                onClick={() => setHygieneExportError(null)}
+                className="font-semibold hover:underline cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="glass-ocean-header rounded-2xl p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-100">
+              Divisi General Affairs · Modul Hygiene
+            </div>
+            <h1 className="text-xl font-bold tracking-tight">{activeTabMeta.label}</h1>
+            <p className="text-xs text-sky-100/90">
+              {menuId === 'div-hygiene-logistik'
                 ? 'Laporan permintaan, pengiriman & pemakaian logistik Gudang Umum, Gudang Farmasi, dan Vendor.'
                 : menuId === 'div-hygiene-periodik' || menuId === 'div-hygiene-coating'
                   ? 'Pemantauan jadwal pengerjaan kebersihan periodik & perawatan lantai gedung.'
                   : 'Monitoring real-time kondisi dispenser, pencatatan pengisian ulang, dan kontrol stok unit area RS.'}
-          </p>
-        </div>
-
-        {menuId === 'div-hygiene-kendaraan' ? (
-          <div className="flex items-center gap-2 bg-white/15 backdrop-blur-md px-3 py-2 rounded-xl border border-white/25">
-            <Truck className="w-4 h-4 text-white shrink-0" />
-            <label htmlFor="hygiene-vehicle-cat" className="text-xs font-semibold text-white whitespace-nowrap">
-              Kategori Armada:
-            </label>
-            <select
-              id="hygiene-vehicle-cat"
-              value={selectedVehCategory}
-              onChange={(e) => setSelectedVehCategory(e.target.value as VehicleHygieneCategory)}
-              className="px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs font-bold focus:outline-none"
-            >
-              <option value="Mobil">Mobil</option>
-              <option value="Motor">Motor</option>
-              <option value="Ambulance">Ambulance</option>
-            </select>
+            </p>
           </div>
-        ) : (
-          isDispenserView &&
-          canCreate && (
+
+          {isDispenserView && canCreate && (
             <button
               type="button"
               onClick={openAddModal}
@@ -352,19 +647,45 @@ export function HygieneModule({
               <Plus className="w-4 h-4" />
               Tambah Pengecekan
             </button>
-          )
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* VIEW 1: Kebersihan Kendaraan Operasional */}
-      {menuId === 'div-hygiene-kendaraan' && (
-        <VehicleHygieneChecklistPanel
-          token={token}
-          userName={userName}
-          initialCategory={selectedVehCategory}
-          onSaved={onChecklistChanged}
-        />
-      )}
+      {menuId === 'div-hygiene-kendaraan' &&
+        (selectedHygieneVehicle ? (
+          <VehicleHygieneChecklistPanel
+            token={token}
+            userName={userName}
+            controlledCategory={selectedHygieneVehicle.category}
+            onCategoryChange={setSelectedVehCategory}
+            selectedPlateNumber={selectedHygieneVehicle.plateNumber}
+            controlledDate={hygienePdfDate}
+            onDateChange={setHygienePdfDate}
+            controlledShift={hygieneMonitorShift}
+            onShiftChange={setHygieneMonitorShift}
+            readOnlyMode={activeHygieneMode === 'view'}
+            onSaved={async () => {
+              await loadHygieneTodayLogs();
+              await onChecklistChanged?.();
+            }}
+          />
+        ) : (
+          <TransportationChecklistMonitorCard
+            variant="driver-transport"
+            fleetDaily={hygieneDailySummary}
+            selectedShift={hygieneMonitorShift}
+            onSelectShift={setHygieneMonitorShift}
+            onSelectVehicle={(veh) => {
+              setSelectedVehCategory(veh.category);
+              setSelectedHygieneVehicle(veh);
+            }}
+            onOpenChecklist={() => {
+              setSelectedVehCategory('Mobil');
+              setSelectedHygieneVehicle({ plateNumber: 'B 1362 CJC', category: 'Mobil' });
+            }}
+          />
+        ))}
 
       {/* VIEW 1C: Laporan Logistik Hygiene */}
       {menuId === 'div-hygiene-logistik' && (

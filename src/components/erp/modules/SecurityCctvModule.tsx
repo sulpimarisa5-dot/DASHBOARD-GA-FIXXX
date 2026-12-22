@@ -304,6 +304,7 @@ export function SecurityCctvModule({
     setHandoverProofPhotos(rec.handoverProofPhotos ?? []);
     setError(null);
     setNotice(null);
+    document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -373,6 +374,7 @@ export function SecurityCctvModule({
     setResultText(rec.result);
     setError(null);
     setNotice(null);
+    document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

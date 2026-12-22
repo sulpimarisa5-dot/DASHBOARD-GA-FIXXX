@@ -5,6 +5,7 @@ export type PermissionFlagKey = 'canView' | 'canCreate' | 'canEdit' | 'canDelete
 export interface RoleMatrixSubItem {
   key: string;
   label: string;
+  subItems?: RoleMatrixSubItem[];
 }
 
 export interface RoleMatrixGroup {
@@ -69,42 +70,20 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
     ],
   },
   {
-    number: 6,
-    id: 'group-sla',
-    label: 'SLA',
-    moduleKey: 'sla',
-  },
-  {
-    number: 7,
-    id: 'group-security',
-    label: 'Security',
-    moduleKey: 'security',
-  },
-  {
-    number: 8,
-    id: 'group-cleaning',
-    label: 'Cleaning Service',
-    moduleKey: 'cleaning',
-  },
-  {
-    number: 9,
-    id: 'group-linen',
-    label: 'Linen & Laundry',
-    moduleKey: 'linen',
-  },
-  {
-    number: 10,
-    id: 'group-hygiene',
-    label: 'Hygiene',
-    moduleKey: 'hygiene',
-  },
-  {
     number: 11,
     id: 'group-perizinan',
     label: 'Perizinan',
     children: [
-      { key: 'vehicle-tax', label: 'Perizinan Kendaraan' },
-      { key: 'driver-sim', label: 'SIM Driver' },
+      {
+        key: 'vehicle-tax',
+        label: 'Perizinan Kendaraan',
+        subItems: [
+          { key: 'vehicle-tax-pajak', label: 'Pajak' },
+          { key: 'vehicle-tax-kir', label: 'Uji KIR' },
+          { key: 'vehicle-tax-gps', label: 'GPS' },
+          { key: 'driver-sim', label: 'SIM Driver' },
+        ],
+      },
       { key: 'perizinan-outsource', label: 'Perizinan Outsource' },
       { key: 'perizinan-tenant', label: 'Perizinan Tenant' },
     ],
@@ -128,8 +107,14 @@ export const DASHBOARD_MATRIX_KEYS = [
   'dashboard-warning-list',
 ] as const;
 
+function collectMatrixLeafKeys(items: RoleMatrixSubItem[]): string[] {
+  return items.flatMap((item) =>
+    item.subItems && item.subItems.length > 0 ? collectMatrixLeafKeys(item.subItems) : [item.key],
+  );
+}
+
 export const ROLE_MATRIX_ALL_KEYS: string[] = ROLE_MATRIX_TREE.flatMap((g) =>
-  g.children ? g.children.map((c) => c.key) : g.moduleKey ? [g.moduleKey] : [],
+  g.children ? collectMatrixLeafKeys(g.children) : g.moduleKey ? [g.moduleKey] : [],
 );
 
 export type DashboardOperationalSubMenuId =
@@ -193,6 +178,7 @@ export type ErpMenuId =
   | 'fleet'
   | 'fleet-usage'
   | 'fleet-log'
+  | 'fleet-findings'
   | 'driver-sim'
   | 'parking-revenue'
   | 'vehicle-maintenance'
@@ -205,6 +191,7 @@ export type ErpMenuId =
   | 'inspection-weekly'
   | 'inspection-monthly'
   | 'reports'
+  | 'google-drive'
   | 'master-data'
   | 'users'
   | 'settings'
@@ -262,7 +249,7 @@ export interface ErpRole {
   description: string;
 }
 
-export type PinRoleProfileKey = 'security' | 'linen' | 'cleaning' | 'admin_ga';
+export type PinRoleProfileKey = 'security' | 'linen' | 'cleaning' | 'all_input' | 'admin_ga';
 
 export interface ErpUser {
   id: string;
@@ -1243,6 +1230,11 @@ export interface ErpDashboardSummary {
       simRenewalAlerts?: SimRenewalAlertItem[];
     };
     fleetDailyStatus?: DashboardFleetDailyChecklistSummary;
+    operasionalKendaraanNotifications?: OperasionalKendaraanNotificationItem[];
+    fleetFindings?: {
+      daily: FleetFindingItem[];
+      weekly: FleetFindingItem[];
+    };
   };
   workPrograms: {
     currentMonth: string;
@@ -1286,6 +1278,41 @@ export interface DashboardWarningItem {
   severity: 'critical' | 'warning';
   dueDate?: string;
   plateNumber?: string;
+  targetMenu: ErpMenuId;
+}
+
+export type OperasionalKendaraanCategory =
+  | 'Checklist'
+  | 'Servis'
+  | 'Pencucian'
+  | 'Pajak'
+  | 'Uji KIR'
+  | 'GPS'
+  | 'SIM';
+
+export interface OperasionalKendaraanNotificationItem {
+  id: string;
+  category: OperasionalKendaraanCategory;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  severity: 'critical' | 'warning' | 'info';
+  dueDate?: string;
+  daysRemaining?: number;
+  plateNumber?: string;
+  targetMenu: ErpMenuId;
+  shiftKey?: 'P' | 'S' | 'M';
+}
+
+export interface FleetFindingItem {
+  id: string;
+  period: 'daily' | 'weekly';
+  category: 'Checklist Monitoring' | 'Pencucian Kendaraan';
+  date: string;
+  plateNumber: string;
+  vehicleLabel: string;
+  detail: string;
+  shiftKey?: 'P' | 'S' | 'M';
   targetMenu: ErpMenuId;
 }
 
@@ -1455,6 +1482,8 @@ export interface VehicleHygieneLogRecord {
   driverParaf?: string;
   staffGaName?: string;
   staffGaSignatureData?: string;
+  igdParaf?: string;
+  igdSignatureData?: string;
   notes?: string;
   picName: string;
   updatedAt: string;
@@ -1474,10 +1503,12 @@ export interface FleetOperationalLogRecord {
   staffGaParaf: string;
   staffGaSignatureData?: string;
   igdParaf: string;
+  igdSignatureData?: string;
   picName: string;
   signatureData: string;
   odometer?: number;
   notes: string;
+  generalNotes?: string;
   photoAttachments?: Array<{ attachmentId: string; fileName: string }>;
   updatedAt: string;
 }

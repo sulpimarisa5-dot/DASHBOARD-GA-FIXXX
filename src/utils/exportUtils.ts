@@ -447,10 +447,17 @@ export function exportChecklistDailyPdf(options: {
   categoryLabel: string;
   dateIso: string;
   generatedBy: string;
+  plateNumber?: string;
   logs: ChecklistExportLogInput[];
 }): void {
   const [yr, mo, dy] = (options.dateIso || '').slice(0, 10).split('-');
   const displayDate = yr && mo && dy ? `${dy}/${mo}/${yr}` : options.dateIso;
+  const targetPlate = (options.plateNumber || '').trim();
+  const normPlate = targetPlate.toUpperCase();
+  const filteredLogs =
+    normPlate && normPlate !== 'ALL'
+      ? options.logs.filter((l) => l.plateNumber.trim().toUpperCase() === normPlate)
+      : options.logs;
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -467,12 +474,17 @@ export function exportChecklistDailyPdf(options: {
 
   doc.setFontSize(10.5);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${options.title} (${options.categoryLabel}) — Laporan Harian ${displayDate}`, 32, 46);
+  const plateTitlePart = targetPlate && normPlate !== 'ALL' ? ` · ${targetPlate}` : '';
+  doc.text(
+    `${options.title} (${options.categoryLabel}${plateTitlePart}) — Laporan Harian ${displayDate}`,
+    32,
+    46,
+  );
 
   doc.setTextColor(51, 65, 85);
   doc.setFontSize(8.5);
   doc.text(
-    `Tanggal Pemeriksaan: ${displayDate}  |  Kolom Shift: Pagi / Siang / Malam  |  Dicetak oleh: ${options.generatedBy}`,
+    `Tanggal Pemeriksaan: ${displayDate}${plateTitlePart}  |  Kolom Shift: Pagi / Siang / Malam  |  Dicetak oleh: ${options.generatedBy}`,
     32,
     82,
   );
@@ -492,7 +504,7 @@ export function exportChecklistDailyPdf(options: {
     'Driver / Staff GA',
   ];
 
-  const pivoted = buildChecklistExportPivotRows(options.logs, 'full');
+  const pivoted = buildChecklistExportPivotRows(filteredLogs, 'full');
   const rows: string[][] = pivoted.map((r) => [
     r.displayDate,
     r.vehicleCategory,
@@ -553,7 +565,11 @@ export function exportChecklistDailyPdf(options: {
   });
 
   const safeSlug = options.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  doc.save(`${safeSlug}-${options.categoryLabel.toLowerCase()}-${options.dateIso}.pdf`);
+  const plateSlug =
+    targetPlate && normPlate !== 'ALL'
+      ? `-${targetPlate.replace(/\s+/g, '_').replace(/[^A-Za-z0-9_-]/g, '')}`
+      : '';
+  doc.save(`${safeSlug}-${options.categoryLabel.toLowerCase()}${plateSlug}-${options.dateIso}.pdf`);
 }
 
 export function exportChecklistMonthlyExcel(options: {

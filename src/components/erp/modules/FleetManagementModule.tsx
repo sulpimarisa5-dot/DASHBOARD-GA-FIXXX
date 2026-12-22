@@ -1,9 +1,13 @@
 import {
+  AlertTriangle,
   BarChart3,
   Calendar,
   Camera,
+  CheckCircle2,
+  ClipboardCheck,
   CreditCard,
   Download,
+  Droplets,
   Eye,
   ImagePlus,
   Lock,
@@ -27,6 +31,7 @@ import type {
   DepartmentRecord,
   ErpMenuId,
   ErpRoleCode,
+  FleetFindingItem,
   MortuaryDocumentationPhoto,
   RolePermissionEntry,
   SelectedChecklistVehicle,
@@ -54,9 +59,10 @@ interface FleetManagementModuleProps {
   userName: string;
   departments: DepartmentRecord[];
   fleetDailyStatus?: DashboardFleetDailyChecklistSummary;
+  fleetFindings?: { daily: FleetFindingItem[]; weekly: FleetFindingItem[] };
   selectedShift?: 'P' | 'S' | 'M';
   onSelectShift?: (shift: 'P' | 'S' | 'M') => void;
-  sectionMode?: 'checklist' | 'usage' | 'log';
+  sectionMode?: 'checklist' | 'usage' | 'log' | 'findings';
   onSelectVehicle?: (vehicle: SelectedChecklistVehicle) => void;
   onNavigate?: (menu: ErpMenuId) => void;
   onChecklistChanged?: () => void | Promise<void>;
@@ -133,6 +139,7 @@ export function FleetManagementModule({
   permissions,
   userName,
   fleetDailyStatus,
+  fleetFindings,
   selectedShift,
   onSelectShift,
   sectionMode = 'checklist',
@@ -196,6 +203,7 @@ export function FleetManagementModule({
 
   const canCreate = hasModulePermission(roleCode, permissions, 'fleet', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'fleet', 'edit');
+  const canDelete = hasModulePermission(roleCode, permissions, 'fleet', 'delete');
 
   // Build ordered vehicle dropdown options ensuring all 6 preset vehicles from the card table are always listed first
   const cardVehicleOptions = useMemo(() => {
@@ -626,14 +634,18 @@ export function FleetManagementModule({
               ? 'Rekap Pemakaian Kendaraan'
               : sectionMode === 'log'
                 ? 'Log Kendaraan'
-                : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
+                : sectionMode === 'findings'
+                  ? 'Temuan'
+                  : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {sectionMode === 'usage'
               ? 'Rekapitulasi pemakaian Kartu RFID, Kartu Elektronik (E-Toll / Parkir), serta analitik penggunaan kendaraan operasional.'
               : sectionMode === 'log'
                 ? 'Pencatatan keluar-masuk kendaraan operasional, pengisian bahan bakar, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
-                : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
+                : sectionMode === 'findings'
+                  ? 'Daftar temuan keterlambatan Checklist Monitoring Kendaraan (Daily) dan Pencucian Kendaraan mingguan (Weekly).'
+                  : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
           </p>
         </div>
       </div>
@@ -669,6 +681,16 @@ export function FleetManagementModule({
       {/* ==================== MODE 3: LOG KENDARAAN ==================== */}
       {sectionMode === 'log' && (
         <VehicleLogPanel vehicles={cardVehicleOptions} userName={userName} />
+      )}
+
+      {/* ==================== MODE 4: TEMUAN (DAILY & WEEKLY) ==================== */}
+      {sectionMode === 'findings' && (
+        <FleetFindingsSection
+          dailyFindings={fleetFindings?.daily ?? []}
+          weeklyFindings={fleetFindings?.weekly ?? []}
+          canDelete={canDelete}
+          onNavigate={onNavigate}
+        />
       )}
 
       {/* ==================== MODE 2: REKAP PEMAKAIAN KENDARAAN ==================== */}
@@ -1844,6 +1866,284 @@ export function FleetManagementModule({
         onClose={() => setCameraOpen(false)}
         onCapture={handleCameraCapture}
       />
+    </div>
+  );
+}
+
+const DISMISSED_FINDINGS_STORAGE_KEY = 'mhkn_ga_dismissed_fleet_findings_v1';
+
+function loadDismissedFindingIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_FINDINGS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedFindingIds(ids: Set<string>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function FleetFindingsSection({
+  dailyFindings,
+  weeklyFindings,
+  canDelete,
+  onNavigate,
+}: {
+  dailyFindings: FleetFindingItem[];
+  weeklyFindings: FleetFindingItem[];
+  canDelete: boolean;
+  onNavigate?: (menu: ErpMenuId) => void;
+}) {
+  const [tab, setTab] = useState<'daily' | 'weekly'>('daily');
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const visibleDaily = useMemo(
+    () => dailyFindings.filter((item) => !dismissedIds.has(item.id)),
+    [dailyFindings, dismissedIds],
+  );
+  const visibleWeekly = useMemo(
+    () => weeklyFindings.filter((item) => !dismissedIds.has(item.id)),
+    [weeklyFindings, dismissedIds],
+  );
+  const activeList = tab === 'daily' ? visibleDaily : visibleWeekly;
+
+  const handleDeleteFinding = (id: string) => {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      saveDismissedFindingIds(next);
+      return next;
+    });
+    setConfirmDeleteId(null);
+  };
+
+  const formatDdMmYy = (iso: string) => {
+    const parts = (iso || '').slice(0, 10).split('-');
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}` : iso || '-';
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Sub-sub-menu Pills: Daily & Weekly */}
+      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-sunken border border-white/75 dark:border-slate-700/70">
+        <button
+          type="button"
+          onClick={() => {
+            setTab('daily');
+            setConfirmDeleteId(null);
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer ${
+            tab === 'daily'
+              ? 'bg-[#0D3B7A] text-white shadow-sm'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <span>Daily</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+              tab === 'daily'
+                ? 'bg-white/20 text-white'
+                : visibleDaily.length > 0
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-emerald-500/15 text-[#00A859]'
+            }`}
+          >
+            {visibleDaily.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab('weekly');
+            setConfirmDeleteId(null);
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer ${
+            tab === 'weekly'
+              ? 'bg-[#0D3B7A] text-white shadow-sm'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <span>Weekly</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+              tab === 'weekly'
+                ? 'bg-white/20 text-white'
+                : visibleWeekly.length > 0
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-emerald-500/15 text-[#00A859]'
+            }`}
+          >
+            {visibleWeekly.length}
+          </span>
+        </button>
+      </div>
+
+      {/* History Table Card */}
+      <section className="glass-raised rounded-2xl overflow-hidden border border-white/90 dark:border-sky-400/20">
+        <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-700/70">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                activeList.length > 0
+                  ? 'bg-rose-500/12 text-[#DC2626] border border-rose-300/60'
+                  : 'bg-emerald-500/12 text-[#00A859] border border-emerald-300/60'
+              }`}
+            >
+              {activeList.length > 0 ? (
+                <AlertTriangle className="w-4 h-4" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#0D3B7A] dark:text-white">
+                {tab === 'daily'
+                  ? 'Riwayat Temuan Daily — Checklist Monitoring Kendaraan'
+                  : 'Riwayat Temuan Weekly — Pencucian Kendaraan Mingguan'}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tab === 'daily'
+                  ? 'Riwayat shift checklist kendaraan yang tidak terlaksana setelah melewati 1 hari.'
+                  : 'Riwayat jadwal pencucian kendaraan mingguan yang tidak dilaksanakan melewati jadwal.'}
+              </p>
+            </div>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-mono font-bold ${
+              activeList.length > 0
+                ? 'bg-[#DC2626] text-white'
+                : 'bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300'
+            }`}
+          >
+            {activeList.length} Riwayat
+          </span>
+        </div>
+
+        {activeList.length === 0 ? (
+          <div className="p-5">
+            <div className="rounded-2xl glass-sunken p-5 border border-emerald-500/25 bg-emerald-50/45 dark:bg-emerald-950/20 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#00A859]/15 text-[#00A859] dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-[#007F43] dark:text-emerald-300">
+                  Tidak ada riwayat temuan {tab === 'daily' ? 'Daily' : 'Weekly'}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-400">
+                  {tab === 'daily'
+                    ? 'Seluruh checklist kendaraan harian sudah terpenuhi tepat waktu atau telah dibersihkan dari riwayat.'
+                    : 'Seluruh jadwal pencucian kendaraan mingguan sudah dilaksanakan atau telah dibersihkan dari riwayat.'}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead>
+                <tr className="bg-gradient-to-r from-[#0D3B7A] via-[#154F9C] to-[#007F43] text-white text-[11px] font-bold uppercase tracking-wide">
+                  <th className="px-4 py-3 w-[100px]">Tanggal</th>
+                  <th className="px-4 py-3 w-[190px]">Kendaraan &amp; Plat</th>
+                  <th className="px-4 py-3 w-[150px]">Kategori</th>
+                  <th className="px-4 py-3">Keterangan</th>
+                  <th className="px-4 py-3 text-right w-[210px]">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700/70 text-xs">
+                {activeList.map((item) => {
+                  const isConfirming = confirmDeleteId === item.id;
+                  return (
+                    <tr
+                      key={item.id}
+                      className="bg-white/75 dark:bg-slate-900/55 hover:bg-sky-50/70 dark:hover:bg-slate-800/70 transition-colors"
+                    >
+                      <td className="px-4 py-3 font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                        {formatDdMmYy(item.date)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {item.vehicleLabel}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#0D3B7A] dark:text-sky-300">
+                          {item.plateNumber}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="inline-flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
+                          {item.category === 'Pencucian Kendaraan' ? (
+                            <Droplets className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{item.category}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                        {item.detail}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {onNavigate && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(item.targetMenu)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0077B6] hover:brightness-110 text-white text-[11px] font-bold transition-all cursor-pointer"
+                            >
+                              {item.category === 'Pencucian Kendaraan' ? 'Buka' : 'Lengkapi'}
+                            </button>
+                          )}
+                          {canDelete && (
+                            isConfirming ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteFinding(item.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.id)}
+                                title="Hapus dari riwayat temuan"
+                                aria-label="Hapus temuan"
+                                className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 text-[#DC2626] dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
