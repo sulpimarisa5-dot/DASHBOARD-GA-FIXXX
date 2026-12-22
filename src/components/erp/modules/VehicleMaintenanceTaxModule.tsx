@@ -208,7 +208,7 @@ export function VehicleMaintenanceModule({
   userName,
   onChecklistChanged,
 }: MaintTaxProps) {
-  const [subTab, setSubTab] = useState<'servis' | 'pencucian'>('pencucian');
+  const [subTab, setSubTab] = useState<'servis' | 'pencucian'>('servis');
   const [selectedCleaningSlot, setSelectedCleaningSlot] = useState<CleaningSlotKey>(
     () => getCleaningSlotKeyForDate(getTodayIso()) ?? 'M1',
   );
