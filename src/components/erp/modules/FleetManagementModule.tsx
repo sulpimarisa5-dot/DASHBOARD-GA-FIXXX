@@ -180,6 +180,16 @@ export function FleetManagementModule({
   const [cNotes, setCNotes] = useState('');
   const [exportingExcel, setExportingExcel] = useState(false);
   const [cEvidencePhotos, setCEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
+  // Modal Catat Pengisian Kartu (RFID / Elektronik)
+  const [topUpModalOpen, setTopUpModalOpen] = useState(false);
+  const [tVehicleId, setTVehicleId] = useState('');
+  const [tCardNumber, setTCardNumber] = useState('');
+  const [tDate, setTDate] = useState(() => getTodayIso());
+  const [tInitialBalance, setTInitialBalance] = useState('0');
+  const [tTopUpAmount, setTTopUpAmount] = useState('');
+  const [tNotes, setTNotes] = useState('');
+  const [tEvidencePhotos, setTEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
+  const [cameraTarget, setCameraTarget] = useState<'usage' | 'topup'>('usage');
   const [compressingGallery, setCompressingGallery] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [galleryViewerPhotos, setGalleryViewerPhotos] = useState<MortuaryDocumentationPhoto[] | null>(null);
@@ -365,6 +375,18 @@ export function FleetManagementModule({
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
+    if (cameraTarget === 'topup') {
+      setTEvidencePhotos((prev) => [
+        ...prev,
+        {
+          dataUrl: photo.dataUrl,
+          fileName: photo.fileName,
+          sizeBytes: photo.sizeBytes,
+        },
+      ]);
+      setCameraOpen(false);
+      return;
+    }
     setCEvidencePhotos((prev) => [
       ...prev,
       {
@@ -480,6 +502,94 @@ export function FleetManagementModule({
       await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus catatan pemakaian kartu.');
+    }
+  };
+
+  const latestBalanceForPlate = (plateNumber: string): number => {
+    const records = cardRecords
+      .filter(
+        (r) =>
+          r.cardType === cardTab &&
+          normalizePlate(r.plateNumber) === normalizePlate(plateNumber),
+      )
+      .sort((a, b) => (a.usageDate || '').localeCompare(b.usageDate || ''));
+    return records.length > 0 ? records[records.length - 1].balanceAfter || 0 : 0;
+  };
+
+  const openTopUpForm = () => {
+    setError(null);
+    const filteredOpt =
+      cardVehicleFilter !== 'ALL'
+        ? cardVehicleOptions.find(
+            (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
+          )
+        : undefined;
+    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
+    if (defaultOpt) {
+      setTVehicleId(defaultOpt.id);
+      setTCardNumber(resolveCardNumberForOption(defaultOpt, cardTab));
+      setTInitialBalance(String(latestBalanceForPlate(defaultOpt.plateNumber)));
+    } else {
+      setTVehicleId('');
+      setTCardNumber('');
+      setTInitialBalance('0');
+    }
+    setTDate(getTodayIso());
+    setTTopUpAmount('');
+    setTNotes('');
+    setTEvidencePhotos([]);
+    setTopUpModalOpen(true);
+  };
+
+  const handleTopUpVehicleChange = (vid: string) => {
+    setTVehicleId(vid);
+    const opt = cardVehicleOptions.find((x) => x.id === vid);
+    setTCardNumber(opt?.preset ? resolveCardNumberForOption(opt, cardTab) : '');
+    if (opt) setTInitialBalance(String(latestBalanceForPlate(opt.plateNumber)));
+  };
+
+  const topUpEndBalance = (Number(tInitialBalance) || 0) + (Number(tTopUpAmount) || 0);
+
+  const handleSaveTopUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const topUpNum = Number(tTopUpAmount) || 0;
+    if (topUpNum <= 0) {
+      setError('Nominal pengisian wajib diisi lebih dari 0.');
+      return;
+    }
+    const opt = cardVehicleOptions.find((x) => x.id === tVehicleId);
+    try {
+      await erpApi.createVehicleCardUsage(token, {
+        cardType: cardTab,
+        cardNumber: tCardNumber.trim(),
+        vehicleId: tVehicleId,
+        vehicleName: opt?.displayName ?? '',
+        plateNumber: opt?.plateNumber ?? '',
+        driver: opt?.driver ?? '',
+        user: '',
+        usageDate: tDate,
+        location: '',
+        locations: [],
+        purpose: `Pengisian Kartu ${cardTab}`,
+        fuelLiters: 0,
+        fuelCost: 0,
+        fuelType: undefined,
+        amount: 0,
+        initialBalance: Number(tInitialBalance) || 0,
+        topUp: topUpNum,
+        balanceAfter: topUpEndBalance,
+        tollEntries: [],
+        portal: '',
+        status: 'Selesai',
+        notes: tNotes.trim(),
+        evidencePhotos: tEvidencePhotos,
+      });
+      setTopUpModalOpen(false);
+      await load();
+      await onChecklistChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan pengisian kartu.');
     }
   };
 
@@ -716,146 +826,7 @@ export function FleetManagementModule({
       {/* ==================== MODE 2: REKAP PEMAKAIAN KENDARAAN ==================== */}
       {sectionMode === 'usage' && (
         <div className="space-y-6">
-          {/* Toolbar: Export Excel + Periode Dropdown + Catat Pemakaian & Sub-sub-menu Kartu RFID / Elektronik */}
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="flex flex-col items-start gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Periode export pemakaian kartu"
-                  value={usageExportScope}
-                  onChange={(e) =>
-                    setUsageExportScope(e.target.value as 'ALL' | 'WEEK' | 'MONTH' | 'YEAR')
-                  }
-                  className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
-                >
-                  <option value="ALL">Export: Semua</option>
-                  <option value="WEEK">Export: Perminggu</option>
-                  <option value="MONTH">Export: Bulan</option>
-                  <option value="YEAR">Export: Tahun</option>
-                </select>
-                {usageExportScope === 'WEEK' && (
-                  <input
-                    type="date"
-                    aria-label="Pilih tanggal minggu export"
-                    value={usageExportDate}
-                    onChange={(e) => setUsageExportDate(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
-                  />
-                )}
-                {usageExportScope === 'MONTH' && (
-                  <input
-                    type="month"
-                    aria-label="Pilih bulan export"
-                    value={usageExportMonth}
-                    onChange={(e) => setUsageExportMonth(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
-                  />
-                )}
-                {usageExportScope === 'YEAR' && (
-                  <select
-                    aria-label="Pilih tahun export"
-                    value={usageExportYear}
-                    onChange={(e) => setUsageExportYear(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold"
-                  >
-                    {availableUsageYears.map((yr) => (
-                      <option key={yr} value={yr}>
-                        {yr}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button
-                  type="button"
-                  disabled={exportingExcel}
-                  onClick={async () => {
-                    const targetWeekKey = getWeekBucket(usageExportDate).key;
-                    const matchPeriod = (r: VehicleCardUsageRecord) => {
-                      const d = (r.usageDate || '').slice(0, 10);
-                      if (usageExportScope === 'WEEK') {
-                        return getWeekBucket(d).key === targetWeekKey;
-                      }
-                      if (usageExportScope === 'MONTH') {
-                        return d.slice(0, 7) === usageExportMonth;
-                      }
-                      if (usageExportScope === 'YEAR') {
-                        return d.slice(0, 4) === usageExportYear;
-                      }
-                      return true;
-                    };
-
-                    const filteredRfid = rfidRecords.filter(matchPeriod);
-                    const filteredElec = electronicRecords.filter(matchPeriod);
-
-                    const periodLabel =
-                      usageExportScope === 'WEEK'
-                        ? `Mingguan (${getWeekBucket(usageExportDate).label})`
-                        : usageExportScope === 'MONTH'
-                          ? `Bulan ${formatMonthShortLabel(usageExportMonth)}`
-                          : usageExportScope === 'YEAR'
-                            ? `Tahun ${usageExportYear}`
-                            : 'Semua Periode';
-
-                    const periodFileToken =
-                      usageExportScope === 'WEEK'
-                        ? `Minggu_${targetWeekKey}`
-                        : usageExportScope === 'MONTH'
-                          ? `Bulan_${usageExportMonth}`
-                          : usageExportScope === 'YEAR'
-                            ? `Tahun_${usageExportYear}`
-                            : 'Semua_Periode';
-
-                    setExportingExcel(true);
-                    setError(null);
-                    try {
-                      await exportVehicleCardUsageExcel({
-                        rfidRecords: filteredRfid,
-                        electronicRecords: filteredElec,
-                        periodLabel,
-                        periodFileToken,
-                      });
-                    } catch (err) {
-                      setError(
-                        err instanceof Error ? err.message : 'Gagal membuat file Excel rekap pemakaian kendaraan.',
-                      );
-                    } finally {
-                      setExportingExcel(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer disabled:opacity-60"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {exportingExcel ? 'Membuat Excel...' : 'Export Excel'}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {canCreate && (
-                  <button
-                    type="button"
-                    onClick={openCardForm}
-                    className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
-                  </button>
-                )}
-                <select
-                  aria-label="Pilih kendaraan"
-                  value={cardVehicleFilter}
-                  onChange={(e) => setCardVehicleFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
-                >
-                  <option value="ALL">Semua Kendaraan</option>
-                  {cardVehicleOptions.map((opt) => (
-                    <option key={opt.id} value={opt.plateNumber}>
-                      {opt.plateNumber} — {opt.displayName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
+          {/* Tab Pemakaian Kartu RFID / Elektronik di atas sebelah kiri */}
             <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
               <button
                 type="button"
@@ -882,6 +853,42 @@ export function FleetManagementModule({
                 Pemakaian Kartu Elektronik ({electronicRecords.length})
               </button>
             </div>
+
+          {/* Baris aksi: Catat Pemakaian (kiri), Catat Pengisian (tengah), dropdown Kendaraan (kanan) */}
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreate && (
+              <button
+                type="button"
+                onClick={openCardForm}
+                className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
+              </button>
+            )}
+            {canCreate && (
+              <button
+                type="button"
+                onClick={openTopUpForm}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {cardTab === 'RFID' ? 'Catat Pengisian Kartu RFID' : 'Catat Pengisian Kartu Elektronik'}
+              </button>
+            )}
+            <select
+              aria-label="Pilih kendaraan"
+              value={cardVehicleFilter}
+              onChange={(e) => setCardVehicleFilter(e.target.value)}
+              className="ml-auto px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
+            >
+              <option value="ALL">Semua Kendaraan</option>
+              {cardVehicleOptions.map((opt) => (
+                <option key={opt.id} value={opt.plateNumber}>
+                  {opt.plateNumber} — {opt.displayName}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Ringkasan KPI untuk Sub-Sub-Menu Kartu Aktif (per kendaraan) */}
@@ -916,6 +923,119 @@ export function FleetManagementModule({
               <div className="text-xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
                 {formatIdr(activeTabSpendTotal)}
               </div>
+            </div>
+          </div>
+
+          {/* Export di atas riwayat */}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Periode export pemakaian kartu"
+                value={usageExportScope}
+                onChange={(e) =>
+                  setUsageExportScope(e.target.value as 'ALL' | 'WEEK' | 'MONTH' | 'YEAR')
+                }
+                className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
+              >
+                <option value="ALL">Export: Semua</option>
+                <option value="WEEK">Export: Perminggu</option>
+                <option value="MONTH">Export: Bulan</option>
+                <option value="YEAR">Export: Tahun</option>
+              </select>
+              {usageExportScope === 'WEEK' && (
+                <input
+                  type="date"
+                  aria-label="Pilih tanggal minggu export"
+                  value={usageExportDate}
+                  onChange={(e) => setUsageExportDate(e.target.value)}
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                />
+              )}
+              {usageExportScope === 'MONTH' && (
+                <input
+                  type="month"
+                  aria-label="Pilih bulan export"
+                  value={usageExportMonth}
+                  onChange={(e) => setUsageExportMonth(e.target.value)}
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
+                />
+              )}
+              {usageExportScope === 'YEAR' && (
+                <select
+                  aria-label="Pilih tahun export"
+                  value={usageExportYear}
+                  onChange={(e) => setUsageExportYear(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold"
+                >
+                  {availableUsageYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={exportingExcel}
+                onClick={async () => {
+                  const targetWeekKey = getWeekBucket(usageExportDate).key;
+                  const matchPeriod = (r: VehicleCardUsageRecord) => {
+                    const d = (r.usageDate || '').slice(0, 10);
+                    if (usageExportScope === 'WEEK') {
+                      return getWeekBucket(d).key === targetWeekKey;
+                    }
+                    if (usageExportScope === 'MONTH') {
+                      return d.slice(0, 7) === usageExportMonth;
+                    }
+                    if (usageExportScope === 'YEAR') {
+                      return d.slice(0, 4) === usageExportYear;
+                    }
+                    return true;
+                  };
+
+                  const filteredRfid = rfidRecords.filter(matchPeriod);
+                  const filteredElec = electronicRecords.filter(matchPeriod);
+
+                  const periodLabel =
+                    usageExportScope === 'WEEK'
+                      ? `Mingguan (${getWeekBucket(usageExportDate).label})`
+                      : usageExportScope === 'MONTH'
+                        ? `Bulan ${formatMonthShortLabel(usageExportMonth)}`
+                        : usageExportScope === 'YEAR'
+                          ? `Tahun ${usageExportYear}`
+                          : 'Semua Periode';
+
+                  const periodFileToken =
+                    usageExportScope === 'WEEK'
+                      ? `Minggu_${targetWeekKey}`
+                      : usageExportScope === 'MONTH'
+                        ? `Bulan_${usageExportMonth}`
+                        : usageExportScope === 'YEAR'
+                          ? `Tahun_${usageExportYear}`
+                          : 'Semua_Periode';
+
+                  setExportingExcel(true);
+                  setError(null);
+                  try {
+                    await exportVehicleCardUsageExcel({
+                      rfidRecords: filteredRfid,
+                      electronicRecords: filteredElec,
+                      periodLabel,
+                      periodFileToken,
+                    });
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : 'Gagal membuat file Excel rekap pemakaian kendaraan.',
+                    );
+                  } finally {
+                    setExportingExcel(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingExcel ? 'Membuat Excel...' : 'Export Excel'}
+              </button>
             </div>
           </div>
 
@@ -1357,6 +1477,186 @@ export function FleetManagementModule({
         </div>
       )}
 
+      {/* ==================== MODAL: CATAT PENGISIAN KARTU RFID / ELEKTRONIK ==================== */}
+      {topUpModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveTopUp}
+            className="w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
+                Catat Pengisian Kartu {cardTab}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setTopUpModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Kendaraan
+                </label>
+                <select
+                  value={tVehicleId}
+                  onChange={(e) => handleTopUpVehicleChange(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {cardVehicleOptions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.plateNumber} — {v.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Nomor Kartu {cardTab}
+                </label>
+                <input
+                  type="text"
+                  value={tCardNumber}
+                  onChange={(e) => setTCardNumber(e.target.value)}
+                  placeholder={cardTab === 'RFID' ? 'Contoh: D2CBF932' : 'Contoh: 0145014700028225'}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Tanggal Pengisian
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={tDate}
+                  onChange={(e) => setTDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Saldo Awal (Rp)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formatCurrencyInputValue(tInitialBalance)}
+                  onChange={(e) => setTInitialBalance(parseCurrencyInputDigits(e.target.value))}
+                  placeholder="Rp 0"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Nominal Pengisian (Rp)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={formatCurrencyInputValue(tTopUpAmount)}
+                  onChange={(e) => setTTopUpAmount(parseCurrencyInputDigits(e.target.value))}
+                  placeholder="Rp 0"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Saldo Akhir (Rp)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={formatIdr(topUpEndBalance)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-mono font-bold text-[#00A859]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Keterangan
+              </label>
+              <input
+                type="text"
+                value={tNotes}
+                onChange={(e) => setTNotes(e.target.value)}
+                placeholder="Keterangan pengisian"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                Bukti Dokumentasi
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraTarget('topup');
+                    setCameraOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Ambil Foto Kamera
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  {tEvidencePhotos.length} foto terlampir · Auto-compress
+                </span>
+              </div>
+              {tEvidencePhotos.length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2.5 max-h-40 overflow-y-auto pr-1">
+                  {tEvidencePhotos.map((photo, idx) => (
+                    <div
+                      key={`${photo.fileName}-${idx}`}
+                      className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square bg-slate-100 dark:bg-slate-900"
+                    >
+                      <img src={photo.dataUrl} alt={photo.fileName} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setTEvidencePhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        title="Hapus foto"
+                        className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setTopUpModalOpen(false)}
+                className="px-4 py-2 rounded-xl glass-raised text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm"
+              >
+                Simpan Pengisian
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* ==================== MODAL: CATAT PEMAKAIAN KARTU RFID / ELEKTRONIK ==================== */}
       {cardModalOpen && (
         <div
@@ -1778,7 +2078,10 @@ export function FleetManagementModule({
               <div className="flex flex-wrap items-center gap-2 mt-2">
                 <button
                   type="button"
-                  onClick={() => setCameraOpen(true)}
+                  onClick={() => {
+                    setCameraTarget('usage');
+                    setCameraOpen(true);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
                 >
                   <Camera className="w-3.5 h-3.5" />
