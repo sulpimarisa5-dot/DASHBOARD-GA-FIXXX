@@ -1,10 +1,4 @@
-import {
-  AlertTriangle,
-  Ambulance,
-  Bike,
-  Car,
-  CheckCircle2,
-} from 'lucide-react';
+import { Ambulance, Bike, Car } from 'lucide-react';
 import { useMemo } from 'react';
 import type { VehicleWashScheduleRecord } from '../../types/erp';
 import { getLocalIsoDate } from '../../utils/erpLogic';
@@ -41,6 +35,52 @@ export const CLEANING_SLOTS: Array<{
   { key: 'R', label: 'R', shortDesc: 'Rutin', washTypeLabel: 'Rutin' },
 ];
 
+/**
+ * Kode slot pembersihan dibaca murni dari tanggal jadwal dalam bulan berjalan:
+ * M1 = tanggal 1-7, M2 = 8-14, M3 = 15-21, R = 22-31.
+ */
+export function getCleaningSlotKeyForDate(dateIso: string): CleaningSlotKey | null {
+  const day = Number((dateIso || '').slice(8, 10));
+  if (!Number.isFinite(day) || day < 1 || day > 31) return null;
+  if (day <= 7) return 'M1';
+  if (day <= 14) return 'M2';
+  if (day <= 21) return 'M3';
+  return 'R';
+}
+
+export function getCleaningSlotDateRangeLabel(slot: CleaningSlotKey): string {
+  if (slot === 'M1') return 'Tanggal 1-7';
+  if (slot === 'M2') return 'Tanggal 8-14';
+  if (slot === 'M3') return 'Tanggal 15-21';
+  return 'Tanggal 22-31';
+}
+
+/** Ikon carwash: mobil dengan semprotan air & busa sabun. */
+export function CarWashIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M4 16.5 5.6 10a2 2 0 0 1 1.94-1.5h6.92A2 2 0 0 1 16.4 10L18 16.5" />
+      <path d="M3 16.5h18" />
+      <path d="M5 20v-3.5M17 20v-3.5" />
+      <circle cx="7.5" cy="18.2" r="1.6" />
+      <circle cx="14.5" cy="18.2" r="1.6" />
+      <circle cx="18.6" cy="4.4" r="1.5" />
+      <circle cx="14.8" cy="3.2" r="1.1" />
+      <circle cx="20.8" cy="7.6" r="1" />
+      <path d="M11.5 5.2c.8-.9 2-1.3 3.1-1" />
+    </svg>
+  );
+}
+
 export type CleaningSlotStatus = 'done' | 'overdue' | 'upcoming' | 'empty';
 
 export interface UnitCleaningSlotMap {
@@ -75,38 +115,20 @@ export function buildUnitCleaningMap(
       w.plateNumber.trim().toUpperCase() === normPlate &&
       (!monthKey || (w.washDate || '').slice(0, 7) === monthKey),
   );
-  // Fallback to all records for this plate if none in current month so existing schedules stay visible
-  const sourceRecords =
-    unitMonthRecords.length > 0
-      ? unitMonthRecords
-      : washRecords.filter((w) => w.plateNumber.trim().toUpperCase() === normPlate);
 
-  const weekly = sourceRecords
-    .filter((w) => /mingguan/i.test(w.washType || ''))
-    .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
-  const rutin = sourceRecords
-    .filter((w) => /rutin|bulanan/i.test(w.washType || ''))
-    .sort((a, b) => (b.washDate || '').localeCompare(a.washDate || ''));
-
-  // Prefer explicit M1/M2/M3 tag in notes if user tagged it, otherwise assign chronologically
-  const remainingWeekly = [...weekly];
-  const pickWeekly = (tag: 'M1' | 'M2' | 'M3'): VehicleWashScheduleRecord | undefined => {
-    const tagRegex = new RegExp(`\\b${tag}\\b`, 'i');
-    const explicitIdx = remainingWeekly.findIndex((r) => tagRegex.test(r.notes || ''));
-    if (explicitIdx >= 0) {
-      return remainingWeekly.splice(explicitIdx, 1)[0];
-    }
-    return undefined;
+  // Slot ditentukan dari tanggal jadwal (M1: 1-7, M2: 8-14, M3: 15-21, R: 22-31),
+  // bukan dari urutan input / catatan, agar input manual terbaca konsisten.
+  const pickSlot = (slot: CleaningSlotKey): VehicleWashScheduleRecord | undefined => {
+    const candidates = unitMonthRecords
+      .filter((w) => getCleaningSlotKeyForDate(w.washDate || '') === slot)
+      .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
+    return candidates[candidates.length - 1];
   };
 
-  const m1Explicit = pickWeekly('M1');
-  const m2Explicit = pickWeekly('M2');
-  const m3Explicit = pickWeekly('M3');
-
-  const m1 = m1Explicit ?? remainingWeekly.shift();
-  const m2 = m2Explicit ?? remainingWeekly.shift();
-  const m3 = m3Explicit ?? remainingWeekly.shift();
-  const r = rutin[0];
+  const m1 = pickSlot('M1');
+  const m2 = pickSlot('M2');
+  const m3 = pickSlot('M3');
+  const r = pickSlot('R');
 
   return {
     M1: { status: getSlotStatusFromRecord(m1, todayIso), record: m1 },
@@ -218,7 +240,7 @@ export function VehicleCleaningMonitorCard({
         aria-disabled={!hasAnySchedule}
         title={
           hasAnySchedule
-            ? `Klik untuk membuka Realisasi Pembersihan ${unit.plateNumber}`
+            ? `Klik untuk membuka jadwal pembersihan ${unit.plateNumber}`
             : `Belum ada jadwal pembersihan untuk ${unit.plateNumber}`
         }
         onClick={hasAnySchedule ? handleRowActivate : undefined}
@@ -290,8 +312,8 @@ export function VehicleCleaningMonitorCard({
                 disabled={!isScheduled}
                 title={
                   isScheduled
-                    ? `${sl.shortDesc} (${sl.key}): ${statusText} — Klik untuk membuka Realisasi`
-                    : `${sl.shortDesc} (${sl.key}): ${statusText}`
+                    ? `${sl.shortDesc} (${sl.key}, ${getCleaningSlotDateRangeLabel(sl.key)}): ${statusText}`
+                    : `${sl.shortDesc} (${sl.key}, ${getCleaningSlotDateRangeLabel(sl.key)}): ${statusText}`
                 }
                 onClick={
                   isScheduled
@@ -332,11 +354,7 @@ export function VehicleCleaningMonitorCard({
                   : 'bg-[#00A859]/14 text-[#00A859] dark:text-emerald-300 border-[#00A859]/30'
               }`}
             >
-              {hasOverdueAny ? (
-                <AlertTriangle className="w-5 h-5" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5" />
-              )}
+              <CarWashIcon className="w-6 h-6" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#0B2C5F] dark:text-white tracking-tight">

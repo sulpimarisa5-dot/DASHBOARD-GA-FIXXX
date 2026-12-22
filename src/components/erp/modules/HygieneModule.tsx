@@ -36,10 +36,11 @@ import {
   hasGranularModulePermission,
   resolveChecklistInteractionMode,
 } from '../../../utils/erpLogic';
+import { exportChecklistDailyPdf } from '../../../utils/exportUtils';
 import {
-  exportChecklistDailyPdf,
-  exportChecklistMonthlyExcel,
-} from '../../../utils/exportUtils';
+  exportOperationalMonthlyFormExcel,
+  exportOperationalMonthlyFormPdf,
+} from '../../../utils/operationalChecklistFormExport';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { HygieneLogisticsPanel } from '../HygieneLogisticsPanel';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
@@ -111,6 +112,7 @@ export function HygieneModule({
     canEditHygieneChecklistMode ? requestedHygieneMode : 'view',
   );
   const [hygienePdfDate, setHygienePdfDate] = useState<string>(() => getLocalIsoDate());
+  const [hygienePdfPeriod, setHygienePdfPeriod] = useState<'daily' | 'monthly'>('daily');
   const [hygieneExcelMonth, setHygieneExcelMonth] = useState<string>(() => getLocalIsoDate().slice(0, 7));
   const [hygieneExporting, setHygieneExporting] = useState<'pdf' | 'excel' | null>(null);
   const [hygieneExportError, setHygieneExportError] = useState<string | null>(null);
@@ -181,6 +183,21 @@ export function HygieneModule({
     setHygieneExporting('pdf');
     setHygieneExportError(null);
     try {
+      if (hygienePdfPeriod === 'monthly') {
+        const targetMonth = hygieneExcelMonth || getLocalIsoDate().slice(0, 7);
+        const res = await erpApi.getVehicleHygieneLogs(token, {
+          month: targetMonth,
+          category: selectedVehCategory,
+        });
+        exportOperationalMonthlyFormPdf({
+          monthIso: targetMonth,
+          selectedPlate: 'ALL',
+          category: selectedVehCategory,
+          logs: res.logs,
+          kind: 'hygiene',
+        });
+        return;
+      }
       const targetDate = hygienePdfDate || getLocalIsoDate();
       const res = await erpApi.getVehicleHygieneLogs(token, {
         logDate: targetDate,
@@ -209,12 +226,12 @@ export function HygieneModule({
         month: targetMonth,
         category: selectedVehCategory,
       });
-      exportChecklistMonthlyExcel({
-        title: 'Checklist Kebersihan Kendaraan Operasional',
-        categoryLabel: selectedVehCategory,
+      await exportOperationalMonthlyFormExcel({
         monthIso: targetMonth,
-        generatedBy: userName,
+        selectedPlate: 'ALL',
+        category: selectedVehCategory,
         logs: res.logs,
+        kind: 'hygiene',
       });
     } catch (err) {
       setHygieneExportError(err instanceof Error ? err.message : 'Gagal mengekspor laporan Excel bulanan.');
@@ -564,21 +581,61 @@ export function HygieneModule({
             {/* Export Panel */}
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
-                <input
-                  type="date"
-                  aria-label="Tanggal Harian Export PDF"
-                  value={hygienePdfDate}
-                  onChange={(e) => {
-                    if (e.target.value) setHygienePdfDate(e.target.value);
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
-                />
+                <div
+                  role="group"
+                  aria-label="Periode Export PDF Kebersihan"
+                  className="inline-flex items-center rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 p-0.5 text-[11px] font-bold"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setHygienePdfPeriod('daily')}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                      hygienePdfPeriod === 'daily'
+                        ? 'bg-[#0D3B7A] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Harian
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHygienePdfPeriod('monthly')}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                      hygienePdfPeriod === 'monthly'
+                        ? 'bg-[#0D3B7A] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Bulanan
+                  </button>
+                </div>
+                {hygienePdfPeriod === 'monthly' ? (
+                  <input
+                    type="month"
+                    aria-label="Bulan Export PDF Kebersihan"
+                    value={hygieneExcelMonth}
+                    onChange={(e) => {
+                      if (e.target.value) setHygieneExcelMonth(e.target.value);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
+                  />
+                ) : (
+                  <input
+                    type="date"
+                    aria-label="Tanggal Harian Export PDF"
+                    value={hygienePdfDate}
+                    onChange={(e) => {
+                      if (e.target.value) setHygienePdfDate(e.target.value);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
+                  />
+                )}
                 <button
                   type="button"
                   disabled={hygieneExporting !== null}
                   onClick={handleExportHygienePdf}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
-                  title="Ekspor laporan harian ke PDF (3 kolom shift: Pagi, Siang, Malam)"
+                  title="Ekspor kartu kebersihan kendaraan ke PDF (harian/bulanan)"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   {hygieneExporting === 'pdf' ? 'Menyiapkan PDF...' : 'Export to PDF'}
@@ -600,7 +657,7 @@ export function HygieneModule({
                   disabled={hygieneExporting !== null}
                   onClick={handleExportHygieneExcel}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00A859] to-[#059669] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
-                  title="Ekspor rekap bulanan ke Excel (3 kolom shift: P, S, M)"
+                  title="Ekspor kartu pembersihan bulanan ke Excel"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
                   {hygieneExporting === 'excel' ? 'Menyiapkan Excel...' : 'Export to Excel'}

@@ -1,16 +1,106 @@
 import ExcelJS from 'exceljs';
 import jsPDF from 'jspdf';
 import autoTable, { type RowInput, type CellDef } from 'jspdf-autotable';
-import type { FleetOperationalLogRecord, VehicleHygieneCategory } from '../types/erp';
+import type {
+  FleetOperationalLogRecord,
+  VehicleHygieneCategory,
+  VehicleHygieneLogRecord,
+} from '../types/erp';
 import {
   FLEET_HYGIENE_UNITS,
   getOperationalTemplateSections,
+  getTemplateSectionsForCategory,
   isAssetAvailabilitySection,
   type FleetUnitMeta,
 } from './vehicleHygieneTemplates';
 
 export const FORM_DOC_CODE = 'FRM/MHKN/GA/012-01';
 export const FORM_TITLE = 'CEKLIS KENDARAAN MOBIL OPERASIONAL MAYAPADA HOSPITAL KUNINGAN';
+export const HYGIENE_FORM_TITLE =
+  'CEKLIS KEBERSIHAN KENDARAAN OPERASIONAL MAYAPADA HOSPITAL KUNINGAN';
+
+/** Kartu bulanan dipakai untuk pemeriksaan (operasional) & pembersihan (hygiene). */
+export type MonthlyCardKind = 'operational' | 'hygiene';
+export type MonthlyCardLogRecord = FleetOperationalLogRecord | VehicleHygieneLogRecord;
+
+function staffGaParafName(log: MonthlyCardLogRecord): string {
+  const paraf = (log as FleetOperationalLogRecord).staffGaParaf;
+  if (paraf && paraf.trim()) return paraf;
+  return (log as VehicleHygieneLogRecord).staffGaName ?? '';
+}
+
+function getMonthlyFormRows(unit: FleetUnitMeta, kind: MonthlyCardKind): FormRowDefinition[] {
+  if (kind === 'operational') return OPERATIONAL_FORM_ROWS;
+  const rows: FormRowDefinition[] = [];
+  for (const section of getTemplateSectionsForCategory(unit.category)) {
+    rows.push({ type: 'section', label: section.section, sectionKind: 'func' });
+    for (const item of section.items) {
+      const match = item.label.match(/^(\d+)\.\s*(.*)$/);
+      rows.push({
+        type: 'item',
+        no: match ? match[1] : '',
+        label: match ? match[2] : item.label,
+        sectionKind: 'func',
+        keys: [item.key],
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Perkecil gambar paraf digital sebelum ditempel ke Excel agar file tarikan
+ * tetap ringan walau paraf yang sama muncul di banyak sel shift.
+ */
+async function prepareSignatureImages(
+  logs: MonthlyCardLogRecord[],
+): Promise<Map<string, { base64: string; extension: 'png' | 'jpeg' }>> {
+  const prepared = new Map<string, { base64: string; extension: 'png' | 'jpeg' }>();
+  const dataUrls = new Set<string>();
+  for (const log of logs) {
+    if (log.signatureData) dataUrls.add(log.signatureData);
+    if (log.staffGaSignatureData) dataUrls.add(log.staffGaSignatureData);
+  }
+  for (const dataUrl of dataUrls) {
+    if (!dataUrl.startsWith('data:image/')) continue;
+    const fallback = {
+      base64: dataUrl.slice(dataUrl.indexOf(',') + 1),
+      extension: (dataUrl.includes('image/jpeg') || dataUrl.includes('image/jpg')
+        ? 'jpeg'
+        : 'png') as 'png' | 'jpeg',
+    };
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      prepared.set(dataUrl, fallback);
+      continue;
+    }
+    try {
+      const thumb = await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 72;
+          canvas.height = 44;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('canvas unavailable'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => reject(new Error('signature image load failed'));
+        img.src = dataUrl;
+      });
+      prepared.set(dataUrl, {
+        base64: thumb.slice(thumb.indexOf(',') + 1),
+        extension: 'png',
+      });
+    } catch {
+      prepared.set(dataUrl, fallback);
+    }
+  }
+  return prepared;
+}
 
 const MONTH_NAMES_ID = [
   'Januari',
@@ -166,9 +256,9 @@ function sanitizeSheetName(raw: string, usedNames: Set<string>): string {
   return candidate;
 }
 
-function buildLogLookup(logs: FleetOperationalLogRecord[], plateNumber: string, monthIso: string) {
+function buildLogLookup(logs: MonthlyCardLogRecord[], plateNumber: string, monthIso: string) {
   const normPlate = plateNumber.trim().toUpperCase();
-  const byDayShift = new Map<string, FleetOperationalLogRecord>();
+  const byDayShift = new Map<string, MonthlyCardLogRecord>();
   for (const log of logs) {
     if (!log.logDate.startsWith(monthIso)) continue;
     if (log.plateNumber.trim().toUpperCase() !== normPlate) continue;
@@ -180,7 +270,7 @@ function buildLogLookup(logs: FleetOperationalLogRecord[], plateNumber: string, 
 }
 
 function resolveStatusCode(
-  log: FleetOperationalLogRecord | undefined,
+  log: MonthlyCardLogRecord | undefined,
   keys: string[] | undefined,
   sectionKind: 'asset' | 'func' | undefined,
 ): '' | 'A' | 'TA' | 'B' | 'TB' {
@@ -206,7 +296,7 @@ function resolveStatusCode(
 }
 
 function resolveDailyMergedCode(
-  byDayShift: Map<string, FleetOperationalLogRecord>,
+  byDayShift: Map<string, MonthlyCardLogRecord>,
   day: number,
   keys: string[] | undefined,
   sectionKind: 'asset' | 'func' | undefined,
@@ -286,9 +376,9 @@ function buildDateRangeList(startIso: string, endIso: string): string[] {
   return dates;
 }
 
-function buildLogLookupByDate(logs: FleetOperationalLogRecord[], plateNumber: string) {
+function buildLogLookupByDate(logs: MonthlyCardLogRecord[], plateNumber: string) {
   const normPlate = plateNumber.trim().toUpperCase();
-  const byDateShift = new Map<string, FleetOperationalLogRecord>();
+  const byDateShift = new Map<string, MonthlyCardLogRecord>();
   for (const log of logs) {
     if (log.plateNumber.trim().toUpperCase() !== normPlate) continue;
     const iso = (log.logDate || '').slice(0, 10);
@@ -299,7 +389,7 @@ function buildLogLookupByDate(logs: FleetOperationalLogRecord[], plateNumber: st
 }
 
 function resolveDailyMergedCodeByDate(
-  byDateShift: Map<string, FleetOperationalLogRecord>,
+  byDateShift: Map<string, MonthlyCardLogRecord>,
   dateIso: string,
   keys: string[] | undefined,
   sectionKind: 'asset' | 'func' | undefined,
@@ -320,15 +410,24 @@ function resolveDailyMergedCodeByDate(
 export interface OperationalMonthlyExportOptions {
   monthIso: string; // YYYY-MM
   selectedPlate: string | 'ALL';
-  logs: FleetOperationalLogRecord[];
+  logs: MonthlyCardLogRecord[];
+  /** 'operational' = kartu pemeriksaan, 'hygiene' = kartu pembersihan */
+  kind?: MonthlyCardKind;
+  /** Batasi unit ke satu kategori (Mobil/Ambulance/Motor) bila dipilih */
+  category?: VehicleHygieneCategory;
   /** Optional inclusive date range (YYYY-MM-DD) for Excel export */
   dateStart?: string;
   dateEnd?: string;
 }
 
-function resolveTargetUnits(selectedPlate: string | 'ALL'): FleetUnitMeta[] {
+function resolveTargetUnits(
+  selectedPlate: string | 'ALL',
+  category?: VehicleHygieneCategory,
+): FleetUnitMeta[] {
   const allUnits = getAllOperationalUnits();
-  if (selectedPlate === 'ALL') return allUnits;
+  if (selectedPlate === 'ALL') {
+    return category ? allUnits.filter((u) => u.category === category) : allUnits;
+  }
   const norm = selectedPlate.trim().toUpperCase();
   const match = allUnits.find((u) => u.plateNumber.trim().toUpperCase() === norm);
   return match ? [match] : [allUnits[0]];
@@ -338,8 +437,11 @@ function populateUnitWorksheet(
   ws: ExcelJS.Worksheet,
   unit: FleetUnitMeta,
   monthIso: string,
-  logs: FleetOperationalLogRecord[],
+  logs: MonthlyCardLogRecord[],
   customDateRange?: string[],
+  kind: MonthlyCardKind = 'operational',
+  signatureImages?: Map<string, { base64: string; extension: 'png' | 'jpeg' }>,
+  signatureImageIds?: Map<string, number>,
 ): void {
   const { year, monthName, daysInMonth } = getMonthParts(monthIso);
   const dateColumns: string[] =
@@ -356,21 +458,24 @@ function populateUnitWorksheet(
     isCustomRange && new Set(dateColumns.map((d) => d.slice(0, 7))).size > 1;
   const numDays = dateColumns.length;
   const totalShiftCols = numDays * 3;
-  const lastColIdx = 3 + totalShiftCols; // Col A=1, B=2, C=3, days=4..lastColIdx
+  // Tanpa kolom "Tanggal / Shift": Col A=NO, B=ITEM, tanggal mulai Col C.
+  const lastColIdx = 2 + totalShiftCols;
   const lastColLetter = getColumnLetter(lastColIdx);
   const byDateShift = buildLogLookupByDate(logs, unit.plateNumber);
+  const formRows = getMonthlyFormRows(unit, kind);
+  const formTitle = kind === 'hygiene' ? HYGIENE_FORM_TITLE : FORM_TITLE;
 
   // Column widths
   ws.getColumn(1).width = 4.2; // NO
   ws.getColumn(2).width = 33; // ITEM
-  ws.getColumn(3).width = 9.5; // Tanggal / Shift
-  for (let c = 4; c <= lastColIdx; c += 1) {
+  for (let c = 3; c <= lastColIdx; c += 1) {
     ws.getColumn(c).width = multiMonthRange ? 3.1 : 2.8;
   }
 
   // ==================== HEADER & METADATA (ROWS 1–6) ====================
   const metaLeftEndCol = 2;
-  const titleStartCol = 4;
+  const metaValueEndCol = 6;
+  const titleStartCol = 7;
   const titleEndCol = Math.max(titleStartCol, lastColIdx - 12);
 
   // Subtle top padding row 1
@@ -379,7 +484,7 @@ function populateUnitWorksheet(
   // Title box (Merged Rows 2–5, Shaded #F1F5F9)
   ws.mergeCells(2, titleStartCol, 5, titleEndCol);
   const titleCell = ws.getCell(2, titleStartCol);
-  titleCell.value = FORM_TITLE;
+  titleCell.value = formTitle;
   titleCell.font = { name: 'Calibri', size: 15, bold: true, color: { argb: 'FF0F172A' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   titleCell.fill = solidFill('FFF1F5F9');
@@ -435,6 +540,7 @@ function populateUnitWorksheet(
     labelCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
     labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
 
+    ws.mergeCells(mr.row, 3, mr.row, metaValueEndCol);
     const valCell = ws.getCell(mr.row, 3);
     valCell.value = mr.value;
     valCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF0F172A' } };
@@ -465,22 +571,8 @@ function populateUnitWorksheet(
   ws.getCell(7, 2).border = THIN_BLACK_BORDER;
   ws.getCell(8, 2).border = THIN_BLACK_BORDER;
 
-  const tglHdr = ws.getCell(7, 3);
-  tglHdr.value = 'Tanggal';
-  tglHdr.font = { name: 'Calibri', size: 8, bold: true };
-  tglHdr.alignment = { vertical: 'middle', horizontal: 'center' };
-  tglHdr.fill = solidFill('FFDCFCE7');
-  tglHdr.border = THIN_BLACK_BORDER;
-
-  const shiftHdr = ws.getCell(8, 3);
-  shiftHdr.value = 'Shift';
-  shiftHdr.font = { name: 'Calibri', size: 8, bold: true };
-  shiftHdr.alignment = { vertical: 'middle', horizontal: 'center' };
-  shiftHdr.fill = solidFill('FFF1F5F9');
-  shiftHdr.border = THIN_BLACK_BORDER;
-
   dateColumns.forEach((dateIso, dIdx) => {
-    const startCol = 4 + dIdx * 3;
+    const startCol = 3 + dIdx * 3;
     const endCol = startCol + 2;
     ws.mergeCells(7, startCol, 7, endCol);
     const dayCell = ws.getCell(7, startCol);
@@ -507,7 +599,7 @@ function populateUnitWorksheet(
 
   // ==================== BODY: 34 ITEMS + 3 YELLOW SECTIONS ====================
   let curRow = 9;
-  for (const rowDef of OPERATIONAL_FORM_ROWS) {
+  for (const rowDef of formRows) {
     const rowObj = ws.getRow(curRow);
 
     if (rowDef.type === 'section') {
@@ -544,15 +636,9 @@ function populateUnitWorksheet(
     itemCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: rowDef.no === '11' };
     itemCell.border = THIN_BLACK_BORDER;
 
-    const col3Cell = ws.getCell(curRow, 3);
-    col3Cell.value = rowDef.mergeDaily ? 'Harian' : '';
-    col3Cell.font = { name: 'Calibri', size: 6.5, italic: true, color: { argb: 'FF64748B' } };
-    col3Cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    col3Cell.border = THIN_BLACK_BORDER;
-
     if (rowDef.type === 'parent') {
       // Shaded neutral line across parent rows (no shift check boxes)
-      for (let c = 4; c <= lastColIdx; c += 1) {
+      for (let c = 3; c <= lastColIdx; c += 1) {
         const cell = ws.getCell(curRow, c);
         cell.fill = solidFill('FFF8FAFC');
         cell.border = THIN_BLACK_BORDER;
@@ -562,7 +648,7 @@ function populateUnitWorksheet(
     }
 
     dateColumns.forEach((dateIso, dIdx) => {
-      const startCol = 4 + dIdx * 3;
+      const startCol = 3 + dIdx * 3;
       if (rowDef.mergeDaily) {
         const endCol = startCol + 2;
         ws.mergeCells(curRow, startCol, curRow, endCol);
@@ -605,33 +691,67 @@ function populateUnitWorksheet(
     curRow += 1;
   }
 
-  // ==================== 2 DAILY PARAF ROWS ====================
-  const parafRows: Array<{ label: string; getVal: (log: FleetOperationalLogRecord) => string }> = [
-    { label: 'Paraf Driver', getVal: (log) => toInitials(log.driverParaf || log.picName) },
-    { label: 'Paraf Staff GA', getVal: (log) => toInitials(log.staffGaParaf) },
+  // ==================== 2 DAILY PARAF ROWS (CETAK DIGITAL) ====================
+  const parafRows: Array<{
+    label: string;
+    getVal: (log: MonthlyCardLogRecord) => string;
+    getSig: (log: MonthlyCardLogRecord) => string | undefined;
+  }> = [
+    {
+      label: 'Paraf Petugas Driver',
+      getVal: (log) => toInitials(log.driverParaf || log.picName),
+      getSig: (log) => log.signatureData || undefined,
+    },
+    {
+      label: 'Paraf Staff GA',
+      getVal: (log) => toInitials(staffGaParafName(log)),
+      getSig: (log) => log.staffGaSignatureData || undefined,
+    },
   ];
 
   for (const pr of parafRows) {
-    ws.getRow(curRow).height = 17;
-    ws.mergeCells(curRow, 1, curRow, 3);
+    ws.getRow(curRow).height = 30;
+    ws.mergeCells(curRow, 1, curRow, 2);
     const lbl = ws.getCell(curRow, 1);
     lbl.value = pr.label;
     lbl.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF0F172A' } };
     lbl.alignment = { vertical: 'middle', horizontal: 'left' };
-    for (let c = 1; c <= 3; c += 1) {
+    for (let c = 1; c <= 2; c += 1) {
       ws.getCell(curRow, c).fill = solidFill('FFF1F5F9');
       ws.getCell(curRow, c).border = THIN_BLACK_BORDER;
     }
 
     dateColumns.forEach((dateIso, dIdx) => {
-      const startCol = 4 + dIdx * 3;
+      const startCol = 3 + dIdx * 3;
       SHIFTS.forEach((sh, sIdx) => {
         const log = byDateShift.get(`${dateIso}-${sh}`);
-        const cell = ws.getCell(curRow, startCol + sIdx);
-        cell.value = log ? pr.getVal(log) : '';
-        cell.font = { name: 'Calibri', size: 6, bold: true, color: { argb: 'FF0D3B7A' } };
+        const colIdx = startCol + sIdx;
+        const cell = ws.getCell(curRow, colIdx);
+        const sigDataUrl = log ? pr.getSig(log) : undefined;
+        const preparedSig = sigDataUrl ? signatureImages?.get(sigDataUrl) : undefined;
+        // Gambar paraf digital ditampilkan; inisial hanya bila paraf belum ada.
+        cell.value = log && !preparedSig ? pr.getVal(log) : '';
+        cell.font = { name: 'Calibri', size: 7, bold: true, color: { argb: 'FF0D3B7A' } };
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
         cell.border = THIN_BLACK_BORDER;
+        if (sigDataUrl && preparedSig) {
+          try {
+            let imageId = signatureImageIds?.get(sigDataUrl);
+            if (imageId === undefined) {
+              imageId = ws.workbook.addImage({
+                base64: preparedSig.base64,
+                extension: preparedSig.extension,
+              });
+              signatureImageIds?.set(sigDataUrl, imageId);
+            }
+            ws.addImage(imageId, {
+              tl: { col: colIdx - 1 + 0.06, row: curRow - 1 + 0.08 },
+              ext: { width: 19, height: 34 },
+            });
+          } catch {
+            cell.value = log ? pr.getVal(log) : '';
+          }
+        }
       });
     });
     curRow += 1;
@@ -656,33 +776,34 @@ function populateUnitWorksheet(
   ws.getRow(signStartRow + 4).height = 16;
   ws.getRow(signStartRow + 5).height = 15;
 
-  // Names above roles (Left: Uly Puspita Sari / KANIT GA, Right: Suwari / KADEPT FMSGA)
-  ws.mergeCells(signStartRow + 4, 1, signStartRow + 4, 2);
-  const kanitNameCell = ws.getCell(signStartRow + 4, 1);
-  kanitNameCell.value = 'Uly Puspita Sari';
-  kanitNameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
-  kanitNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  // Blok tanda tangan basah: kolom di atas nama Uly Puspita Sari & Suwari
+  // dimerge (ruang kosong berbingkai) dengan lebar blok nama/jabatan yang sama.
+  const wetSignBlocks = [
+    { startCol: 1, endCol: 2, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+    { startCol: 3, endCol: 13, name: 'Suwari', role: 'KADEPT FMSGA' },
+  ] as const;
+  for (const block of wetSignBlocks) {
+    ws.mergeCells(signStartRow + 2, block.startCol, signStartRow + 3, block.endCol);
+    for (let r = signStartRow + 2; r <= signStartRow + 3; r += 1) {
+      for (let c = block.startCol; c <= block.endCol; c += 1) {
+        ws.getCell(r, c).border = THIN_BLACK_BORDER;
+      }
+    }
+    ws.mergeCells(signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
+    const nameCell = ws.getCell(signStartRow + 4, block.startCol);
+    nameCell.value = block.name;
+    nameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
+    nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
-  ws.mergeCells(signStartRow + 4, 3, signStartRow + 4, 10);
-  const kadepNameCell = ws.getCell(signStartRow + 4, 3);
-  kadepNameCell.value = 'Suwari';
-  kadepNameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
-  kadepNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
-
-  ws.mergeCells(signStartRow + 5, 1, signStartRow + 5, 2);
-  const kanitCell = ws.getCell(signStartRow + 5, 1);
-  kanitCell.value = 'KANIT GA';
-  kanitCell.font = { name: 'Calibri', size: 8.5, bold: true };
-  kanitCell.alignment = { vertical: 'middle', horizontal: 'center' };
-
-  ws.mergeCells(signStartRow + 5, 3, signStartRow + 5, 10);
-  const kadepCell = ws.getCell(signStartRow + 5, 3);
-  kadepCell.value = 'KADEPT FMSGA';
-  kadepCell.font = { name: 'Calibri', size: 8.5, bold: true };
-  kadepCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.mergeCells(signStartRow + 5, block.startCol, signStartRow + 5, block.endCol);
+    const roleCell = ws.getCell(signStartRow + 5, block.startCol);
+    roleCell.value = block.role;
+    roleCell.font = { name: 'Calibri', size: 8.5, bold: true };
+    roleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  }
 
   // Right bottom: KETERANGAN & FORM CODE
-  const noteStartCol = Math.max(12, lastColIdx - 32);
+  const noteStartCol = Math.max(15, lastColIdx - 32);
   ws.mergeCells(signStartRow, noteStartCol, signStartRow, lastColIdx);
   const ketHdr = ws.getCell(signStartRow, noteStartCol);
   ketHdr.value = 'KETERANGAN :';
@@ -691,7 +812,10 @@ function populateUnitWorksheet(
 
   ws.mergeCells(signStartRow + 1, noteStartCol, signStartRow + 1, lastColIdx);
   const ket1 = ws.getCell(signStartRow + 1, noteStartCol);
-  ket1.value = '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada';
+  ket1.value =
+    kind === 'hygiene'
+      ? '1. Isi dengan: B = Bersih/Baik, TB = Tidak Bersih/Tidak Baik (perlu dibersihkan ulang)'
+      : '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada';
   ket1.font = { name: 'Calibri', size: 8 };
   ket1.alignment = { vertical: 'middle', horizontal: 'left' };
 
@@ -708,7 +832,7 @@ function populateUnitWorksheet(
   docCodeFoot.alignment = { vertical: 'middle', horizontal: 'right' };
 
   // ==================== PAGE SETUP: LANDSCAPE, LEGAL/A4, FIT TO 1 PAGE WIDE ====================
-  ws.views = [{ state: 'frozen', xSplit: 3, ySplit: 8, showGridLines: true }];
+  ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 8, showGridLines: true }];
   ws.pageSetup = {
     orientation: 'landscape',
     paperSize: 9, // A4 (use 5 for Legal if preferred)
@@ -732,11 +856,14 @@ export async function exportOperationalMonthlyFormExcel(
   options: OperationalMonthlyExportOptions,
 ): Promise<void> {
   const { year, monthName } = getMonthParts(options.monthIso);
-  const targetUnits = resolveTargetUnits(options.selectedPlate);
+  const kind = options.kind ?? 'operational';
+  const targetUnits = resolveTargetUnits(options.selectedPlate, options.category);
   const customDateRange =
     options.dateStart && options.dateEnd
       ? buildDateRangeList(options.dateStart, options.dateEnd)
       : undefined;
+  const signatureImages = await prepareSignatureImages(options.logs);
+  const signatureImageIds = new Map<string, number>();
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mayapada Hospital Kuningan — General Affairs';
@@ -746,7 +873,16 @@ export async function exportOperationalMonthlyFormExcel(
   for (const unit of targetUnits) {
     const sheetName = sanitizeSheetName(unit.plateNumber, usedSheetNames);
     const ws = wb.addWorksheet(sheetName);
-    populateUnitWorksheet(ws, unit, options.monthIso, options.logs, customDateRange);
+    populateUnitWorksheet(
+      ws,
+      unit,
+      options.monthIso,
+      options.logs,
+      customDateRange,
+      kind,
+      signatureImages,
+      signatureImageIds,
+    );
   }
 
   const buffer = await wb.xlsx.writeBuffer();
@@ -762,7 +898,9 @@ export async function exportOperationalMonthlyFormExcel(
     customDateRange && customDateRange.length > 0
       ? `${formatDdMmYySlash(customDateRange[0]).replace(/\//g, '-')}_sd_${formatDdMmYySlash(customDateRange[customDateRange.length - 1]).replace(/\//g, '-')}`
       : `${monthName}_${year}`;
-  const filename = `Ceklis_Kendaraan_Operasional_${platePart}_${rangePart}.xlsx`;
+  const filename = `${
+    kind === 'hygiene' ? 'Ceklis_Kebersihan_Kendaraan' : 'Ceklis_Kendaraan_Operasional'
+  }_${platePart}_${rangePart}.xlsx`;
   triggerBlobDownload(blob, filename);
 }
 
@@ -770,7 +908,8 @@ export function exportOperationalMonthlyFormPdf(
   options: OperationalMonthlyExportOptions,
 ): void {
   const { year, monthName, daysInMonth } = getMonthParts(options.monthIso);
-  const targetUnits = resolveTargetUnits(options.selectedPlate);
+  const kind = options.kind ?? 'operational';
+  const targetUnits = resolveTargetUnits(options.selectedPlate, options.category);
 
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -820,7 +959,7 @@ export function exportOperationalMonthlyFormPdf(
     doc.rect(titleX, topY, titleW, headerH, 'FD');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
-    doc.text(FORM_TITLE, titleX + titleW / 2, topY + headerH / 2 - 4, {
+    doc.text(kind === 'hygiene' ? HYGIENE_FORM_TITLE : FORM_TITLE, titleX + titleW / 2, topY + headerH / 2 - 4, {
       align: 'center',
       maxWidth: titleW - 24,
     });
@@ -848,14 +987,13 @@ export function exportOperationalMonthlyFormPdf(
 
     // ==================== TABLE HEADER (2 ROWS) ====================
     const totalShiftCols = daysInMonth * 3;
+    const formRows = getMonthlyFormRows(unit, kind);
+    // Tanpa kolom "Tanggal / Shift": hanya NO, ITEM, lalu tanggal (P/S/M).
     const headRow1: CellDef[] = [
       { content: 'NO', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
       { content: 'ITEM', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [226, 232, 240] } },
-      { content: 'Tanggal', styles: { halign: 'center', valign: 'middle', fillColor: [220, 252, 231] } },
     ];
-    const headRow2: CellDef[] = [
-      { content: 'Shift', styles: { halign: 'center', valign: 'middle', fillColor: [241, 245, 249] } },
-    ];
+    const headRow2: CellDef[] = [];
 
     for (let day = 1; day <= daysInMonth; day += 1) {
       headRow1.push({
@@ -873,12 +1011,12 @@ export function exportOperationalMonthlyFormPdf(
 
     // ==================== TABLE BODY ====================
     const bodyRows: RowInput[] = [];
-    for (const rowDef of OPERATIONAL_FORM_ROWS) {
+    for (const rowDef of formRows) {
       if (rowDef.type === 'section') {
         bodyRows.push([
           {
             content: rowDef.label,
-            colSpan: 3 + totalShiftCols,
+            colSpan: 2 + totalShiftCols,
             styles: {
               fillColor: [254, 240, 138],
               textColor: [15, 23, 42],
@@ -900,10 +1038,6 @@ export function exportOperationalMonthlyFormPdf(
         {
           content: rowDef.type === 'subitem' ? `   ${rowDef.label}` : rowDef.label,
           styles: { halign: 'left', fontStyle: rowDef.type === 'parent' ? 'bold' : 'normal', fontSize: 5.1 },
-        },
-        {
-          content: rowDef.mergeDaily ? 'Harian' : '',
-          styles: { halign: 'center', fontStyle: 'italic', textColor: [100, 116, 139], fontSize: 4.3 },
         },
       ];
 
@@ -951,22 +1085,36 @@ export function exportOperationalMonthlyFormPdf(
       bodyRows.push(cells);
     }
 
-    // 2 Paraf Rows
-    const parafRows: Array<{ label: string; getVal: (log: FleetOperationalLogRecord) => string }> = [
-      { label: 'Paraf Driver', getVal: (log) => toInitials(log.driverParaf || log.picName) },
-      { label: 'Paraf Staff GA', getVal: (log) => toInitials(log.staffGaParaf) },
+    // 2 Paraf Rows — cetak digital (gambar paraf) tampil di tiap sel shift
+    const parafRows: Array<{
+      label: string;
+      getVal: (log: MonthlyCardLogRecord) => string;
+      getSig: (log: MonthlyCardLogRecord) => string | undefined;
+    }> = [
+      {
+        label: 'Paraf Petugas Driver',
+        getVal: (log) => toInitials(log.driverParaf || log.picName),
+        getSig: (log) => log.signatureData || undefined,
+      },
+      {
+        label: 'Paraf Staff GA',
+        getVal: (log) => toInitials(staffGaParafName(log)),
+        getSig: (log) => log.staffGaSignatureData || undefined,
+      },
     ];
+    const parafStartRowIdx = bodyRows.length;
     for (const pr of parafRows) {
       const cells: CellDef[] = [
         {
           content: pr.label,
-          colSpan: 3,
+          colSpan: 2,
           styles: {
             halign: 'left',
             fontStyle: 'bold',
             fillColor: [241, 245, 249],
             textColor: [15, 23, 42],
             fontSize: 5.3,
+            minCellHeight: 21,
             cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 2 },
           },
         },
@@ -974,13 +1122,16 @@ export function exportOperationalMonthlyFormPdf(
       for (let day = 1; day <= daysInMonth; day += 1) {
         for (const sh of SHIFTS) {
           const log = byDayShift.get(`${day}-${sh}`);
+          const hasSig = Boolean(log && pr.getSig(log));
           cells.push({
-            content: log ? pr.getVal(log) : '',
+            // Inisial hanya bila gambar paraf digital belum ada.
+            content: log && !hasSig ? pr.getVal(log) : '',
             styles: {
               halign: 'center',
               fontStyle: 'bold',
               textColor: [13, 59, 122],
-              fontSize: 3.9,
+              fontSize: 4.6,
+              minCellHeight: 21,
             },
           });
         }
@@ -989,16 +1140,14 @@ export function exportOperationalMonthlyFormPdf(
     }
 
     const noW = 18;
-    const itemW = 132;
-    const shiftColW = 30;
-    const daySubW = (usableWidth - noW - itemW - shiftColW) / totalShiftCols;
+    const itemW = 162;
+    const daySubW = (usableWidth - noW - itemW) / totalShiftCols;
 
     const columnStyles: Record<number, { cellWidth: number }> = {
       0: { cellWidth: noW },
       1: { cellWidth: itemW },
-      2: { cellWidth: shiftColW },
     };
-    for (let c = 3; c < 3 + totalShiftCols; c += 1) {
+    for (let c = 2; c < 2 + totalShiftCols; c += 1) {
       columnStyles[c] = { cellWidth: daySubW };
     }
 
@@ -1026,6 +1175,26 @@ export function exportOperationalMonthlyFormPdf(
         fontStyle: 'bold',
         cellPadding: { top: 2, bottom: 2, left: 0.5, right: 0.5 },
       },
+      didDrawCell: (data) => {
+        if (data.section !== 'body') return;
+        const parafIdx = data.row.index - parafStartRowIdx;
+        if (parafIdx < 0 || parafIdx >= parafRows.length) return;
+        if (data.column.index < 2) return;
+        const day = Math.floor((data.column.index - 2) / 3) + 1;
+        const sh = SHIFTS[(data.column.index - 2) % 3];
+        const log = byDayShift.get(`${day}-${sh}`);
+        if (!log) return;
+        const sig = parafRows[parafIdx].getSig(log);
+        if (!sig) return;
+        safeAddSignatureImage(
+          doc,
+          sig,
+          data.cell.x + 0.6,
+          data.cell.y + 1.2,
+          data.cell.width - 1.2,
+          data.cell.height - 2.4,
+        );
+      },
     });
 
     // ==================== FOOTER: PENGESAHAN & KETERANGAN ====================
@@ -1041,23 +1210,28 @@ export function exportOperationalMonthlyFormPdf(
     doc.setFont('helvetica', 'bold');
     doc.text('Menyetujui,', marginX, footY + 10);
 
-    // Signature names with underline & generous blank space above
-    const kanitCenterX = marginX + 38;
-    const kadepCenterX = marginX + 166;
-    const nameY = footY + 42;
-    const roleY = footY + 52;
-
+    // Blok tanda tangan basah: area kosong di atas nama Uly Puspita Sari &
+    // Suwari digabung (merged) sebagai satu kotak berbingkai per nama.
+    const wetSignBoxW = 118;
+    const wetSignBoxH = 24;
+    const wetSignBoxY = footY + 14;
+    const nameY = wetSignBoxY + wetSignBoxH + 10;
+    const roleY = nameY + 10;
+    const wetSignBlocks = [
+      { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+      { x: marginX + wetSignBoxW + 14, name: 'Suwari', role: 'KADEPT FMSGA' },
+    ];
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
-    doc.text('Uly Puspita Sari', kanitCenterX, nameY, { align: 'center' });
-    doc.setLineWidth(0.5);
-    doc.setDrawColor(15, 23, 42);
-    doc.line(kanitCenterX - 36, nameY + 1.8, kanitCenterX + 36, nameY + 1.8);
-    doc.text('KANIT GA', kanitCenterX, roleY, { align: 'center' });
-
-    doc.text('Suwari', kadepCenterX, nameY, { align: 'center' });
-    doc.line(kadepCenterX - 32, nameY + 1.8, kadepCenterX + 32, nameY + 1.8);
-    doc.text('KADEPT FMSGA', kadepCenterX, roleY, { align: 'center' });
+    for (const block of wetSignBlocks) {
+      const centerX = block.x + wetSignBoxW / 2;
+      doc.setLineWidth(0.5);
+      doc.setDrawColor(15, 23, 42);
+      doc.rect(block.x, wetSignBoxY, wetSignBoxW, wetSignBoxH);
+      doc.text(block.name, centerX, nameY, { align: 'center' });
+      doc.line(block.x + 6, nameY + 1.8, block.x + wetSignBoxW - 6, nameY + 1.8);
+      doc.text(block.role, centerX, roleY, { align: 'center' });
+    }
 
     const noteX = pageWidth - marginX - 310;
     doc.setFont('helvetica', 'bold');
@@ -1066,7 +1240,9 @@ export function exportOperationalMonthlyFormPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.8);
     doc.text(
-      '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada',
+      kind === 'hygiene'
+        ? '1. Isi dengan: B = Bersih/Baik, TB = Tidak Bersih/Tidak Baik (perlu dibersihkan ulang)'
+        : '1. Isi dengan: B = Baik, TB = Tidak Baik (perlu perbaikan), A = Ada, TA = Tidak Ada',
       noteX,
       footY + 10,
     );
@@ -1085,7 +1261,9 @@ export function exportOperationalMonthlyFormPdf(
     options.selectedPlate === 'ALL'
       ? 'Semua_Kendaraan'
       : formatFilenameSegment(targetUnits[0]?.plateNumber ?? options.selectedPlate);
-  doc.save(`Ceklis_Kendaraan_Operasional_${platePart}_${monthName}_${year}.pdf`);
+  doc.save(
+    `${kind === 'hygiene' ? 'Ceklis_Kebersihan_Kendaraan' : 'Ceklis_Kendaraan_Operasional'}_${platePart}_${monthName}_${year}.pdf`,
+  );
 }
 
 // ==================== DAILY PORTAL PDF (1 PAGE, C/D LEFT · A/B RIGHT · SIGNATURES BOTTOM) ====================

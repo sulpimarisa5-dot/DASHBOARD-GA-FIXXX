@@ -77,7 +77,6 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   exportChecklistDailyPdf,
-  exportChecklistMonthlyExcel,
   exportRowsToExcel,
 } from '../../../utils/exportUtils';
 import {
@@ -280,17 +279,31 @@ export function DashboardModule({
     setExportingFormat('pdf');
     setActionError(null);
     try {
-      if (!activeChecklistIsHygiene && exportPdfPeriod === 'monthly') {
+      if (exportPdfPeriod === 'monthly') {
         const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
-        const res = await erpApi.getFleetOperationalLogs(token, {
-          month: targetMonth,
-          ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
-        });
-        exportOperationalMonthlyFormPdf({
-          monthIso: targetMonth,
-          selectedPlate: exportUnitPlate,
-          logs: res.logs,
-        });
+        if (activeChecklistIsHygiene) {
+          const res = await erpApi.getVehicleHygieneLogs(token, {
+            month: targetMonth,
+            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+          });
+          exportOperationalMonthlyFormPdf({
+            monthIso: targetMonth,
+            selectedPlate: exportUnitPlate,
+            logs: res.logs,
+            kind: 'hygiene',
+          });
+        } else {
+          const res = await erpApi.getFleetOperationalLogs(token, {
+            month: targetMonth,
+            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+          });
+          exportOperationalMonthlyFormPdf({
+            monthIso: targetMonth,
+            selectedPlate: exportUnitPlate,
+            logs: res.logs,
+            kind: 'operational',
+          });
+        }
         return;
       }
 
@@ -401,14 +414,13 @@ export function DashboardModule({
 
       const res = await erpApi.getVehicleHygieneLogs(token, {
         month: targetMonth,
-        category: activeChecklistCategory,
+        ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
       });
-      exportChecklistMonthlyExcel({
-        title: 'Checklist Kebersihan Kendaraan Operasional',
-        categoryLabel: activeChecklistCategory,
+      await exportOperationalMonthlyFormExcel({
         monthIso: targetMonth,
-        generatedBy: userName,
+        selectedPlate: exportUnitPlate,
         logs: res.logs,
+        kind: 'hygiene',
       });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Gagal mengekspor laporan Excel.');
@@ -2045,7 +2057,7 @@ export function DashboardModule({
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Export to PDF: Date picker (Harian) / Month picker (Bulanan) */}
                 <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-sm">
-                  {!activeChecklistIsHygiene && (
+                  {(
                     <div
                       role="group"
                       aria-label="Periode Export PDF"
@@ -2075,7 +2087,7 @@ export function DashboardModule({
                       </button>
                     </div>
                   )}
-                  {activeChecklistIsHygiene || exportPdfPeriod === 'daily' ? (
+                  {exportPdfPeriod === 'daily' ? (
                     <input
                       type="date"
                       aria-label="Tanggal Harian Export PDF"
@@ -2102,8 +2114,8 @@ export function DashboardModule({
                     onClick={handleExportChecklistPdf}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] hover:brightness-105 text-white text-xs font-bold shadow-sm whitespace-nowrap disabled:opacity-50 cursor-pointer"
                     title={
-                      !activeChecklistIsHygiene && exportPdfPeriod === 'monthly'
-                        ? 'Ekspor formulir bulanan FRM/MHKN/GA/012-01 ke PDF (Landscape)'
+                      exportPdfPeriod === 'monthly'
+                        ? 'Ekspor kartu bulanan pemeriksaan/pembersihan ke PDF (Landscape)'
                         : 'Ekspor laporan harian 1 halaman ke PDF (A & B kiri, C & D kanan)'
                     }
                   >
