@@ -9,14 +9,13 @@ import {
   Download,
   Droplets,
   Eye,
-  ImagePlus,
   Lock,
   Plus,
   Radio,
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -46,7 +45,7 @@ import {
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
-import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
+import type { CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -190,11 +189,9 @@ export function FleetManagementModule({
   const [tNotes, setTNotes] = useState('');
   const [tEvidencePhotos, setTEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   const [cameraTarget, setCameraTarget] = useState<'usage' | 'topup'>('usage');
-  const [compressingGallery, setCompressingGallery] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [galleryViewerPhotos, setGalleryViewerPhotos] = useState<MortuaryDocumentationPhoto[] | null>(null);
 
-  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   // Analitik Penggunaan Kendaraan Filters
   const [fltVeh, setFltVeh] = useState('ALL');
@@ -286,17 +283,38 @@ export function FleetManagementModule({
     return tab === 'RFID' ? opt.preset.rfidCard : opt.preset.electronicCard;
   };
 
+  // Sisa saldo terakhir kendaraan untuk tab kartu aktif (saldo akhir transaksi terakhir).
+  const latestBalanceForPlate = (plateNumber: string): number => {
+    const records = cardRecords
+      .filter(
+        (r) =>
+          r.cardType === cardTab &&
+          normalizePlate(r.plateNumber) === normalizePlate(plateNumber),
+      )
+      .sort((a, b) => (a.usageDate || '').localeCompare(b.usageDate || ''));
+    return records.length > 0 ? records[records.length - 1].balanceAfter || 0 : 0;
+  };
+
   const openCardForm = () => {
     setError(null);
-    const defaultOpt = cardVehicleOptions[0];
+    const filteredOpt =
+      cardVehicleFilter !== 'ALL'
+        ? cardVehicleOptions.find(
+            (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
+          )
+        : undefined;
+    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
     if (defaultOpt) {
       setCVehicleId(defaultOpt.id);
       setCDriver(cardTab === 'RFID' ? defaultOpt.driver || '' : '');
       setCCardNumber(resolveCardNumberForOption(defaultOpt, cardTab));
+      // Saldo Awal terisi otomatis dari Sisa Saldo kendaraan tersebut.
+      setCInitialBalance(String(latestBalanceForPlate(defaultOpt.plateNumber)));
     } else {
       setCVehicleId('');
       setCDriver('');
       setCCardNumber('');
+      setCInitialBalance('0');
     }
     setCUser('');
     setCDate(getTodayIso());
@@ -306,7 +324,6 @@ export function FleetManagementModule({
     setCFuelLiters('0');
     setCFuelCost('0');
     setCFuelType(RFID_FUEL_TYPE_OPTIONS[0]);
-    setCInitialBalance('0');
     setCBalanceAfter('0');
     setCPortal('');
     setCNotes('');
@@ -324,6 +341,9 @@ export function FleetManagementModule({
       setCCardNumber(resolveCardNumberForOption(opt, cardTab));
     } else {
       setCCardNumber('');
+    }
+    if (opt) {
+      setCInitialBalance(String(latestBalanceForPlate(opt.plateNumber)));
     }
   };
 
@@ -396,30 +416,6 @@ export function FleetManagementModule({
       },
     ]);
     setCameraOpen(false);
-  };
-
-  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setCompressingGallery(true);
-    setError(null);
-    try {
-      const compressedList: MortuaryDocumentationPhoto[] = [];
-      for (const file of Array.from(files)) {
-        const compressed = await compressImageFileToJpeg(file, `kartu_${cardTab.toLowerCase()}`);
-        compressedList.push({
-          dataUrl: compressed.dataUrl,
-          fileName: compressed.fileName,
-          sizeBytes: compressed.sizeBytes,
-        });
-      }
-      setCEvidencePhotos((prev) => [...prev, ...compressedList]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memproses foto dari galeri.');
-    } finally {
-      setCompressingGallery(false);
-      if (galleryInputRef.current) galleryInputRef.current.value = '';
-    }
   };
 
   const handleSaveCardUsage = async (e: React.FormEvent) => {
@@ -503,17 +499,6 @@ export function FleetManagementModule({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus catatan pemakaian kartu.');
     }
-  };
-
-  const latestBalanceForPlate = (plateNumber: string): number => {
-    const records = cardRecords
-      .filter(
-        (r) =>
-          r.cardType === cardTab &&
-          normalizePlate(r.plateNumber) === normalizePlate(plateNumber),
-      )
-      .sort((a, b) => (a.usageDate || '').localeCompare(b.usageDate || ''));
-    return records.length > 0 ? records[records.length - 1].balanceAfter || 0 : 0;
   };
 
   const openTopUpForm = () => {
@@ -2079,25 +2064,8 @@ export function FleetManagementModule({
                   <Camera className="w-3.5 h-3.5" />
                   Ambil Foto Kamera
                 </button>
-                <button
-                  type="button"
-                  disabled={compressingGallery}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold"
-                >
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  {compressingGallery ? 'Mengompresi...' : 'Tambah Dari Galeri'}
-                </button>
-                <input
-                  ref={galleryInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleGalleryUpload}
-                  className="hidden"
-                />
                 <span className="text-[11px] text-slate-500">
-                  {cEvidencePhotos.length} foto terlampir · Tanpa batas jumlah · Auto-compress
+                  {cEvidencePhotos.length} foto terlampir · Hanya dari kamera · Auto-compress
                 </span>
               </div>
 
