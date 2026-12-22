@@ -185,13 +185,14 @@ export function HygieneModule({
     try {
       if (hygienePdfPeriod === 'monthly') {
         const targetMonth = hygieneExcelMonth || getLocalIsoDate().slice(0, 7);
+        const clickedPlate = selectedHygieneVehicle?.plateNumber;
         const res = await erpApi.getVehicleHygieneLogs(token, {
           month: targetMonth,
-          category: selectedVehCategory,
+          ...(clickedPlate ? { plateNumber: clickedPlate } : { category: selectedVehCategory }),
         });
         exportOperationalMonthlyFormPdf({
           monthIso: targetMonth,
-          selectedPlate: 'ALL',
+          selectedPlate: clickedPlate ?? 'ALL',
           category: selectedVehCategory,
           logs: res.logs,
           kind: 'hygiene',

@@ -277,25 +277,30 @@ export function DashboardModule({
     try {
       if (exportPdfPeriod === 'monthly') {
         const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
+        // Export bulanan hanya plat yang diklik, tanggal 1-31 sebulan penuh.
+        const clickedPlate =
+          activeCardPlate ||
+          selectedChecklistVehicle?.plateNumber ||
+          (exportUnitPlate !== 'ALL' ? exportUnitPlate : 'ALL');
         if (activeChecklistIsHygiene) {
           const res = await erpApi.getVehicleHygieneLogs(token, {
             month: targetMonth,
-            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+            ...(clickedPlate !== 'ALL' ? { plateNumber: clickedPlate } : {}),
           });
           exportOperationalMonthlyFormPdf({
             monthIso: targetMonth,
-            selectedPlate: exportUnitPlate,
+            selectedPlate: clickedPlate,
             logs: res.logs,
             kind: 'hygiene',
           });
         } else {
           const res = await erpApi.getFleetOperationalLogs(token, {
             month: targetMonth,
-            ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+            ...(clickedPlate !== 'ALL' ? { plateNumber: clickedPlate } : {}),
           });
           exportOperationalMonthlyFormPdf({
             monthIso: targetMonth,
-            selectedPlate: exportUnitPlate,
+            selectedPlate: clickedPlate,
             logs: res.logs,
             kind: 'operational',
           });
@@ -386,11 +391,11 @@ export function DashboardModule({
 
       const res = await erpApi.getVehicleHygieneLogs(token, {
         month: targetMonth,
-        ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+        ...(clickedPlate !== 'ALL' ? { plateNumber: clickedPlate } : {}),
       });
       await exportOperationalMonthlyFormExcel({
         monthIso: targetMonth,
-        selectedPlate: exportUnitPlate,
+        selectedPlate: clickedPlate,
         logs: res.logs,
         kind: 'hygiene',
       });
