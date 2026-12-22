@@ -222,13 +222,15 @@ export function HygieneModule({
     setHygieneExportError(null);
     try {
       const targetMonth = hygieneExcelMonth || getLocalIsoDate().slice(0, 7);
+      // Export hanya plat kendaraan yang diklik/dibuka kartunya.
+      const clickedPlate = selectedHygieneVehicle?.plateNumber;
       const res = await erpApi.getVehicleHygieneLogs(token, {
         month: targetMonth,
-        category: selectedVehCategory,
+        ...(clickedPlate ? { plateNumber: clickedPlate } : { category: selectedVehCategory }),
       });
       await exportOperationalMonthlyFormExcel({
         monthIso: targetMonth,
-        selectedPlate: 'ALL',
+        selectedPlate: clickedPlate ?? 'ALL',
         category: selectedVehCategory,
         logs: res.logs,
         kind: 'hygiene',

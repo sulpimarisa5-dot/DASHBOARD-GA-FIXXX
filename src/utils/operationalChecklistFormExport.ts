@@ -451,10 +451,9 @@ function getMonthlyDateColumns(monthIso: string): string[] {
   const [yStr, mStr] = (monthIso || '').slice(0, 7).split('-');
   const yNum = yStr || String(year);
   const mNum = mStr || String(new Date().getMonth() + 1).padStart(2, '0');
-  const now = new Date();
-  const isCurrentMonth =
-    Number(yNum) === now.getFullYear() && Number(mNum) === now.getMonth() + 1;
-  const lastDay = isCurrentMonth ? Math.min(daysInMonth, now.getDate()) : daysInMonth;
+  // Tarikan selalu sampai tanggal akhir bulan (31/30/28-29), termasuk
+  // bulan berjalan, agar sheet 2 tampil 17-31 seperti contoh.
+  const lastDay = daysInMonth;
   return Array.from(
     { length: lastDay },
     (_, idx) => `${yNum}-${mNum}-${String(idx + 1).padStart(2, '0')}`,

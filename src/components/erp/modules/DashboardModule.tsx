@@ -365,15 +365,20 @@ export function DashboardModule({
     setActionError(null);
     try {
       const targetMonth = exportExcelMonth || getLocalIsoDate().slice(0, 7);
+      // Export hanya plat kendaraan yang diklik/dibuka kartunya.
+      const clickedPlate =
+        activeCardPlate ||
+        selectedChecklistVehicle?.plateNumber ||
+        (exportUnitPlate !== 'ALL' ? exportUnitPlate : 'ALL');
       if (!activeChecklistIsHygiene) {
         // Export to Excel otomatis untuk 1 bulan penuh.
         const res = await erpApi.getFleetOperationalLogs(token, {
           month: targetMonth,
-          ...(exportUnitPlate !== 'ALL' ? { plateNumber: exportUnitPlate } : {}),
+          ...(clickedPlate !== 'ALL' ? { plateNumber: clickedPlate } : {}),
         });
         await exportOperationalMonthlyFormExcel({
           monthIso: targetMonth,
-          selectedPlate: exportUnitPlate,
+          selectedPlate: clickedPlate,
           logs: res.logs,
         });
         return;
