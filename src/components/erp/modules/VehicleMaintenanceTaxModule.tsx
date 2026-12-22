@@ -939,7 +939,9 @@ export function VehicleMaintenanceModule({
       { generatedBy: userName },
     );
 
-  const washPendingCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Terjadwal').length;
+  // Highlight Terjadwal = total jadwal yang ada di riwayat (bukan akumulasi
+  // Total Jadwal Pencucian + Terlewat + Selesai).
+  const washPendingCount = washRecords.length;
   const washNonCompliantCount = washRecords.filter(
     (w) => getWashStatusLabel(w) === 'Terlewat',
   ).length;
