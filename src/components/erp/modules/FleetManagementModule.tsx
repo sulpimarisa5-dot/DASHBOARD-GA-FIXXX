@@ -1152,19 +1152,33 @@ export function FleetManagementModule({
                   <th className="px-4 py-3 font-semibold">Tanggal</th>
                   <th className="px-4 py-3 font-semibold">Kendaraan</th>
                   <th className="px-4 py-3 font-semibold">Nomor Kartu</th>
-                  <th className="px-4 py-3 font-semibold">Keperluan &amp; Catatan/Bukti</th>
-                  <th className="px-4 py-3 font-semibold">BBM (L)</th>
-                  <th className="px-4 py-3 font-semibold">Saldo Awal</th>
-                  <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
-                  <th className="px-4 py-3 font-semibold">User</th>
-                  <th className="px-4 py-3 font-semibold">Driver</th>
+                  {cardTab === 'RFID' ? (
+                    <>
+                      <th className="px-4 py-3 font-semibold">Keperluan &amp; Catatan/Bukti</th>
+                      <th className="px-4 py-3 font-semibold">BBM (L)</th>
+                      <th className="px-4 py-3 font-semibold">Saldo Awal</th>
+                      <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
+                      <th className="px-4 py-3 font-semibold">User</th>
+                      <th className="px-4 py-3 font-semibold">Driver</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-4 py-3 font-semibold">Keperluan/Tujuan</th>
+                      <th className="px-4 py-3 font-semibold">Gerbang Tol/Parkir</th>
+                      <th className="px-4 py-3 font-semibold">Pemakaian (Rp)</th>
+                      <th className="px-4 py-3 font-semibold">Saldo Awal</th>
+                      <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
+                      <th className="px-4 py-3 font-semibold">Driver</th>
+                      <th className="px-4 py-3 font-semibold">User</th>
+                    </>
+                  )}
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {activeCardRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={cardTab === 'RFID' ? 10 : 11} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada catatan pemakaian Kartu {cardTab}. Klik tombol &ldquo;Catat Pemakaian Kartu {cardTab}&rdquo; untuk menambahkan data.
                     </td>
                   </tr>
@@ -1191,45 +1205,74 @@ export function FleetManagementModule({
                         <td className="px-4 py-3 font-mono font-semibold text-slate-800 dark:text-slate-100">
                           {r.cardNumber || '-'}
                         </td>
-                        <td className="px-4 py-3 max-w-xs">
-                          <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
-                          {locList.length > 0 && (
-                            <div className="text-[11px] text-slate-500 mt-0.5">{locList.join(' • ')}</div>
-                          )}
-                          {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
-                          {r.evidencePhotos && r.evidencePhotos.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setGalleryViewerPhotos(r.evidencePhotos ?? [])}
-                              className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-[#0B2C5F] dark:text-sky-300 text-[11px] font-semibold hover:bg-sky-100"
-                            >
-                              <Eye className="w-3 h-3" />
-                              Lihat {r.evidencePhotos.length} Foto Dokumentasi
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
-                          {cardTab === 'RFID' ? (
-                            <>
+                        {cardTab === 'RFID' ? (
+                          <>
+                            <td className="px-4 py-3 max-w-xs">
+                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
+                              {locList.length > 0 && (
+                                <div className="text-[11px] text-slate-500 mt-0.5">{locList.join(' • ')}</div>
+                              )}
+                              {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
+                              {r.evidencePhotos && r.evidencePhotos.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setGalleryViewerPhotos(r.evidencePhotos ?? [])}
+                                  className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-[#0B2C5F] dark:text-sky-300 text-[11px] font-semibold hover:bg-sky-100"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  Lihat {r.evidencePhotos.length} Foto Dokumentasi
+                                </button>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
                               {r.fuelLiters} L
                               {r.fuelType ? (
                                 <div className="text-[10px] font-sans font-bold text-[#16803C] dark:text-emerald-300">
                                   {r.fuelType}
                                 </div>
                               ) : null}
-                            </>
-                          ) : (
-                            '-'
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
-                          {formatIdr(saldoAwal)}
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
-                          {formatIdr(r.balanceAfter)}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
-                        <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              {formatIdr(saldoAwal)}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              {formatIdr(r.balanceAfter)}
+                            </td>
+                            <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
+                            <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="px-4 py-3 max-w-xs">
+                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
+                              {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
+                              {r.evidencePhotos && r.evidencePhotos.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setGalleryViewerPhotos(r.evidencePhotos ?? [])}
+                                  className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-[#0B2C5F] dark:text-sky-300 text-[11px] font-semibold hover:bg-sky-100"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  Lihat {r.evidencePhotos.length} Foto Dokumentasi
+                                </button>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
+                              {locList.length > 0 ? locList.join(' • ') : '-'}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
+                              {formatIdr(getUsageSpendAmount(r))}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              {formatIdr(saldoAwal)}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              {formatIdr(r.balanceAfter)}
+                            </td>
+                            <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
+                            <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
+                          </>
+                        )}
                         <td className="px-4 py-3 text-right">
                           {canEdit && (
                             <button
