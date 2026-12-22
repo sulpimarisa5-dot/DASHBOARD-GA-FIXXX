@@ -150,6 +150,7 @@ export function FleetManagementModule({
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [cardRecords, setCardRecords] = useState<VehicleCardUsageRecord[]>([]);
   const [cardTab, setCardTab] = useState<'RFID' | 'Elektronik'>('RFID');
+  const [cardVehicleFilter, setCardVehicleFilter] = useState<string>('ALL');
   const [localShift, setLocalShift] = useState<'P' | 'S' | 'M'>(() => getCurrentTransportationShift());
   const activeMonitorShift = selectedShift ?? localShift;
   const handleSelectMonitorShift = (shift: 'P' | 'S' | 'M') => {
@@ -484,7 +485,14 @@ export function FleetManagementModule({
 
   const rfidRecords = useMemo(() => cardRecords.filter((r) => r.cardType === 'RFID'), [cardRecords]);
   const electronicRecords = useMemo(() => cardRecords.filter((r) => r.cardType === 'Elektronik'), [cardRecords]);
-  const activeCardRecords = cardTab === 'RFID' ? rfidRecords : electronicRecords;
+  const allActiveCardRecords = cardTab === 'RFID' ? rfidRecords : electronicRecords;
+  // Highlight & daftar menampilkan per kendaraan sesuai dropdown kendaraan.
+  const activeCardRecords =
+    cardVehicleFilter === 'ALL'
+      ? allActiveCardRecords
+      : allActiveCardRecords.filter(
+          (r) => normalizePlate(r.plateNumber) === normalizePlate(cardVehicleFilter),
+        );
 
   const activeTabSpendTotal = activeCardRecords.reduce(
     (s, r) => s + getUsageSpendAmount(r),
@@ -492,7 +500,19 @@ export function FleetManagementModule({
   );
   const activeTabBalanceAfterTotal = activeCardRecords.reduce((s, r) => s + r.balanceAfter, 0);
   const activeTabFuel = activeCardRecords.reduce((s, r) => s + r.fuelLiters, 0);
-  const activeTabPhotosCount = activeCardRecords.reduce((s, r) => s + (r.evidencePhotos?.length ?? 0), 0);
+  // Sisa Saldo: saldo akhir transaksi terakhir per kendaraan
+  // (untuk Semua Kendaraan dijumlahkan dari sisa saldo tiap kendaraan).
+  const activeTabRemainingBalance = (() => {
+    const latestByPlate = new Map<string, VehicleCardUsageRecord>();
+    for (const r of activeCardRecords) {
+      const key = normalizePlate(r.plateNumber);
+      const prev = latestByPlate.get(key);
+      if (!prev || (r.usageDate || '') >= (prev.usageDate || '')) {
+        latestByPlate.set(key, r);
+      }
+    }
+    return Array.from(latestByPlate.values()).reduce((s, r) => s + (r.balanceAfter || 0), 0);
+  })();
 
   const availableUsageYears = useMemo(() => {
     const years = new Set<string>([getTodayIso().slice(0, 4)]);
@@ -809,16 +829,31 @@ export function FleetManagementModule({
                 </button>
               </div>
 
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={openCardForm}
-                  className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+              <div className="flex flex-wrap items-center gap-2">
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={openCardForm}
+                    className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
+                  </button>
+                )}
+                <select
+                  aria-label="Pilih kendaraan"
+                  value={cardVehicleFilter}
+                  onChange={(e) => setCardVehicleFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  {cardTab === 'RFID' ? 'Catat Pemakaian Kartu RFID' : 'Catat Pemakaian Kartu Elektronik'}
-                </button>
-              )}
+                  <option value="ALL">Semua Kendaraan</option>
+                  {cardVehicleOptions.map((opt) => (
+                    <option key={opt.id} value={opt.plateNumber}>
+                      {opt.plateNumber} — {opt.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
@@ -849,19 +884,19 @@ export function FleetManagementModule({
             </div>
           </div>
 
-          {/* Ringkasan KPI untuk Sub-Sub-Menu Kartu Aktif */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Ringkasan KPI untuk Sub-Sub-Menu Kartu Aktif (per kendaraan) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Total Transaksi Kartu {cardTab}
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {activeCardRecords.length}
+              <div className="text-xs text-slate-500 dark:text-slate-400">Sisa Saldo</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                {formatIdr(activeTabRemainingBalance)}
               </div>
             </div>
             {cardTab === 'RFID' ? (
               <div className="glass-raised rounded-2xl p-4">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total BBM (RFID)</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Total Pemakaian BBM (RFID)
+                </div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
                   {activeTabFuel.toLocaleString('id-ID')} L
                 </div>
@@ -880,12 +915,6 @@ export function FleetManagementModule({
               </div>
               <div className="text-xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
                 {formatIdr(activeTabSpendTotal)}
-              </div>
-            </div>
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Bukti Dokumentasi Foto</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#0B2C5F] dark:text-sky-300 mt-1">
-                {activeTabPhotosCount} Foto
               </div>
             </div>
           </div>

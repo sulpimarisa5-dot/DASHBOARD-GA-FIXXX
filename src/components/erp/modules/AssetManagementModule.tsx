@@ -71,12 +71,11 @@ interface SerahTerimaParty {
 }
 
 interface SerahTerimaItem {
-  assetId: string;
   name: string;
   code: string;
-  merkType: string;
+  merk: string;
+  tipe: string;
   serialNumber: string;
-  qty: string;
   condition: 'Baik' | 'Rusak';
   notes: string;
 }
@@ -88,12 +87,11 @@ interface SerahTerimaNoteRow {
 
 const emptyParty = (): SerahTerimaParty => ({ name: '', nik: '', jabatan: '', unit: '' });
 const emptySerahTerimaItem = (): SerahTerimaItem => ({
-  assetId: '',
   name: '',
   code: '',
-  merkType: '',
+  merk: '',
+  tipe: '',
   serialNumber: '',
-  qty: '1',
   condition: 'Baik',
   notes: '',
 });
@@ -164,9 +162,11 @@ export function AssetManagementModule({
   const [mutasiOpen, setMutasiOpen] = useState(false);
   const [senderParty, setSenderParty] = useState<SerahTerimaParty>(emptyParty);
   const [receiverParty, setReceiverParty] = useState<SerahTerimaParty>(emptyParty);
-  const [serahTerimaItems, setSerahTerimaItems] = useState<SerahTerimaItem[]>([
+  const [serahTerimaItem, setSerahTerimaItem] = useState<SerahTerimaItem>(
     emptySerahTerimaItem(),
-  ]);
+  );
+  const [mutasiPhotos, setMutasiPhotos] = useState<MortuaryDocumentationPhoto[]>([]);
+  const [mutasiCameraOpen, setMutasiCameraOpen] = useState(false);
   const [serahTerimaNotes, setSerahTerimaNotes] = useState<SerahTerimaNoteRow[]>([
     { no: '', text: '' },
   ]);
@@ -392,7 +392,8 @@ export function AssetManagementModule({
     setError(null);
     setSenderParty({ name: userName, nik: '', jabatan: '', unit: 'GA' });
     setReceiverParty(emptyParty());
-    setSerahTerimaItems([emptySerahTerimaItem()]);
+    setSerahTerimaItem(emptySerahTerimaItem());
+    setMutasiPhotos([]);
     setSerahTerimaNotes([{ no: '', text: '' }]);
     setSenderSignature('');
     setReceiverSignature('');
@@ -402,36 +403,28 @@ export function AssetManagementModule({
     setMutasiOpen(true);
   };
 
-  const updateSerahTerimaItem = (idx: number, patch: Partial<SerahTerimaItem>) => {
-    setSerahTerimaItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+  const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
+    setSerahTerimaItem((prev) => ({ ...prev, ...patch }));
   };
 
-  const handleSelectSerahTerimaAsset = (idx: number, assetId: string) => {
-    const asset = assets.find((a) => a.id === assetId);
-    if (!asset) {
-      updateSerahTerimaItem(idx, { assetId });
-      return;
-    }
-    updateSerahTerimaItem(idx, {
-      assetId,
-      name: asset.name,
-      code: asset.assetCode,
-      merkType: [asset.categoryName, asset.assetType].filter(Boolean).join(' / '),
-      serialNumber: asset.serialNumber || '',
-      condition: asset.condition === 'Rusak' ? 'Rusak' : 'Baik',
-    });
+  const handleMutasiCameraCapture = (photo: CompressedCameraPhoto) => {
+    setMutasiPhotos((prev) => [
+      ...prev,
+      { dataUrl: photo.dataUrl, fileName: photo.fileName, sizeBytes: photo.sizeBytes },
+    ]);
+    setMutasiCameraOpen(false);
   };
 
   const handleSaveMutasi = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const items = serahTerimaItems.filter((it) => it.assetId || it.name.trim() || it.code.trim());
+    const item = serahTerimaItem;
     if (!senderParty.name.trim() || !receiverParty.name.trim() || !receiverParty.unit.trim()) {
       setError('Nama pihak yang menyerahkan, nama penerima, dan unit penerima wajib diisi.');
       return;
     }
-    if (items.length === 0 || items.some((it) => !it.assetId)) {
-      setError('Pilih aset terdaftar pada setiap baris rincian aset yang dimutasi.');
+    if (!item.name.trim()) {
+      setError('Nama aset pada rincian aset wajib diisi.');
       return;
     }
     const catatanText = serahTerimaNotes
@@ -440,36 +433,75 @@ export function AssetManagementModule({
       .join('; ');
     setSavingMutasi(true);
     try {
-      for (const item of items) {
-        const asset = assets.find((a) => a.id === item.assetId);
-        if (!asset) continue;
-        const notes = [
-          'Form Serah Terima Aset Non-Medis',
-          `Menyerahkan: ${senderParty.name.trim()} (${senderParty.nik.trim() || '-'}, ${senderParty.jabatan.trim() || '-'}, ${senderParty.unit.trim() || '-'})`,
-          `Menerima: ${receiverParty.name.trim()} (${receiverParty.nik.trim() || '-'}, ${receiverParty.jabatan.trim() || '-'}, ${receiverParty.unit.trim()})`,
-          item.serialNumber.trim() ? `No. Seri: ${item.serialNumber.trim()}` : '',
-          `Jumlah: ${item.qty.trim() || '1'}`,
-          `Kondisi: ${item.condition}`,
-          item.notes.trim() ? `Keterangan: ${item.notes.trim()}` : '',
-          catatanText ? `Catatan/Kelengkapan: ${catatanText}` : '',
-          approverName.trim() ? `Mengetahui: ${approverName.trim()}` : '',
-          `Tanggal tanda tangan: ${signDate}`,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        await erpApi.transferAsset(token, asset.id, {
-          toLocation: asset.locationName,
-          toDepartment: receiverParty.unit.trim(),
-          transferredBy: senderParty.name.trim(),
-          transferDate: signDate,
-          notes,
-        });
-        await erpApi.updateAsset(token, asset.id, {
-          condition: item.condition === 'Rusak' ? 'Rusak' : 'Baik',
-          responsiblePerson: receiverParty.name.trim(),
+      // Aset dicari dari Kode Inventaris / Nama Aset; bila belum terdaftar,
+      // aset dibuat dulu dari rincian yang diinput, lalu dimutasi.
+      const norm = (v: string) => v.trim().toUpperCase();
+      let asset = assets.find(
+        (a) =>
+          (item.code.trim() && norm(a.assetCode) === norm(item.code)) ||
+          norm(a.name) === norm(item.name),
+      );
+      if (!asset) {
+        const created = await erpApi.createAsset(token, {
+          assetCode: item.code.trim(),
+          name: item.name.trim(),
+          categoryId: '',
+          categoryName: item.merk.trim(),
+          assetType: item.tipe.trim(),
           serialNumber: item.serialNumber.trim(),
+          locationName: ASSET_FLOOR_LOCATIONS[0],
+          departmentName: senderParty.unit.trim() || 'GA',
+          purchaseDate: signDate,
+          purchaseValue: 0,
+          condition: item.condition,
+          responsiblePerson: senderParty.name.trim(),
+          description: '',
+          photoUrl: mutasiPhotos[0]?.dataUrl ?? '',
+          photos: mutasiPhotos,
         });
+        asset = {
+          id: created.id,
+          assetCode: created.assetCode,
+          name: item.name.trim(),
+          locationName: ASSET_FLOOR_LOCATIONS[0],
+          departmentName: senderParty.unit.trim() || 'GA',
+          photos: mutasiPhotos,
+        } as AssetRecord;
       }
+      const notes = [
+        'Form Serah Terima Aset Non-Medis',
+        `Menyerahkan: ${senderParty.name.trim()} (${senderParty.nik.trim() || '-'}, ${senderParty.jabatan.trim() || '-'}, ${senderParty.unit.trim() || '-'})`,
+        `Menerima: ${receiverParty.name.trim()} (${receiverParty.nik.trim() || '-'}, ${receiverParty.jabatan.trim() || '-'}, ${receiverParty.unit.trim()})`,
+        item.merk.trim() ? `Merk: ${item.merk.trim()}` : '',
+        item.tipe.trim() ? `Tipe: ${item.tipe.trim()}` : '',
+        item.serialNumber.trim() ? `No. Seri: ${item.serialNumber.trim()}` : '',
+        `Kondisi: ${item.condition}`,
+        item.notes.trim() ? `Keterangan: ${item.notes.trim()}` : '',
+        catatanText ? `Catatan/Kelengkapan: ${catatanText}` : '',
+        mutasiPhotos.length > 0 ? `Bukti dokumentasi: ${mutasiPhotos.length} foto` : '',
+        approverName.trim() ? `Mengetahui: ${approverName.trim()}` : '',
+        `Tanggal tanda tangan: ${signDate}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      await erpApi.transferAsset(token, asset.id, {
+        toLocation: asset.locationName,
+        toDepartment: receiverParty.unit.trim(),
+        transferredBy: senderParty.name.trim(),
+        transferDate: signDate,
+        notes,
+      });
+      const existingPhotos = asset.photos ?? [];
+      await erpApi.updateAsset(token, asset.id, {
+        name: item.name.trim(),
+        categoryName: item.merk.trim() || asset.categoryName,
+        assetType: item.tipe.trim(),
+        serialNumber: item.serialNumber.trim(),
+        condition: item.condition,
+        responsiblePerson: receiverParty.name.trim(),
+        photos: [...existingPhotos, ...mutasiPhotos],
+        photoUrl: existingPhotos[0]?.dataUrl ?? mutasiPhotos[0]?.dataUrl ?? asset.photoUrl ?? '',
+      });
       setMutasiOpen(false);
       setTab('transfers');
       await load();
@@ -1318,145 +1350,102 @@ export function AssetManagementModule({
               </div>
             </div>
 
-            {/* B. Rincian Aset Non-Medis */}
+            {/* B. Rincian Aset Non-Medis (1x input) */}
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                  B. Rincian Aset Non-Medis
-                </h3>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSerahTerimaItems((prev) => [...prev, emptySerahTerimaItem()])
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold"
-                >
-                  <Plus className="w-3 h-3" />
-                  Tambah Baris
-                </button>
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                B. Rincian Aset Non-Medis
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    ['name', 'Nama Aset', 'Masukkan nama aset'],
+                    ['code', 'Kode Inventaris', 'Masukkan kode inventaris'],
+                    ['merk', 'Merk', 'Masukkan merk aset'],
+                    ['tipe', 'Tipe', 'Masukkan tipe aset'],
+                    ['serialNumber', 'No. Seri', 'Masukkan no. seri aset'],
+                  ] as const
+                ).map(([key, label, placeholder]) => (
+                  <div key={key}>
+                    <label className="block text-xs font-semibold mb-1">{label}</label>
+                    <input
+                      type="text"
+                      value={serahTerimaItem[key]}
+                      onChange={(e) => updateSerahTerimaItem({ [key]: e.target.value })}
+                      placeholder={placeholder}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Kondisi</label>
+                  <select
+                    value={serahTerimaItem.condition}
+                    onChange={(e) =>
+                      updateSerahTerimaItem({
+                        condition: e.target.value as SerahTerimaItem['condition'],
+                      })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="Baik">Baik</option>
+                    <option value="Rusak">Rusak</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold mb-1">Keterangan</label>
+                  <input
+                    type="text"
+                    value={serahTerimaItem.notes}
+                    onChange={(e) => updateSerahTerimaItem({ notes: e.target.value })}
+                    placeholder="Keterangan aset"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
               </div>
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
-                <table className="w-full text-left text-xs min-w-[860px]">
-                  <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
-                    <tr>
-                      <th className="px-2 py-2 font-semibold w-8">No.</th>
-                      <th className="px-2 py-2 font-semibold">Nama Aset</th>
-                      <th className="px-2 py-2 font-semibold">Kode/No Inventaris</th>
-                      <th className="px-2 py-2 font-semibold">Merk/Type</th>
-                      <th className="px-2 py-2 font-semibold">No. Seri</th>
-                      <th className="px-2 py-2 font-semibold w-16">Jumlah</th>
-                      <th className="px-2 py-2 font-semibold w-24">Kondisi</th>
-                      <th className="px-2 py-2 font-semibold">Keterangan</th>
-                      <th className="px-2 py-2 w-8" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {serahTerimaItems.map((item, idx) => (
-                      <tr key={idx}>
-                        <td className="px-2 py-2 font-mono">{idx + 1}</td>
-                        <td className="px-2 py-2">
-                          <select
-                            value={item.assetId}
-                            onChange={(e) => handleSelectSerahTerimaAsset(idx, e.target.value)}
-                            className="w-full min-w-[170px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          >
-                            <option value="">-- Pilih Aset --</option>
-                            {assets
-                              .filter((a) => a.status !== 'Dihapuskan')
-                              .map((a) => (
-                                <option key={a.id} value={a.id}>
-                                  {a.name} ({a.assetCode})
-                                </option>
-                              ))}
-                          </select>
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={item.code}
-                            onChange={(e) =>
-                              updateSerahTerimaItem(idx, { code: e.target.value })
-                            }
-                            placeholder="Kode/No inventaris"
-                            className="w-full min-w-[120px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={item.merkType}
-                            onChange={(e) =>
-                              updateSerahTerimaItem(idx, { merkType: e.target.value })
-                            }
-                            placeholder="Merk/Type"
-                            className="w-full min-w-[110px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={item.serialNumber}
-                            onChange={(e) =>
-                              updateSerahTerimaItem(idx, { serialNumber: e.target.value })
-                            }
-                            placeholder="No. seri"
-                            className="w-full min-w-[100px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.qty}
-                            onChange={(e) => updateSerahTerimaItem(idx, { qty: e.target.value })}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <select
-                            value={item.condition}
-                            onChange={(e) =>
-                              updateSerahTerimaItem(idx, {
-                                condition: e.target.value as SerahTerimaItem['condition'],
-                              })
-                            }
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          >
-                            <option value="Baik">Baik</option>
-                            <option value="Rusak">Rusak</option>
-                          </select>
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={item.notes}
-                            onChange={(e) =>
-                              updateSerahTerimaItem(idx, { notes: e.target.value })
-                            }
-                            placeholder="Keterangan"
-                            className="w-full min-w-[110px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          {serahTerimaItems.length > 1 && (
-                            <button
-                              type="button"
-                              title="Hapus baris"
-                              onClick={() =>
-                                setSerahTerimaItems((prev) =>
-                                  prev.filter((_, i) => i !== idx),
-                                )
-                              }
-                              className="p-1.5 rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
+
+              {/* Bukti Dokumentasi */}
+              <div className="mt-3">
+                <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMutasiCameraOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    Tambah Foto (Kamera)
+                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    {mutasiPhotos.length} foto terlampir (auto-compress)
+                  </span>
+                </div>
+                {mutasiPhotos.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2.5 max-h-40 overflow-y-auto pr-1">
+                    {mutasiPhotos.map((photo, idx) => (
+                      <div
+                        key={`${photo.fileName}-${idx}`}
+                        className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square bg-slate-100 dark:bg-slate-900"
+                      >
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.fileName}
+                          onClick={() => setPhotoViewerPhotos([photo])}
+                          className="w-full h-full object-cover cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMutasiPhotos((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          title="Hapus foto"
+                          className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1670,6 +1659,16 @@ export function AssetManagementModule({
           </form>
         </div>
       )}
+
+      {/* Camera Capture Modal Bukti Dokumentasi Mutasi Aset */}
+      <CameraCaptureModal
+        open={mutasiCameraOpen}
+        title="Bukti Dokumentasi Mutasi Aset"
+        subtitle="Ambil foto bukti dokumentasi langsung melalui kamera (auto-compress JPEG)."
+        filePrefix="mutasi_aset"
+        onClose={() => setMutasiCameraOpen(false)}
+        onCapture={handleMutasiCameraCapture}
+      />
 
       {/* Camera Capture Modal (Integrated, Auto-Compress) */}
       <CameraCaptureModal
