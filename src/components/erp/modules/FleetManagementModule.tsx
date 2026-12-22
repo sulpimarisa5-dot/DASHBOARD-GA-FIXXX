@@ -276,6 +276,28 @@ export function FleetManagementModule({
     load();
   }, [load]);
 
+  // Rekap Pemakaian Kendaraan tersinkronisasi otomatis tanpa refresh:
+  // data dibaca ulang berkala, saat tab kembali aktif, dan saat ada
+  // perubahan data dari tab/jendela lain.
+  useEffect(() => {
+    const sync = () => {
+      void load();
+    };
+    const interval = window.setInterval(sync, 10000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    window.addEventListener('focus', sync);
+    window.addEventListener('storage', sync);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('storage', sync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
+
   const resolveCardNumberForOption = (
     opt: { preset?: PresetVehicleCard } | undefined,
     tab: 'RFID' | 'Elektronik',
