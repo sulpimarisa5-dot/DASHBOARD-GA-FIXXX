@@ -143,7 +143,7 @@ export const OPERATIONAL_FORM_ROWS: FormRowDefinition[] = [
   { type: 'item', no: '7', label: 'E-money', sectionKind: 'asset', keys: ['mbl-ops-7', 'amb-ops-8', 'mtr-ops-4'] },
   { type: 'item', no: '8', label: 'Kunci Roda', sectionKind: 'asset', keys: ['mbl-ops-8', 'amb-ops-9'] },
   { type: 'item', no: '9', label: 'Buku service', sectionKind: 'asset', keys: ['mbl-ops-9', 'amb-ops-10'] },
-  { type: 'item', no: '10', label: 'Payung', sectionKind: 'asset', keys: ['mbl-ops-10'] },
+  { type: 'item', no: '10', label: 'Payung', sectionKind: 'asset', keys: ['mbl-ops-10', 'amb-ops-payung'] },
   {
     type: 'item',
     no: '11',
@@ -156,45 +156,48 @@ export const OPERATIONAL_FORM_ROWS: FormRowDefinition[] = [
     no: '12',
     label: 'Kartu RFID',
     sectionKind: 'asset',
-    keys: ['mbl-ops-12', 'mtr-ops-5'],
+    keys: ['mbl-ops-12', 'amb-ops-rfid', 'mtr-ops-5'],
     mergeDaily: true,
   },
 
+  { type: 'item', no: '13', label: 'Plat Depan', sectionKind: 'asset', keys: ['mbl-ops-plat-dpn', 'amb-ops-plat-dpn', 'mtr-ops-plat-dpn'] },
+  { type: 'item', no: '14', label: 'Plat Belakang', sectionKind: 'asset', keys: ['mbl-ops-plat-blk', 'amb-ops-plat-blk', 'mtr-ops-plat-blk'] },
+
   // SEKSI 2: TES FUNGSI (B / TB)
   { type: 'section', label: 'TES FUNGSI', sectionKind: 'func' },
-  { type: 'item', no: '13', label: 'Tes Fungsi Rem', sectionKind: 'func', keys: ['mbl-ops-13', 'amb-ops-11', 'mtr-ops-6'] },
-  { type: 'item', no: '14', label: 'Tes Fungsi Stir', sectionKind: 'func', keys: ['mbl-ops-14', 'amb-ops-12', 'mtr-ops-7'] },
-  { type: 'item', no: '15', label: 'Tes Fungsi Wiper', sectionKind: 'func', keys: ['mbl-ops-15', 'amb-ops-13'] },
-  { type: 'parent', no: '16', label: 'Tes Fungsi Lampu', sectionKind: 'func' },
+  { type: 'item', no: '15', label: 'Tes Fungsi Rem', sectionKind: 'func', keys: ['mbl-ops-13', 'amb-ops-11', 'mtr-ops-6'] },
+  { type: 'item', no: '16', label: 'Tes Fungsi Stir', sectionKind: 'func', keys: ['mbl-ops-14', 'amb-ops-12', 'mtr-ops-7'] },
+  { type: 'item', no: '17', label: 'Tes Fungsi Wiper', sectionKind: 'func', keys: ['mbl-ops-15', 'amb-ops-13'] },
+  { type: 'parent', no: '18', label: 'Tes Fungsi Lampu', sectionKind: 'func' },
   { type: 'subitem', label: '- Besar', sectionKind: 'func', keys: ['mbl-ops-16-bsr', 'amb-ops-14-bsr', 'mtr-ops-9-juh'] },
   { type: 'subitem', label: '- Kecil', sectionKind: 'func', keys: ['mbl-ops-16-kcl', 'amb-ops-14-kcl', 'mtr-ops-9-dkt'] },
   { type: 'subitem', label: '- Sein', sectionKind: 'func', keys: ['mbl-ops-16-sein', 'amb-ops-14-sein', 'mtr-ops-9-sd', 'mtr-ops-9-sb'] },
-  { type: 'item', no: '17', label: 'Tes Fungsi AC', sectionKind: 'func', keys: ['mbl-ops-17', 'amb-ops-15'] },
-  { type: 'item', no: '18', label: 'Tes Fungsi Jendela', sectionKind: 'func', keys: ['mbl-ops-18', 'amb-ops-18'] },
-  { type: 'item', no: '19', label: 'Tes Fungsi Pintu', sectionKind: 'func', keys: ['mbl-ops-19', 'amb-ops-19'] },
-  { type: 'item', no: '20', label: 'Tes Fungsi Seatbelth', sectionKind: 'func', keys: ['mbl-ops-20'] },
-  { type: 'item', no: '21', label: 'Tes Fungsi Spion', sectionKind: 'func', keys: ['mbl-ops-21', 'amb-ops-20', 'mtr-ops-10'] },
-  { type: 'item', no: '22', label: 'Tes Fungsi Remote Mobil', sectionKind: 'func', keys: ['mbl-ops-22', 'amb-ops-21'] },
-  { type: 'item', no: '23', label: 'Tes Fungsi Alarm Mundur', sectionKind: 'func', keys: ['mbl-ops-23'] },
+  { type: 'item', no: '19', label: 'Tes Fungsi AC', sectionKind: 'func', keys: ['mbl-ops-17', 'amb-ops-15'] },
+  { type: 'item', no: '20', label: 'Tes Fungsi Jendela', sectionKind: 'func', keys: ['mbl-ops-18', 'amb-ops-18'] },
+  { type: 'item', no: '21', label: 'Tes Fungsi Pintu', sectionKind: 'func', keys: ['mbl-ops-19', 'amb-ops-19'] },
+  { type: 'item', no: '22', label: 'Tes Fungsi Seatbelth', sectionKind: 'func', keys: ['mbl-ops-20'] },
+  { type: 'item', no: '23', label: 'Tes Fungsi Spion', sectionKind: 'func', keys: ['mbl-ops-21', 'amb-ops-20', 'mtr-ops-10'] },
+  { type: 'item', no: '24', label: 'Tes Fungsi Remote Mobil', sectionKind: 'func', keys: ['mbl-ops-22', 'amb-ops-21'] },
+  { type: 'item', no: '25', label: 'Tes Fungsi Alarm Mundur', sectionKind: 'func', keys: ['mbl-ops-23'] },
 
   // SEKSI 3: PENGECEKAN (B / TB)
   { type: 'section', label: 'PENGECEKAN', sectionKind: 'func' },
-  { type: 'parent', no: '24', label: 'Seluruh Bodi Mobil', sectionKind: 'func' },
+  { type: 'parent', no: '26', label: 'Seluruh Bodi Mobil', sectionKind: 'func' },
   { type: 'subitem', label: 'Bagian Depan', sectionKind: 'func', keys: ['mbl-ops-24-dpn', 'amb-ops-22-dpn', 'mtr-ops-11-dpn'] },
   { type: 'subitem', label: 'Bagian Sisi Kiri', sectionKind: 'func', keys: ['mbl-ops-24-kr', 'amb-ops-22-kr', 'mtr-ops-11-kr'] },
   { type: 'subitem', label: 'Bagian Sisi Kanan', sectionKind: 'func', keys: ['mbl-ops-24-kn', 'amb-ops-22-kn', 'mtr-ops-11-kn'] },
   { type: 'subitem', label: 'Bagian Belakang', sectionKind: 'func', keys: ['mbl-ops-24-blk', 'amb-ops-22-blk', 'mtr-ops-11-blk'] },
   { type: 'subitem', label: 'Bagian Atas', sectionKind: 'func', keys: ['mbl-ops-24-ats', 'amb-ops-22-ats', 'mtr-ops-11-ats'] },
-  { type: 'item', no: '25', label: 'Oli Mesin', sectionKind: 'func', keys: ['mbl-ops-25', 'amb-ops-23', 'mtr-ops-12'] },
-  { type: 'item', no: '26', label: 'Oli Rem', sectionKind: 'func', keys: ['mbl-ops-26', 'amb-ops-24', 'mtr-ops-13'] },
-  { type: 'item', no: '27', label: 'Kopling', sectionKind: 'func', keys: ['mbl-ops-27', 'amb-ops-25'] },
-  { type: 'item', no: '28', label: 'Indikator Radiator', sectionKind: 'func', keys: ['mbl-ops-28', 'amb-ops-26', 'mtr-ops-14'] },
-  { type: 'item', no: '29', label: 'Indikator Aki', sectionKind: 'func', keys: ['mbl-ops-29', 'amb-ops-27', 'mtr-ops-15'] },
-  { type: 'item', no: '30', label: 'Karburator', sectionKind: 'func', keys: ['mbl-ops-30', 'amb-ops-28'] },
-  { type: 'item', no: '31', label: 'Tali Kipas/ Fan Belt', sectionKind: 'func', keys: ['mbl-ops-31', 'amb-ops-29'] },
-  { type: 'item', no: '32', label: 'Air Wiper', sectionKind: 'func', keys: ['mbl-ops-32'] },
-  { type: 'item', no: '33', label: 'Kampas Rem', sectionKind: 'func', keys: ['mbl-ops-33'] },
-  { type: 'parent', no: '34', label: 'Tekanan Angin ban', sectionKind: 'func' },
+  { type: 'item', no: '27', label: 'Oli Mesin', sectionKind: 'func', keys: ['mbl-ops-25', 'amb-ops-23', 'mtr-ops-12'] },
+  { type: 'item', no: '28', label: 'Oli Rem', sectionKind: 'func', keys: ['mbl-ops-26', 'amb-ops-24', 'mtr-ops-13'] },
+  { type: 'item', no: '29', label: 'Kopling', sectionKind: 'func', keys: ['mbl-ops-27', 'amb-ops-25'] },
+  { type: 'item', no: '30', label: 'Indikator Radiator', sectionKind: 'func', keys: ['mbl-ops-28', 'amb-ops-26', 'mtr-ops-14'] },
+  { type: 'item', no: '31', label: 'Indikator Aki', sectionKind: 'func', keys: ['mbl-ops-29', 'amb-ops-27', 'mtr-ops-15'] },
+  { type: 'item', no: '32', label: 'Karburator', sectionKind: 'func', keys: ['mbl-ops-30', 'amb-ops-28'] },
+  { type: 'item', no: '33', label: 'Tali Kipas/ Fan Belt', sectionKind: 'func', keys: ['mbl-ops-31', 'amb-ops-29'] },
+  { type: 'item', no: '34', label: 'Air Wiper', sectionKind: 'func', keys: ['mbl-ops-32'] },
+  { type: 'item', no: '35', label: 'Kampas Rem', sectionKind: 'func', keys: ['mbl-ops-33'] },
+  { type: 'parent', no: '36', label: 'Tekanan Angin ban', sectionKind: 'func' },
   { type: 'subitem', label: '- Depan Kiri', sectionKind: 'func', keys: ['mbl-ops-34-dkr', 'amb-ops-30-dkr', 'mtr-ops-18-dpn'] },
   { type: 'subitem', label: '- Depan Kanan', sectionKind: 'func', keys: ['mbl-ops-34-dkn', 'amb-ops-30-dkn'] },
   { type: 'subitem', label: '- Belakang Kiri', sectionKind: 'func', keys: ['mbl-ops-34-bkr', 'amb-ops-30-bkr', 'mtr-ops-18-blk'] },
@@ -744,30 +747,37 @@ function populateUnitWorksheet(
   // Blok tanda tangan basah mengikuti contoh tarikan: area di atas nama
   // dimerge sebagai ruang tanda tangan. Ambulance ditambah blok
   // KADEPT EMERGENCY AND CRITICAL dengan keterangan Mengetahui.
-  const signBlockWidth = Math.max(10, Math.floor(lastColIdx * 0.17));
-  const wetSignBlocks = [
-    { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-    {
-      startCol: signBlockWidth + 1,
-      endCol: signBlockWidth * 2,
-      name: 'Suwari',
-      role: 'KADEPT FMSGA',
-    },
-    ...(kind === 'operational' && unit.category === 'Ambulance'
-      ? [
-          {
-            startCol: signBlockWidth * 2 + 1,
-            endCol: signBlockWidth * 3,
-            name: '',
-            role: 'KADEPT EMERGENCY AND CRITICAL',
-          },
-        ]
-      : []),
-  ];
-  if (wetSignBlocks.length > 2) {
-    const mengetahui = wetSignBlocks[2];
-    ws.mergeCells(signStartRow + 1, mengetahui.startCol, signStartRow + 1, mengetahui.endCol);
-    const mengetahuiCell = ws.getCell(signStartRow + 1, mengetahui.startCol);
+  const isAmbulanceUnit = unit.category === 'Ambulance';
+  const signBlockWidth = Math.max(10, Math.floor(lastColIdx * (isAmbulanceUnit ? 0.145 : 0.17)));
+  const wetSignBlocks = isAmbulanceUnit
+    ? [
+        { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+        { startCol: signBlockWidth + 1, endCol: signBlockWidth * 2, name: '', role: 'KANIT IGD' },
+        { startCol: signBlockWidth * 2 + 1, endCol: signBlockWidth * 3, name: 'Suwari', role: 'KADEPT FMSGA' },
+        {
+          startCol: signBlockWidth * 3 + 1,
+          endCol: signBlockWidth * 4,
+          name: '',
+          role: 'KADEPT EMERGENCY AND CRITICAL',
+        },
+      ]
+    : [
+        { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+        {
+          startCol: signBlockWidth + 1,
+          endCol: signBlockWidth * 2,
+          name: 'Suwari',
+          role: 'KADEPT FMSGA',
+        },
+      ];
+  if (isAmbulanceUnit) {
+    // Menyetujui di atas KANIT GA & KANIT IGD; Mengetahui di atas KADEPT.
+    ws.unMergeCells(signStartRow + 1, 1, signStartRow + 1, 6);
+    ws.mergeCells(signStartRow + 1, 1, signStartRow + 1, signBlockWidth * 2);
+    const menyetujuiCell = ws.getCell(signStartRow + 1, 1);
+    menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.mergeCells(signStartRow + 1, signBlockWidth * 2 + 1, signStartRow + 1, signBlockWidth * 4);
+    const mengetahuiCell = ws.getCell(signStartRow + 1, signBlockWidth * 2 + 1);
     mengetahuiCell.value = 'Mengetahui.';
     mengetahuiCell.font = { name: 'Calibri', size: 8.5, bold: true };
     mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -788,7 +798,7 @@ function populateUnitWorksheet(
   }
 
   // Right bottom: KETERANGAN & FORM CODE
-  const noteStartCol = Math.max(signBlockWidth * 3 + 2, Math.floor(lastColIdx * 0.61));
+  const noteStartCol = Math.max(signBlockWidth * (isAmbulanceUnit ? 4 : 3) + 2, Math.floor(lastColIdx * 0.61));
   ws.mergeCells(signStartRow, noteStartCol, signStartRow, lastColIdx);
   const ketHdr = ws.getCell(signStartRow, noteStartCol);
   ketHdr.value = 'KETERANGAN :';
@@ -1160,35 +1170,30 @@ export function exportOperationalMonthlyFormPdf(
     doc.setFontSize(7.2);
     doc.setTextColor(15, 23, 42);
     doc.text(`Jakarta, ${daysInMonth} ${monthName} ${year}`, marginX, footY);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Menyetujui,', marginX, footY + 10);
-
-    // Blok tanda tangan basah mengikuti contoh tarikan: area kosong di atas
-    // nama. Ambulance ditambah KADEPT EMERGENCY AND CRITICAL (Mengetahui).
-    const wetSignBoxW = usableWidth * 0.17;
+    const isAmbulanceUnit = unit.category === 'Ambulance';
+    const wetSignBoxW = usableWidth * (isAmbulanceUnit ? 0.145 : 0.17);
     const wetSignBoxH = 24;
     const wetSignBoxY = footY + 14;
     const nameY = wetSignBoxY + wetSignBoxH + 10;
     const roleY = nameY + 10;
-    const wetSignBlocks = [
-      { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-      { x: marginX + wetSignBoxW, name: 'Suwari', role: 'KADEPT FMSGA' },
-      ...(kind === 'operational' && unit.category === 'Ambulance'
-        ? [
-            {
-              x: marginX + wetSignBoxW * 2,
-              name: '',
-              role: 'KADEPT EMERGENCY AND CRITICAL',
-            },
-          ]
-        : []),
-    ];
+    const wetSignBlocks = isAmbulanceUnit
+      ? [
+          { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+          { x: marginX + wetSignBoxW, name: '', role: 'KANIT IGD' },
+          { x: marginX + wetSignBoxW * 2, name: 'Suwari', role: 'KADEPT FMSGA' },
+          { x: marginX + wetSignBoxW * 3, name: '', role: 'KADEPT EMERGENCY AND CRITICAL' },
+        ]
+      : [
+          { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+          { x: marginX + wetSignBoxW, name: 'Suwari', role: 'KADEPT FMSGA' },
+        ];
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
-    if (wetSignBlocks.length > 2) {
-      doc.text('Mengetahui.', wetSignBlocks[2].x + wetSignBoxW / 2, footY + 10, {
-        align: 'center',
-      });
+    if (isAmbulanceUnit) {
+      doc.text('Menyetujui,', marginX + wetSignBoxW, footY + 10, { align: 'center' });
+      doc.text('Mengetahui.', marginX + wetSignBoxW * 3, footY + 10, { align: 'center' });
+    } else {
+      doc.text('Menyetujui,', marginX, footY + 10);
     }
     for (const block of wetSignBlocks) {
       const centerX = block.x + wetSignBoxW / 2;

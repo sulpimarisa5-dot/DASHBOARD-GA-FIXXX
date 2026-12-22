@@ -86,6 +86,24 @@ const SHIFT_COLUMNS: Array<{
   { key: 'M', headerLabel: 'Malam (M)', fullLabel: 'Malam', windowLabel: '21:00 - 07:00' },
 ];
 
+// Tanggal merah: libur nasional & cuti bersama 2026 (SKB 3 Menteri)
+// + tanggal tetap tahun berikutnya.
+const TANGGAL_MERAH = new Set([
+  '2026-01-01', '2026-01-16', '2026-02-16', '2026-02-17', '2026-03-18',
+  '2026-03-19', '2026-03-20', '2026-03-21', '2026-03-22', '2026-03-23',
+  '2026-03-24', '2026-04-03', '2026-04-05', '2026-05-01', '2026-05-14',
+  '2026-05-15', '2026-05-27', '2026-05-28', '2026-05-31', '2026-06-01',
+  '2026-06-16', '2026-08-17', '2026-08-25', '2026-12-24', '2026-12-25',
+  '2027-01-01', '2027-05-01', '2027-06-01', '2027-08-17', '2027-12-25',
+]);
+
+function isSundayOrTanggalMerah(isoDate: string): boolean {
+  const clean = (isoDate || '').slice(0, 10);
+  if (TANGGAL_MERAH.has(clean)) return true;
+  const d = new Date(`${clean}T00:00:00`);
+  return !Number.isNaN(d.getTime()) && d.getDay() === 0;
+}
+
 function getMonthLabel(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length < 2) return '';
@@ -371,6 +389,11 @@ export function FleetOperationalChecklistPanel({
   const isLocked = activeShiftStatus.locked || readOnlyMode;
 
   const isAmbulance = category === 'Ambulance';
+  // Aturan TTD Dokumentasi & Validasi Pemeriksaan:
+  // Senin-Sabtu: Driver (Pagi/Siang/Malam) + HK/Staff GA (Pagi saja);
+  // Ambulance ditambah Kanit/PJ IGD (Pagi/Siang/Malam).
+  // Minggu/tanggal merah: tanpa HK/Staff GA.
+  const staffGaRequired = !isSundayOrTanggalMerah(logDate) && selectedShift === 'P';
 
   const validation = useMemo(
     () =>
@@ -380,8 +403,9 @@ export function FleetOperationalChecklistPanel({
         staffGaSignature,
         isAmbulance,
         igdSignature,
+        staffGaRequired,
       ),
-    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature],
+    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, staffGaRequired],
   );
 
   const itemByKey = useMemo(() => {
@@ -536,8 +560,8 @@ export function FleetOperationalChecklistPanel({
         shift: selectedShift,
         items,
         driverParaf: driverName.trim() || userName,
-        staffGaParaf: staffGaName.trim() || userName,
-        staffGaSignatureData: staffGaSignature,
+        staffGaParaf: staffGaRequired ? staffGaName.trim() || userName : '',
+        staffGaSignatureData: staffGaRequired ? staffGaSignature : '',
         igdParaf: isAmbulance ? igdName.trim() : '',
         igdSignatureData: isAmbulance ? igdSignature : '',
         picName: driverName.trim() || userName,
@@ -934,7 +958,15 @@ export function FleetOperationalChecklistPanel({
               Dokumentasi &amp; Validasi Pemeriksaan — Shift {selectedShift}
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Seluruh item wajib terisi 100%, setiap temuan wajib disertai keterangan + foto kamera langsung, serta {isAmbulance ? 'ketiga' : 'kedua'} tanda tangan digital.
+              Seluruh item wajib terisi 100%, setiap temuan wajib disertai keterangan + foto kamera langsung, serta tanda tangan digital{' '}
+              {isAmbulance
+                ? staffGaRequired
+                  ? 'Driver, HK/Staff GA (Pagi), dan Kanit/PJ IGD'
+                  : 'Driver dan Kanit/PJ IGD'
+                : staffGaRequired
+                  ? 'Driver dan HK/Staff GA (Pagi)'
+                  : 'Driver'}
+              .
             </p>
           </div>
           <span className="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-[#1D63B8]/10 text-[#0D3B7A] dark:text-sky-300 border border-[#1D63B8]/20">
@@ -942,7 +974,17 @@ export function FleetOperationalChecklistPanel({
           </span>
         </div>
 
-        <div className={`grid grid-cols-1 gap-4 ${isAmbulance ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            isAmbulance
+              ? staffGaRequired
+                ? 'md:grid-cols-3'
+                : 'md:grid-cols-2'
+              : staffGaRequired
+                ? 'md:grid-cols-2'
+                : 'md:grid-cols-1 max-w-xl'
+          }`}
+        >
           {/* Card 1: TTD DIGITAL DRIVER */}
           <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -976,11 +1018,12 @@ export function FleetOperationalChecklistPanel({
             />
           </div>
 
-          {/* Card 2: TTD DIGITAL STAFF GA */}
+          {/* Card 2: TTD DIGITAL HK/STAFF GA (Senin-Sabtu, Pagi saja) */}
+          {staffGaRequired && (
           <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#00A859] dark:text-emerald-400">
-                TTD DIGITAL STAFF GA
+                TTD DIGITAL HK/STAFF GA
               </span>
               {staffGaSignature ? (
                 <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
@@ -1008,6 +1051,7 @@ export function FleetOperationalChecklistPanel({
               disabled={isLocked}
             />
           </div>
+          )}
 
           {isAmbulance && (
             <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
@@ -1078,7 +1122,7 @@ export function FleetOperationalChecklistPanel({
                 <span>
                   Lengkapi <strong>{validation.unfilledKeys.length}</strong> item belum diisi,{' '}
                   <strong>{validation.missingFindingNoteKeys.length}</strong> keterangan temuan,{' '}
-                  <strong>{validation.missingFindingPhotoKeys.length}</strong> foto temuan, dan {isAmbulance ? 'ketiga' : 'kedua'} TTD digital.
+                  <strong>{validation.missingFindingPhotoKeys.length}</strong> foto temuan, dan TTD digital yang wajib.
                 </span>
               )}
             </div>

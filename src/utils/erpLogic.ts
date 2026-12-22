@@ -1651,6 +1651,7 @@ export function validateChecklistSubmission(
   staffGaSignature: string,
   requireIgdSignature = false,
   igdSignature = '',
+  requireStaffGaSignature = true,
 ): ChecklistValidationResult {
   const unfilledKeys: string[] = [];
   const missingFindingNoteKeys: string[] = [];
@@ -1672,7 +1673,8 @@ export function validateChecklistSubmission(
   }
 
   const missingDriverSignature = !driverSignature || !driverSignature.trim();
-  const missingStaffGaSignature = !staffGaSignature || !staffGaSignature.trim();
+  const missingStaffGaSignature =
+    requireStaffGaSignature && (!staffGaSignature || !staffGaSignature.trim());
   const missingIgdSignature = requireIgdSignature && (!igdSignature || !igdSignature.trim());
   const filledItems = items.length - unfilledKeys.length;
 
