@@ -214,6 +214,9 @@ export function VehicleMaintenanceModule({
   );
   const [washPlateFilter, setWashPlateFilter] = useState<string | null>(null);
   // Sub menu Pembersihan Kendaraan per plat: Melihat (riwayat) / Mengisi (realisasi).
+  const [washStatusFilter, setWashStatusFilter] = useState<
+    'Semua' | 'Terjadwal' | 'Terlewat' | 'Selesai'
+  >('Semua');
   const [cleaningUnit, setCleaningUnit] = useState<{
     plateNumber: string;
     vehicleLabel: string;
@@ -451,9 +454,9 @@ export function VehicleMaintenanceModule({
   const handleOpenWashRealization = (w: VehicleWashScheduleRecord) => {
     setError(null);
     setActiveWashRealization(w);
-    setRealizationDriverName(w.realization?.driverName ?? w.pic ?? '');
+    setRealizationDriverName(w.realization?.driverName ?? '');
     setRealizationPhotos(w.realization?.photos ? { ...w.realization.photos } : {});
-    setRealizationOfficerName(w.realization?.officerName ?? userName ?? '');
+    setRealizationOfficerName(w.realization?.officerName ?? '');
     setRealizationOfficerSignature(w.realization?.officerSignatureData ?? '');
     setRealizationNotes(
       w.realization?.notes ?? (w.notes || '').replace(/^\[(M1|M2|M3|R)\]\s*/i, ''),
@@ -538,7 +541,21 @@ export function VehicleMaintenanceModule({
         pic: realizationDriverName.trim(),
         realization: realizationPayload,
       });
+      // Riwayat langsung membaca status Selesai tanpa refresh.
+      setWashRecords((prev) =>
+        prev.map((w) =>
+          w.id === activeWashRealization.id
+            ? {
+                ...w,
+                status: 'Selesai' as const,
+                pic: realizationDriverName.trim(),
+                realization: realizationPayload,
+              }
+            : w,
+        ),
+      );
       setActiveWashRealization(null);
+      if (cleaningUnit) setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -1097,7 +1114,26 @@ export function VehicleMaintenanceModule({
                   <th className="px-4 py-3 font-semibold">Jenis Servis &amp; Bengkel</th>
                   <th className="px-4 py-3 font-semibold">Target Odo Berikutnya</th>
                   <th className="px-4 py-3 font-semibold">Pengingat</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">
+                    <span className="inline-flex items-center gap-1">
+                      Status
+                      <select
+                        aria-label="Filter Status Riwayat Pencucian"
+                        value={washStatusFilter}
+                        onChange={(e) =>
+                          setWashStatusFilter(
+                            e.target.value as 'Semua' | 'Terjadwal' | 'Terlewat' | 'Selesai',
+                          )
+                        }
+                        className="rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <option value="Semua">Semua</option>
+                        <option value="Terjadwal">Terjadwal</option>
+                        <option value="Terlewat">Terlewat</option>
+                        <option value="Selesai">Selesai</option>
+                      </select>
+                    </span>
+                  </th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
@@ -1510,7 +1546,13 @@ export function VehicleMaintenanceModule({
                     </td>
                   </tr>
                 ) : (
-                  filteredWashRecords.map((w) => {
+                  filteredWashRecords
+                    .filter(
+                      (w) =>
+                        washStatusFilter === 'Semua' ||
+                        getWashStatusLabel(w) === washStatusFilter,
+                    )
+                    .map((w) => {
                     const washSlot = getCleaningSlotKeyForRecord(w);
                     const washStatusLabel = getWashStatusLabel(w);
                     const isMotor = isMotorWashRecord(w, vehicles);

@@ -473,12 +473,16 @@ function populateUnitWorksheet(
   kind: MonthlyCardKind = 'operational',
   signatureImages?: Map<string, { base64: string; extension: 'png' | 'jpeg' }>,
   signatureImageIds?: Map<string, number>,
+  sheetDateColumns?: string[],
+  includeFooter = true,
 ): void {
   const { year, monthName, daysInMonth } = getMonthParts(monthIso);
   const dateColumns: string[] =
-    customDateRange && customDateRange.length > 0
-      ? customDateRange
-      : getMonthlyDateColumns(monthIso);
+    sheetDateColumns && sheetDateColumns.length > 0
+      ? sheetDateColumns
+      : customDateRange && customDateRange.length > 0
+        ? customDateRange
+        : getMonthlyDateColumns(monthIso);
   const isCustomRange = Boolean(customDateRange && customDateRange.length > 0);
   const multiMonthRange =
     isCustomRange && new Set(dateColumns.map((d) => d.slice(0, 7))).size > 1;
@@ -733,11 +737,13 @@ function populateUnitWorksheet(
     curRow += 1;
   }
 
-  // ==================== FOOTER: PENGESAHAN & KETERANGAN ====================
+  // ==================== FOOTER: PENGESAHAN & KETERANGAN (sheet 2) ====================
+  let signStartRow = curRow;
+  if (includeFooter) {
   curRow += 1; // Blank spacing row
   ws.getRow(curRow - 1).height = 10;
 
-  const signStartRow = curRow;
+  signStartRow = curRow;
   ws.getCell(signStartRow, 1).value = jakartaSignDate(monthIso);
   ws.getCell(signStartRow, 1).font = { name: 'Calibri', size: 8.5 };
   ws.mergeCells(signStartRow, 1, signStartRow, 6);
@@ -834,7 +840,9 @@ function populateUnitWorksheet(
   docCodeFoot.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF0F172A' } };
   docCodeFoot.alignment = { vertical: 'middle', horizontal: 'right' };
 
-  // ==================== PAGE SETUP: LANDSCAPE, LEGAL/A4, FIT TO 1 PAGE WIDE ====================
+  }
+
+  // ==================== PAGE SETUP: A4 LANDSCAPE, FIT TO 1 PAGE WIDE ====================
   ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 6, showGridLines: true }];
   ws.pageSetup = {
     orientation: 'landscape',
@@ -851,7 +859,7 @@ function populateUnitWorksheet(
       header: 0.15,
       footer: 0.15,
     },
-    printArea: `A1:${lastColLetter}${signStartRow + 5}`,
+    printArea: `A1:${lastColLetter}${includeFooter ? signStartRow + 5 : curRow}`,
   };
 }
 
@@ -874,18 +882,45 @@ export async function exportOperationalMonthlyFormExcel(
 
   const usedSheetNames = new Set<string>();
   for (const unit of targetUnits) {
-    const sheetName = sanitizeSheetName(unit.plateNumber, usedSheetNames);
-    const ws = wb.addWorksheet(sheetName);
-    populateUnitWorksheet(
-      ws,
-      unit,
-      options.monthIso,
-      options.logs,
-      customDateRange,
-      kind,
-      signatureImages,
-      signatureImageIds,
+    // Sheet 1: tanggal 1-16. Sheet 2: tanggal 17-31 sampai tanda tangan. A4.
+    const allDates =
+      customDateRange && customDateRange.length > 0
+        ? customDateRange
+        : getMonthlyDateColumns(options.monthIso);
+    const { daysInMonth } = getMonthParts(options.monthIso);
+    const monthPrefix = options.monthIso.slice(0, 7);
+    const fullMonthDates = Array.from({ length: daysInMonth }, (_, i) =>
+      `${monthPrefix}-${String(i + 1).padStart(2, '0')}`,
     );
+    const sheet1Dates = allDates.filter((d) => Number(d.slice(8, 10)) <= 16);
+    const sheet2FromData = allDates.filter((d) => Number(d.slice(8, 10)) >= 17);
+    const sheet2Dates =
+      sheet2FromData.length > 0
+        ? sheet2FromData
+        : fullMonthDates.filter((d) => Number(d.slice(8, 10)) >= 17);
+    const sheets: Array<{ label: string; dates: string[]; footer: boolean }> = [
+      { label: '1-16', dates: sheet1Dates.length > 0 ? sheet1Dates : fullMonthDates.slice(0, 16), footer: false },
+      { label: '17-31', dates: sheet2Dates, footer: true },
+    ];
+    for (const sheet of sheets) {
+      const sheetName = sanitizeSheetName(
+        `${unit.plateNumber} (${sheet.label})`,
+        usedSheetNames,
+      );
+      const ws = wb.addWorksheet(sheetName);
+      populateUnitWorksheet(
+        ws,
+        unit,
+        options.monthIso,
+        options.logs,
+        customDateRange,
+        kind,
+        signatureImages,
+        signatureImageIds,
+        sheet.dates,
+        sheet.footer,
+      );
+    }
   }
 
   const buffer = await wb.xlsx.writeBuffer();
@@ -917,16 +952,34 @@ export function exportOperationalMonthlyFormPdf(
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'pt',
-    format: 'legal', // 1008 x 612 pt — crisp fit for 31 days x 3 shifts on 1 page wide
+    format: 'a4',
   });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 18;
   const usableWidth = pageWidth - marginX * 2;
 
-  targetUnits.forEach((unit, unitIdx) => {
-    if (unitIdx > 0) {
-      doc.addPage('legal', 'landscape');
+  // Halaman 1: tanggal 1-16. Halaman 2: tanggal 17-31 sampai tanda tangan. A4.
+  const allMonthDates = getMonthlyDateColumns(options.monthIso);
+  const sheet1Days = allMonthDates
+    .map((d) => Number(d.slice(8, 10)))
+    .filter((d) => d <= 16);
+  const sheet2DaysFromData = allMonthDates
+    .map((d) => Number(d.slice(8, 10)))
+    .filter((d) => d >= 17);
+  const sheet2Days =
+    sheet2DaysFromData.length > 0
+      ? sheet2DaysFromData
+      : Array.from({ length: daysInMonth - 16 }, (_, i) => i + 17);
+  const pdfPages = targetUnits.flatMap((unit) => [
+    { unit, days: sheet1Days.length > 0 ? sheet1Days : Array.from({ length: 16 }, (_, i) => i + 1), footer: false },
+    { unit, days: sheet2Days, footer: true },
+  ]);
+
+  pdfPages.forEach((page, pageIdx) => {
+    const unit = page.unit;
+    if (pageIdx > 0) {
+      doc.addPage('a4', 'landscape');
     }
 
     const byDayShift = buildLogLookup(options.logs, unit.plateNumber, options.monthIso);
@@ -935,7 +988,10 @@ export function exportOperationalMonthlyFormPdf(
     // Tampilan mengikuti contoh tarikan: tanpa kotak judul, metadata di kiri.
     const topY = 18;
     const headerH = 54;
-    const dateColumns = getMonthlyDateColumns(options.monthIso);
+    const monthPrefix = options.monthIso.slice(0, 7);
+    const dateColumns = page.days.map(
+      (d) => `${monthPrefix}-${String(d).padStart(2, '0')}`,
+    );
     const periodDays = dateColumns.length;
     const periodLabel = `${formatDdMmYySlash(dateColumns[0])} - ${formatDdMmYySlash(
       dateColumns[dateColumns.length - 1],
@@ -966,7 +1022,7 @@ export function exportOperationalMonthlyFormPdf(
     ];
     const headRow2: CellDef[] = [];
 
-    for (let day = 1; day <= periodDays; day += 1) {
+    for (const day of page.days) {
       headRow1.push({
         content: String(day),
         colSpan: 3,
@@ -1020,7 +1076,7 @@ export function exportOperationalMonthlyFormPdf(
         continue;
       }
 
-      for (let day = 1; day <= periodDays; day += 1) {
+      for (const day of page.days) {
         if (rowDef.mergeDaily) {
           const code = resolveDailyMergedCode(byDayShift, day, rowDef.keys, rowDef.sectionKind);
           const alert = isAlertCode(code);
@@ -1090,7 +1146,7 @@ export function exportOperationalMonthlyFormPdf(
           },
         },
       ];
-      for (let day = 1; day <= periodDays; day += 1) {
+      for (const day of page.days) {
         for (const sh of SHIFTS) {
           const log = byDayShift.get(`${day}-${sh}`);
           const hasSig = Boolean(log && pr.getSig(log));
@@ -1168,7 +1224,8 @@ export function exportOperationalMonthlyFormPdf(
       },
     });
 
-    // ==================== FOOTER: PENGESAHAN & KETERANGAN ====================
+    // ==================== FOOTER: PENGESAHAN & KETERANGAN (halaman 2) ====================
+    if (!page.footer) return;
     const lastTableY =
       (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ??
       pageHeight - 82;
