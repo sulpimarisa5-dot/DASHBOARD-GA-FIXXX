@@ -972,6 +972,8 @@ export function VehicleMaintenanceModule({
       .filter((w) => {
         const d = (w.washDate || '').slice(0, 10);
         if (!(d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai')) return false;
+        // Isian jadwal Desember 2026 dihilangkan dari daftar ini.
+        if (d.slice(0, 7) === '2026-12') return false;
         // Dropdown bulan (Januari-Desember) sebagai filter jadwal 1 bulan.
         if (upcomingWashMonth && d.slice(5, 7) !== upcomingWashMonth) return false;
         return true;
