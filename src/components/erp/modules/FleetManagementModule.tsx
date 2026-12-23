@@ -528,8 +528,28 @@ export function FleetManagementModule({
       setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
       return;
     }
-    if (!cPurpose) {
-      setError('Keperluan / Tujuan wajib dipilih.');
+    // Semua kolom pemakaian wajib terisi; jika belum, belum bisa tersimpan.
+    const missingUsage: string[] = [];
+    if (!cVehicleId) missingUsage.push('Kendaraan');
+    if (!cCardNumber.trim()) missingUsage.push('Nomor Kartu');
+    if (!cDriver.trim()) missingUsage.push('Driver');
+    if (!cUser.trim()) missingUsage.push('User');
+    if (!cDate) missingUsage.push('Tanggal');
+    if (!cPortal.trim()) missingUsage.push('Portal');
+    if (!cPurpose) missingUsage.push('Keperluan / Tujuan');
+    if (cardTab === 'RFID') {
+      if (!cKeterangan.trim()) missingUsage.push('Keterangan');
+      if (!cFuelType) missingUsage.push('Jenis BBM');
+      if (!((Number(String(cFuelLiters).replace(',', '.')) || 0) > 0)) missingUsage.push('BBM (L)');
+      if (!((Number(cFuelCost) || 0) > 0)) missingUsage.push('BBM (Rp)');
+    } else {
+      if (cTollEntries.length === 0 || cTollEntries.some((x) => !x.kind || !x.location.trim() || !((Number(x.amount) || 0) > 0))) {
+        missingUsage.push('Lokasi Gerbang Tol/Parkir dan Terpakai (Rp)');
+      }
+    }
+    if (!cNotes.trim()) missingUsage.push('Catatan/Bukti Dokumentasi');
+    if (missingUsage.length > 0) {
+      setError(`Semua kolom wajib terisi. Belum terisi: ${missingUsage.join(', ')}.`);
       return;
     }
     if (cPurpose === 'Lainnya' && !cPurposeNote.trim()) {
@@ -679,8 +699,17 @@ export function FleetManagementModule({
     e.preventDefault();
     setError(null);
     const topUpNum = Number(tTopUpAmount) || 0;
-    if (topUpNum <= 0) {
-      setError('Nominal pengisian wajib diisi lebih dari 0.');
+    // Semua kolom top up wajib terisi; jika belum, belum bisa tersimpan.
+    const missingTopUp: string[] = [];
+    if (cardTab === 'Elektronik') {
+      if (!tVehicleId) missingTopUp.push('Kendaraan');
+      if (!tCardNumber.trim()) missingTopUp.push('Nomor Kartu');
+    }
+    if (!tDate) missingTopUp.push('Tanggal');
+    if (topUpNum <= 0) missingTopUp.push('Nominal Top Up');
+    if (!tNotes.trim()) missingTopUp.push('Keterangan');
+    if (missingTopUp.length > 0) {
+      setError(`Semua kolom wajib terisi. Belum terisi: ${missingTopUp.join(', ')}.`);
       return;
     }
     if (tEvidencePhotos.length === 0) {
