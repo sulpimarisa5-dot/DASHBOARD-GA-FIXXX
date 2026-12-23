@@ -210,6 +210,7 @@ export function FleetManagementModule({
   const [cBalanceAfter, setCBalanceAfter] = useState('0');
   const [cPortal, setCPortal] = useState('');
   const [cNotes, setCNotes] = useState('');
+  const [cKeterangan, setCKeterangan] = useState('');
   const [exportingExcel, setExportingExcel] = useState(false);
   const [cEvidencePhotos, setCEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   // Modal Catat Pengisian Kartu (RFID / Elektronik)
@@ -402,6 +403,7 @@ export function FleetManagementModule({
     setCBalanceAfter('0');
     setCPortal('');
     setCNotes('');
+    setCKeterangan('');
     setCEvidencePhotos([]);
     setCardModalOpen(true);
   };
@@ -600,7 +602,7 @@ export function FleetManagementModule({
         tollEntries: normalizedTollEntries,
         portal: cPortal.trim(),
         status: 'Selesai',
-        notes: cNotes.trim(),
+        notes: [cKeterangan.trim(), cNotes.trim()].filter(Boolean).join(' • '),
         evidencePhotos: cEvidencePhotos,
       });
       // Auto sync: riwayat langsung diperbarui tanpa refresh, dan
@@ -1821,8 +1823,20 @@ export function FleetManagementModule({
 
             {cardTab === 'RFID' ? (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {purposeField}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Keterangan
+                    </label>
+                    <input
+                      type="text"
+                      value={cKeterangan}
+                      onChange={(e) => setCKeterangan(e.target.value)}
+                      placeholder="Keterangan"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
                   <div>
                     <label
                       htmlFor="rfid-fuel-type-select"
