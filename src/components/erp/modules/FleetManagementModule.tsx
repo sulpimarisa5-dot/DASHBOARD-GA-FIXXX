@@ -318,11 +318,13 @@ export function FleetManagementModule({
     };
     window.addEventListener('focus', sync);
     window.addEventListener('storage', sync);
+    window.addEventListener('mhkn-ga-data-mutated', sync);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('focus', sync);
       window.removeEventListener('storage', sync);
+      window.removeEventListener('mhkn-ga-data-mutated', sync);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
@@ -724,6 +726,13 @@ export function FleetManagementModule({
           (r) => normalizePlate(r.plateNumber) === normalizePlate(cardVehicleFilter),
         );
 
+  // Riwayat yang ditampilkan: data tanggal 1-akhir bulan berjalan
+  // (angka tanggal mengikuti keseluruhan 1 bulan Januari-Desember).
+  const currentMonthKey = getTodayIso().slice(0, 7);
+  const displayCardRecords = activeCardRecords.filter(
+    (r) => (r.usageDate || '').slice(0, 7) === currentMonthKey,
+  );
+
   const activeTabSpendTotal = activeCardRecords.reduce(
     (s, r) => s + getUsageSpendAmount(r),
     0,
@@ -1107,8 +1116,17 @@ export function FleetManagementModule({
                     return true;
                   };
 
-                  const filteredRfid = rfidRecords.filter(matchPeriod);
-                  const filteredElec = electronicRecords.filter(matchPeriod);
+                  // Tarikan Excel berurutan dari pertama input dan seterusnya.
+                  const chronological = (list: VehicleCardUsageRecord[]) =>
+                    list
+                      .map((r, i) => ({ r, i }))
+                      .sort((a, b) => {
+                        const d = (a.r.usageDate || '').localeCompare(b.r.usageDate || '');
+                        return d !== 0 ? d : b.i - a.i;
+                      })
+                      .map(({ r }) => r);
+                  const filteredRfid = chronological(rfidRecords.filter(matchPeriod));
+                  const filteredElec = chronological(electronicRecords.filter(matchPeriod));
 
                   const periodLabel =
                     usageExportFrom || usageExportTo
@@ -1160,6 +1178,7 @@ export function FleetManagementModule({
                       <th className="px-4 py-3 font-semibold">Saldo Awal</th>
                       <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
                       <th className="px-4 py-3 font-semibold">User</th>
+                      <th className="px-4 py-3 font-semibold">Portal</th>
                       <th className="px-4 py-3 font-semibold">Driver</th>
                     </>
                   ) : (
@@ -1171,20 +1190,21 @@ export function FleetManagementModule({
                       <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
                       <th className="px-4 py-3 font-semibold">Driver</th>
                       <th className="px-4 py-3 font-semibold">User</th>
+                      <th className="px-4 py-3 font-semibold">Portal</th>
                     </>
                   )}
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {activeCardRecords.length === 0 ? (
+                {displayCardRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={cardTab === 'RFID' ? 10 : 11} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={cardTab === 'RFID' ? 11 : 12} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada catatan pemakaian Kartu {cardTab}. Klik tombol &ldquo;Catat Pemakaian Kartu {cardTab}&rdquo; untuk menambahkan data.
                     </td>
                   </tr>
                 ) : (
-                  activeCardRecords.map((r) => {
+                  displayCardRecords.map((r) => {
                     const saldoAwal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
                     const dm = (r.usageDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
                     const tanggal = dm ? `${dm[3]}/${dm[2]}/${dm[1].slice(2)}` : r.usageDate || '-';
@@ -1240,6 +1260,7 @@ export function FleetManagementModule({
                               {formatIdr(r.balanceAfter)}
                             </td>
                             <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
+                            <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-200">{r.portal || '-'}</td>
                             <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
                           </>
                         ) : (
@@ -1280,6 +1301,7 @@ export function FleetManagementModule({
                             </td>
                             <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.driver || '-'}</td>
                             <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{r.user || '-'}</td>
+                            <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-200">{r.portal || '-'}</td>
                           </>
                         )}
                         <td className="px-4 py-3 text-right">
