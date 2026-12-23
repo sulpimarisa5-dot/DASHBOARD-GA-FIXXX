@@ -560,7 +560,7 @@ export function FleetManagementModule({
     }
     if (!tDate) missing.push('Tanggal');
     if (!((Number(tTopUpAmount) || 0) > 0)) missing.push('Nominal Top Up');
-    if (!tNotes.trim()) missing.push('Keterangan');
+    if (cardTab === 'Elektronik' && !tNotes.trim()) missing.push('Keterangan');
     if (tEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
     return missing;
   };
@@ -1699,7 +1699,7 @@ export function FleetManagementModule({
                 type="text"
                 value={tNotes}
                 onChange={(e) => setTNotes(e.target.value)}
-                placeholder="Keterangan top up"
+                placeholder={cardTab === 'RFID' ? '' : 'Keterangan top up'}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               />
             </div>
