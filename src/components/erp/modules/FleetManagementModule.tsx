@@ -566,14 +566,9 @@ export function FleetManagementModule({
   const handleSaveCardUsage = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (cEvidencePhotos.length === 0) {
-      setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
-      return;
-    }
     const missingUsage = getMissingUsageFields();
     if (missingUsage.length > 0) {
       setUsageSaveAttempted(true);
-      setError(`Semua kolom wajib terisi. Belum terisi: ${missingUsage.join(', ')}.`);
       return;
     }
     if (cPurpose === 'Lainnya' && !cPurposeNote.trim()) {
@@ -726,7 +721,6 @@ export function FleetManagementModule({
     const missingTopUp = getMissingTopUpFields();
     if (missingTopUp.length > 0) {
       setTopUpSaveAttempted(true);
-      setError(`Semua kolom wajib terisi. Belum terisi: ${missingTopUp.join(', ')}.`);
       return;
     }
     if (tEvidencePhotos.length === 0) {
@@ -1550,6 +1544,7 @@ export function FleetManagementModule({
         >
           <form
             onSubmit={handleSaveTopUp}
+            noValidate
             className={`w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto ${topUpSaveAttempted ? invalidFormClass : ''}`}
           >
             <div className="flex items-center justify-between">
@@ -1743,6 +1738,7 @@ export function FleetManagementModule({
         >
           <form
             onSubmit={handleSaveCardUsage}
+            noValidate
             className={`w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto ${usageSaveAttempted ? invalidFormClass : ''}`}
           >
             <div className="flex items-center justify-between">
