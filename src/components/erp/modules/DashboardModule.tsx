@@ -3461,7 +3461,15 @@ export function DashboardModule({
                             : item.daysRemaining < 0
                               ? `Terlambat ${Math.abs(item.daysRemaining)} hari`
                               : `${item.daysRemaining} hari lagi`;
-                        return formattedDate ? `${formattedDate} · ${dayText}` : dayText;
+                        const keterangan =
+                          item.category === 'Pencucian'
+                            ? item.subtitle
+                                .split(' · ')
+                                .filter((part) => part.startsWith('Pencucian '))
+                                .join(' · ')
+                            : '';
+                        const base = formattedDate ? `${formattedDate} · ${dayText}` : dayText;
+                        return keterangan ? `${base} · ${keterangan}` : base;
                       }
                       return item.subtitle;
                     })();
