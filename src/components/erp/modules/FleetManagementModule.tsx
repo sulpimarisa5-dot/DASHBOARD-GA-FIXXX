@@ -432,6 +432,12 @@ export function FleetManagementModule({
     () => cTollEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
     [cTollEntries],
   );
+  // Jumlah foto bukti mengikuti jumlah inputan Gerbang Tol/Parkir yang terisi:
+  // 1 lokasi = maksimal 1 foto, 2 lokasi = maksimal 2 foto, dan seterusnya.
+  const filledTollEntryCount = cTollEntries.filter(
+    (x) => x.kind && x.location.trim() && (Number(x.amount) || 0) > 0,
+  ).length;
+  const maxEvidencePhotos = cardTab === 'Elektronik' ? Math.max(1, filledTollEntryCount) : Infinity;
 
   const rfidEndBalance = useMemo(() => {
     const initVal = Number(cInitialBalance) || 0;
@@ -483,9 +489,15 @@ export function FleetManagementModule({
   };
 
   const handleRemoveTollRow = (index: number) => {
-    setCTollEntries((prev) =>
-      prev.length <= 1 ? [{ location: '', amount: '' }] : prev.filter((_, i) => i !== index),
-    );
+    setCTollEntries((prev) => {
+      const next =
+        prev.length <= 1 ? [{ location: '', amount: '' }] : prev.filter((_, i) => i !== index);
+      const filled = next.filter(
+        (x) => x.kind && x.location.trim() && (Number(x.amount) || 0) > 0,
+      ).length;
+      setCEvidencePhotos((photos) => photos.slice(0, Math.max(1, filled)));
+      return next;
+    });
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
@@ -501,14 +513,18 @@ export function FleetManagementModule({
       setCameraOpen(false);
       return;
     }
-    setCEvidencePhotos((prev) => [
-      ...prev,
-      {
-        dataUrl: photo.dataUrl,
-        fileName: photo.fileName,
-        sizeBytes: photo.sizeBytes,
-      },
-    ]);
+    setCEvidencePhotos((prev) =>
+      prev.length >= maxEvidencePhotos
+        ? prev
+        : [
+            ...prev,
+            {
+              dataUrl: photo.dataUrl,
+              fileName: photo.fileName,
+              sizeBytes: photo.sizeBytes,
+            },
+          ],
+    );
     setCameraOpen(false);
   };
 
@@ -550,6 +566,8 @@ export function FleetManagementModule({
     }
     if (!cNotes.trim()) missing.push('Catatan/Bukti Dokumentasi');
     if (cEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
+    if (cardTab === 'Elektronik' && cEvidencePhotos.length < filledTollEntryCount)
+      missing.push(`Foto Bukti Dokumentasi (${filledTollEntryCount} foto sesuai jumlah Gerbang Tol/Parkir)`);
     return missing;
   };
   const getMissingTopUpFields = (): string[] => {
@@ -2280,17 +2298,22 @@ export function FleetManagementModule({
               <div className="flex flex-wrap items-center gap-2 mt-2">
                 <button
                   type="button"
+                  disabled={cEvidencePhotos.length >= maxEvidencePhotos}
                   onClick={() => {
                     setCameraTarget('usage');
                     setCameraOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   Ambil Foto Kamera
                 </button>
                 <span className="text-[11px] text-slate-500">
-                  {cEvidencePhotos.length} foto terlampir · Hanya dari kamera · Auto-compress
+                  {cEvidencePhotos.length} foto terlampir
+                  {cardTab === 'Elektronik'
+                    ? ` dari maksimal ${maxEvidencePhotos} foto (sesuai jumlah Gerbang Tol/Parkir)`
+                    : ''}{' '}
+                  · Hanya dari kamera · Auto-compress
                 </span>
               </div>
 
