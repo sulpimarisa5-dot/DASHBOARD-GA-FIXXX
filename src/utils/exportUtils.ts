@@ -944,7 +944,9 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
     doc.setFontSize(10.5);
     doc.setTextColor(10, 54, 108);
     doc.text(
-      `B. ${(d.apdChecklistTitle || 'CEKLIST APD PETUGAS KAMAR JENAZAH').toUpperCase()}`,
+      /khusus|antraks|ebola/i.test(d.diseaseType || '')
+        ? 'B. CEKLIST APD PENYAKIT KHUSUS'
+        : `B. ${(d.apdChecklistTitle || 'CEKLIST APD PETUGAS KAMAR JENAZAH').toUpperCase()}`,
       marginX,
       afterOfficerY + 9,
     );

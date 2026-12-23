@@ -59,6 +59,7 @@ const DARI_RUANGAN_OPTIONS = [
   'ICCU',
   'LDR',
   'IPD LANTAI 5',
+  'IPD LANTAI 6',
   'IPD LANTAI 7',
   'IPD LANTAI 8',
 ] as const;
@@ -108,7 +109,7 @@ function getApdConfigForDisease(diseaseType: MortuaryDiseaseType): {
   }
   if (diseaseType === 'Penyakit Khusus (Antraks, Ebola)' || diseaseType === 'Antraks' || diseaseType === 'Ebola') {
     return {
-      title: 'Ceklist APD Penyakit Antraks Atau Ebola',
+      title: 'Ceklist APD Penyakit Khusus',
       subtitle: 'Protokol APD isolasi ketat (Level Tinggi) untuk penanganan kasus Antraks / Ebola.',
       accent: 'rose',
       items: [
