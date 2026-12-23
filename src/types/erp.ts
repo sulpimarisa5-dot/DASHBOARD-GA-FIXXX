@@ -1339,7 +1339,7 @@ export interface OperasionalKendaraanNotificationItem {
 export interface FleetFindingItem {
   id: string;
   period: 'daily' | 'weekly' | 'periodik';
-  category: 'Checklist Monitoring' | 'Pencucian Kendaraan';
+  category: 'Checklist Monitoring' | 'Pencucian Kendaraan' | 'Servis Kendaraan' | 'Pajak Kendaraan' | 'Uji KIR' | 'GPS';
   date: string;
   plateNumber: string;
   vehicleLabel: string;
