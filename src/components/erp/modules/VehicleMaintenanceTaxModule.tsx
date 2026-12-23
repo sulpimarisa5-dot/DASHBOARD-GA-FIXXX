@@ -951,19 +951,16 @@ export function VehicleMaintenanceModule({
       { generatedBy: userName },
     );
 
-  // Logika baru: Highlight Terjadwal menampilkan seluruh jadwal
-  // pembersihan selama 1 tahun (hari ini s.d. 1 tahun ke depan).
-  const washPendingCount = (() => {
-    const todayIso = getTodayIso();
-    const limit = new Date(`${todayIso}T00:00:00`);
-    limit.setFullYear(limit.getFullYear() + 1);
-    const limitIso = getLocalIsoDate(limit);
-    return washRecords.filter((w) => {
-      const d = (w.washDate || '').slice(0, 10);
-      // Disamakan dengan daftarnya: Desember 2026 tidak dihitung.
-      return d >= todayIso && d <= limitIso && d.slice(0, 7) !== '2026-12' && getWashStatusLabel(w) !== 'Selesai';
-    }).length;
+  // Highlight Terjadwal hanya total terjadwal dalam 1 bulan berjalan.
+  const currentMonthStartIso = `${getTodayIso().slice(0, 7)}-01`;
+  const currentMonthEndIso = (() => {
+    const [y, m] = getTodayIso().split('-').map(Number);
+    return getLocalIsoDate(new Date(y, m, 0));
   })();
+  const washPendingCount = washRecords.filter((w) => {
+    const d = (w.washDate || '').slice(0, 10);
+    return d >= currentMonthStartIso && d <= currentMonthEndIso && getWashStatusLabel(w) === 'Terjadwal';
+  }).length;
   const upcomingWashRecords = (() => {
     const todayIso = getTodayIso();
     const limit = new Date(`${todayIso}T00:00:00`);
@@ -1408,6 +1405,9 @@ export function VehicleMaintenanceModule({
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
                 {washPendingCount}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {formatDdMmYy(currentMonthStartIso)}-{formatDdMmYy(currentMonthEndIso)}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Klik untuk riwayat jadwal yang akan datang
