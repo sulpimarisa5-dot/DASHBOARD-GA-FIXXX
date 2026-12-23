@@ -870,9 +870,10 @@ export function FleetManagementModule({
       let label = '';
       let fullLabel = '';
 
-      if (costPeriodMode === 'Perkendaraan') {
+      // Diagram perkendaraan: teks sumbu diganti nomor plat kendaraan.
+      if (true) {
         sortKey = r.plateNumber || r.vehicleName || r.vehicleId;
-        label = r.plateNumber || r.vehicleName;
+        label = r.plateNumber || '-';
         fullLabel = `${r.plateNumber} — ${r.vehicleName}`;
       } else if (costPeriodMode === 'Perhari') {
         sortKey = iso;
@@ -917,7 +918,7 @@ export function FleetManagementModule({
     }
 
     const list = Array.from(map.values());
-    if (costPeriodMode === 'Perkendaraan') {
+    if (true) {
       list.sort((a, b) => b.elektronik + b.rfid - (a.elektronik + a.rfid));
     } else {
       list.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
