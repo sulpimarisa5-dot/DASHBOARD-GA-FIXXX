@@ -387,7 +387,7 @@ export function FleetOperationalChecklistPanel({
     [selectedShift, logDate, nowTick],
   );
   const isAmbulance = category === 'Ambulance';
-  // Ambulance Shift M: TTD Kanit/PJ IGD tidak wajib saat Simpan. Jika ceklist
+  // Ambulance semua shift P/S/M: TTD Kanit/PJ IGD tidak wajib saat Simpan. Jika ceklist
   // sudah tersimpan tetapi TTD Kanit/PJ IGD belum terisi, mode edit hanya
   // untuk bagian TTD Kanit/PJ IGD; kolom pemeriksaan A-C terlock.
   const savedActiveLog = logByShift[selectedShift];
@@ -408,7 +408,7 @@ export function FleetOperationalChecklistPanel({
         items,
         driverSignature,
         staffGaSignature,
-        isAmbulance && (selectedShift !== 'M' || isIgdEditOnly),
+        isAmbulance && isIgdEditOnly,
         igdSignature,
         staffGaRequired,
       ),
@@ -1068,8 +1068,8 @@ export function FleetOperationalChecklistPanel({
                 </span>
                 {igdSignature ? (
                   <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
-                ) : selectedShift === 'M' && !isIgdEditOnly ? (
-                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib (Shift M)</span>
+                ) : !isIgdEditOnly ? (
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib</span>
                 ) : (
                   <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
                 )}
