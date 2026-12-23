@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import type { VehicleWashScheduleRecord } from '../../types/erp';
 import { getLocalIsoDate } from '../../utils/erpLogic';
 
-export type CleaningSlotKey = 'M1' | 'M2' | 'M3' | 'R';
+export type CleaningSlotKey = 'M1' | 'M2' | 'M3' | 'M4' | 'R';
 
 export interface CleaningMonitorUnit {
   plateNumber: string;
@@ -32,27 +32,26 @@ export const CLEANING_SLOTS: Array<{
   { key: 'M1', label: 'M1', shortDesc: 'Mingguan 1', washTypeLabel: 'Mingguan' },
   { key: 'M2', label: 'M2', shortDesc: 'Mingguan 2', washTypeLabel: 'Mingguan' },
   { key: 'M3', label: 'M3', shortDesc: 'Mingguan 3', washTypeLabel: 'Mingguan' },
+  { key: 'M4', label: 'M4', shortDesc: 'Mingguan 4', washTypeLabel: 'Mingguan' },
   { key: 'R', label: 'R', shortDesc: 'Rutin', washTypeLabel: 'Rutin' },
 ];
 
-/**
- * Kode slot pembersihan dibaca murni dari tanggal jadwal dalam bulan berjalan:
- * M1 = tanggal 1-7, M2 = 8-14, M3 = 15-21, R = 22-31.
- */
-export function getCleaningSlotKeyForDate(dateIso: string): CleaningSlotKey | null {
-  const day = Number((dateIso || '').slice(8, 10));
-  if (!Number.isFinite(day) || day < 1 || day > 31) return null;
-  if (day <= 7) return 'M1';
-  if (day <= 14) return 'M2';
-  if (day <= 21) return 'M3';
-  return 'R';
+export function formatWashTypeDisplay(washType?: string): string {
+  const norm = (washType || '').trim().toUpperCase();
+  if (norm === 'M1') return 'M1 (Mingguan 1)';
+  if (norm === 'M2') return 'M2 (Mingguan 2)';
+  if (norm === 'M3') return 'M3 (Mingguan 3)';
+  if (norm === 'M4') return 'M4 (Mingguan 4)';
+  if (norm === 'R' || norm === 'RUTIN') return 'R (Rutin 1x Perbulan)';
+  return washType || '-';
 }
 
 export function getCleaningSlotDateRangeLabel(slot: CleaningSlotKey): string {
-  if (slot === 'M1') return 'Tanggal 1-7';
-  if (slot === 'M2') return 'Tanggal 8-14';
-  if (slot === 'M3') return 'Tanggal 15-21';
-  return 'Tanggal 22-31';
+  if (slot === 'M1') return 'Mingguan 1';
+  if (slot === 'M2') return 'Mingguan 2';
+  if (slot === 'M3') return 'Mingguan 3';
+  if (slot === 'M4') return 'Mingguan 4';
+  return 'Rutin (1x Perbulan)';
 }
 
 /** Ikon carwash: mobil dengan semprotan air & busa sabun. */
@@ -87,6 +86,7 @@ export interface UnitCleaningSlotMap {
   M1: { status: CleaningSlotStatus; record?: VehicleWashScheduleRecord };
   M2: { status: CleaningSlotStatus; record?: VehicleWashScheduleRecord };
   M3: { status: CleaningSlotStatus; record?: VehicleWashScheduleRecord };
+  M4: { status: CleaningSlotStatus; record?: VehicleWashScheduleRecord };
   R: { status: CleaningSlotStatus; record?: VehicleWashScheduleRecord };
 }
 
@@ -105,24 +105,30 @@ function getSlotStatusFromRecord(
 }
 
 /**
- * Slot monitoring dari jenis jadwal:
- * - Mingguan masuk M1/M2/M3 sesuai tanggalnya (1-7 / 8-14 / 15-21).
- * - Rutin (1x Perbulan) langsung masuk kolom R sejak jadwal dimasukkan,
- *   berapa pun tanggalnya.
+ * Slot monitoring dibaca langsung dari pilihan Jenis Pencucian (M1/M2/M3/M4/R)
+ * tanpa pembatasan rentang tanggal.
  */
 export function getCleaningSlotKeyForRecord(
   record: Pick<VehicleWashScheduleRecord, 'washDate' | 'washType' | 'notes'>,
 ): CleaningSlotKey | null {
-  const washType = (record.washType || '').trim();
-  if (/rutin|bulanan/i.test(washType)) return 'R';
-  if (/mingguan/i.test(washType)) {
-    const slot = getCleaningSlotKeyForDate(record.washDate || '');
-    return slot === 'R' ? null : slot;
+  const rawType = (record.washType || '').trim();
+  const upperType = rawType.toUpperCase();
+  if (
+    upperType === 'M1' ||
+    upperType === 'M2' ||
+    upperType === 'M3' ||
+    upperType === 'M4' ||
+    upperType === 'R'
+  ) {
+    return upperType;
   }
-  // Data lama tanpa jenis yang jelas: baca dari tag catatan / tanggal.
-  const tag = (record.notes || '').match(/\b(M1|M2|M3|R)\b/i)?.[1]?.toUpperCase();
-  if (tag === 'M1' || tag === 'M2' || tag === 'M3' || tag === 'R') return tag;
-  return getCleaningSlotKeyForDate(record.washDate || '');
+  if (/rutin|bulanan/i.test(rawType)) return 'R';
+  const tag = (record.notes || '').match(/\b(M1|M2|M3|M4|R)\b/i)?.[1]?.toUpperCase();
+  if (tag === 'M1' || tag === 'M2' || tag === 'M3' || tag === 'M4' || tag === 'R') {
+    return tag;
+  }
+  if (/mingguan/i.test(rawType)) return 'M1';
+  return null;
 }
 
 export function buildUnitCleaningMap(
@@ -138,7 +144,7 @@ export function buildUnitCleaningMap(
       (!monthKey || (w.washDate || '').slice(0, 7) === monthKey),
   );
 
-  // Mingguan masuk M1/M2/M3 sesuai tanggal; Rutin (1x Perbulan) masuk R.
+  // Setiap slot M1/M2/M3/M4/R dibaca langsung dari jenis jadwalnya (bebas tanggal).
   const pickSlot = (slot: CleaningSlotKey): VehicleWashScheduleRecord | undefined => {
     const candidates = unitMonthRecords
       .filter((w) => getCleaningSlotKeyForRecord(w) === slot)
@@ -149,12 +155,14 @@ export function buildUnitCleaningMap(
   const m1 = pickSlot('M1');
   const m2 = pickSlot('M2');
   const m3 = pickSlot('M3');
+  const m4 = pickSlot('M4');
   const r = pickSlot('R');
 
   return {
     M1: { status: getSlotStatusFromRecord(m1, todayIso), record: m1 },
     M2: { status: getSlotStatusFromRecord(m2, todayIso), record: m2 },
     M3: { status: getSlotStatusFromRecord(m3, todayIso), record: m3 },
+    M4: { status: getSlotStatusFromRecord(m4, todayIso), record: m4 },
     R: { status: getSlotStatusFromRecord(r, todayIso), record: r },
   };
 }
@@ -250,7 +258,7 @@ export function VehicleCleaningMonitorCard({
           : 'border-slate-200/80 bg-white/75 dark:bg-slate-900/50 dark:border-slate-700/70';
 
     const handleRowActivate = () => {
-      // Plat tanpa jadwal M1/M2/M3/R tidak bisa diklik.
+      // Plat tanpa jadwal M1/M2/M3/M4/R tidak bisa diklik.
       if (!hasAnySchedule || !preferredTarget) return;
       onSelectUnit(unit, preferredTarget.slot, preferredTarget.entry.record, 'row');
     };
@@ -264,7 +272,7 @@ export function VehicleCleaningMonitorCard({
         title={
           hasAnySchedule
             ? `Klik untuk membuka Pembersihan Kendaraan ${unit.plateNumber} (Melihat / Mengisi)`
-            : `Belum ada jadwal M1/M2/M3/R untuk ${unit.plateNumber}`
+            : `Belum ada jadwal M1/M2/M3/M4/R untuk ${unit.plateNumber}`
         }
         onClick={hasAnySchedule ? handleRowActivate : undefined}
         onKeyDown={

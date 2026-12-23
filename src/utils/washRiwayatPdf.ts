@@ -47,6 +47,16 @@ function fmtDateTime(iso?: string): string {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
 }
 
+function formatWashTypePdf(washType?: string): string {
+  const norm = (washType || '').trim().toUpperCase();
+  if (norm === 'M1') return 'M1 (Mingguan 1)';
+  if (norm === 'M2') return 'M2 (Mingguan 2)';
+  if (norm === 'M3') return 'M3 (Mingguan 3)';
+  if (norm === 'M4') return 'M4 (Mingguan 4)';
+  if (norm === 'R' || norm === 'RUTIN') return 'R (Rutin 1x Perbulan)';
+  return washType || '-';
+}
+
 /**
  * Export PDF riwayat pencucian per plat: isian sama dengan format Excel
  * (Tanggal Pencucian, Kendaraan, Lokasi, Jenis Pencucian, Tanggal & Jam
@@ -101,7 +111,7 @@ export function exportWashRiwayatPdf(
       fmtDate(w.washDate),
       `${w.plateNumber} ${w.vehicleName}`.trim(),
       w.location || '-',
-      w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType,
+      formatWashTypePdf(w.washType),
       fmtDateTime(w.realization?.updatedAt),
       w.realization?.driverName || w.pic || '-',
       statusLabel(w),
@@ -128,9 +138,7 @@ export function exportWashRiwayatPdf(
     doc.setFontSize(10);
     doc.setTextColor(11, 44, 95);
     doc.text(
-      `${w.plateNumber} ${w.vehicleName} — ${fmtDate(w.washDate)} — ${
-        w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType
-      } — ${statusLabel(w)}`,
+      `${w.plateNumber} ${w.vehicleName} — ${fmtDate(w.washDate)} — ${formatWashTypePdf(w.washType)} — ${statusLabel(w)}`,
       margin,
       y,
     );

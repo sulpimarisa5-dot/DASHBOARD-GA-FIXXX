@@ -496,6 +496,24 @@ export interface AssetRecord {
   photos?: MortuaryDocumentationPhoto[];
   qrCode: string;
   notes: string;
+  /** Data identitas pemusnahan aset (form Pemusnahan) */
+  disposalData?: {
+    inspectionDate: string;
+    disposalDate: string;
+    ownerUnit: string;
+    assetLocation: string;
+    reason: string;
+    reportNumber: string;
+    reportPdfFileName?: string;
+    reportPdfMimeType?: string;
+    reportPdfDataUrl?: string;
+    reportPdfCompression?: 'gzip' | 'jpeg' | 'raw';
+    reportPdfOriginalBytes?: number;
+    reportPdfCompressedBytes?: number;
+    responsiblePerson: string;
+    signatureData: string;
+    submittedAt: string;
+  };
   createdAt: string;
 }
 

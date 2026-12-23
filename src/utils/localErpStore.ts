@@ -2000,7 +2000,8 @@ export function buildDashboardSummaryFromLocalDb(
   const periodikFindings: FleetFindingItem[] = [];
 
   for (const w of pendingWashSchedules) {
-    const isWeekly = /minggu|weekly/i.test(w.washType || '');
+    const rawType = (w.washType || '').trim();
+    const isWeekly = /minggu|weekly|^m[1-4]$/i.test(rawType);
     if (isWeekly) {
       const inWeeklyWindow =
         isWashNightWindow &&
@@ -2010,7 +2011,7 @@ export function buildDashboardSummaryFromLocalDb(
           id: `ok-wash-w-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Mingguan · 21.00 · Hari ini`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Mingguan${/^m[1-4]$/i.test(rawType) ? ` (${rawType.toUpperCase()})` : ''} · 21.00 · Hari ini`,
           badgeText: 'Malam Ini',
           severity: 'critical',
           dueDate: w.dueDate,
