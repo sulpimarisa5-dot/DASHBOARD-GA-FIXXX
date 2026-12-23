@@ -54,7 +54,7 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
     children: [
       { key: 'parking-cards', label: 'Kartu Parkir' },
       { key: 'access-cards', label: 'Kartu Akses' },
-      { key: 'parking-revenue', label: 'Pendapatan Parkir' },
+      { key: 'parking-revenue', label: 'Rekap Data Parkir' },
       { key: 'audits', label: 'Audit' },
     ],
   },
@@ -224,6 +224,7 @@ export type ErpMenuId =
   | 'div-hygiene-b3'
   | 'div-hygiene-pest'
   | 'div-hygiene-audit'
+  | 'benefit-pasien'
   | 'div-perizinan-track'
   | 'div-perizinan-alarm'
   | 'div-perizinan-sla'
@@ -286,7 +287,7 @@ export const GA_DIVISION_CATALOG: Array<{
   },
   {
     division: 'Pengelolaan Parkir',
-    subDivisions: ['Kartu Parkir', 'Kartu Akses', 'Pendapatan Parkir', 'Audit Parkir & Kasir'],
+    subDivisions: ['Kartu Parkir', 'Kartu Akses', 'Rekap Data Parkir', 'Audit Parkir & Kasir'],
   },
   {
     division: 'SLA',

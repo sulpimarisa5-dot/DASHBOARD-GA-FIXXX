@@ -310,12 +310,19 @@ export function CardsModule({
       )}
 
       {/* Status summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        {['Active', 'Inactive', 'Blocked', 'Lost', 'Returned'].map((st) => (
-          <div key={st} className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="text-[11px] text-slate-500">{st}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {[
+          { label: 'Aktif', count: rows.filter((r) => r.status === 'Active').length },
+          {
+            label: 'Tidak Aktif',
+            count: rows.filter((r) => r.status !== 'Active' && r.status !== 'Lost').length,
+          },
+          { label: 'Hilang', count: rows.filter((r) => r.status === 'Lost').length },
+        ].map((item) => (
+          <div key={item.label} className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-3.5">
+            <div className="text-[11px] text-slate-500">{item.label}</div>
             <div className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-0.5">
-              {rows.filter((r) => r.status === st).length}
+              {item.count}
             </div>
           </div>
         ))}

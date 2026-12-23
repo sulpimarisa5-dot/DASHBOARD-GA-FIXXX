@@ -22,6 +22,7 @@ import { DatabaseWorksheetModule } from './components/erp/modules/DatabaseWorksh
 import { DivisionOperationsModule } from './components/erp/modules/DivisionOperationsModule';
 import { FleetManagementModule } from './components/erp/modules/FleetManagementModule';
 import { GoogleDriveModule } from './components/erp/modules/GoogleDriveModule';
+import { BenefitPasienModule } from './components/erp/modules/BenefitPasienModule';
 import { HygieneModule } from './components/erp/modules/HygieneModule';
 import { LinenLaundryModule } from './components/erp/modules/LinenLaundryModule';
 import {
@@ -95,7 +96,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   assets: 'Aset Non Medis',
   'parking-cards': 'Pengelolaan Parkir · Kartu Parkir',
   'access-cards': 'Pengelolaan Parkir · Kartu Akses',
-  'parking-revenue': 'Pengelolaan Parkir · Pendapatan Parkir',
+  'parking-revenue': 'Pengelolaan Parkir · Rekap Data Parkir',
   'audit-parking': 'Pengelolaan Parkir · Audit Parkir',
   'audit-registration': 'Pengelolaan Parkir · Audit Registrasi',
   'audit-cashier': 'Pengelolaan Parkir · Audit Kasir',
@@ -125,7 +126,6 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
   'fleet-log': 'Driver & Transport · Log Kendaraan',
   'fleet-findings': 'Driver & Transport · Temuan',
-  'fleet-manpower': 'Driver & Transport · Man Power',
   'driver-sim': 'Perizinan · Perizinan Kendaraan · SIM Driver',
   'vehicle-maintenance': 'Driver & Transport · Perawatan Kendaraan',
   'vehicle-tax': 'Perizinan · Perizinan Kendaraan',
@@ -144,6 +144,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-hygiene-b3': 'Hygiene · Limbah B3 & Medis',
   'div-hygiene-pest': 'Hygiene · Pest Control & Uji Lab',
   'div-hygiene-audit': 'Hygiene · Audit Hygiene RS',
+  'benefit-pasien': 'Benefit Pasien',
   reports: 'Report Center',
   'google-drive': 'Google Drive',
   settings: 'Settings · Pengaturan & Audit Log',
@@ -906,7 +907,6 @@ export default function App() {
       case 'fleet-usage':
       case 'fleet-log':
       case 'fleet-findings':
-      case 'fleet-manpower':
         return (
           activeMenu === 'fleet-usage'
             ? checkGranularAccess('fleet-usage', 'fleet')
@@ -914,9 +914,7 @@ export default function App() {
               ? checkGranularAccess('fleet-log', 'fleet')
               : activeMenu === 'fleet-findings'
                 ? checkGranularAccess('fleet-findings', 'fleet')
-                : activeMenu === 'fleet-manpower'
-                  ? checkGranularAccess('fleet-manpower', 'fleet')
-                  : checkAccess('fleet')
+                : checkAccess('fleet')
         ) ? (
           <FleetManagementModule
             token={token}
@@ -935,9 +933,7 @@ export default function App() {
                   ? 'log'
                   : activeMenu === 'fleet-findings'
                     ? 'findings'
-                    : activeMenu === 'fleet-manpower'
-                      ? 'manpower'
-                      : 'checklist'
+                    : 'checklist'
             }
             onSelectVehicle={handleOpenVehicleChecklist}
             onNavigate={handleSelectMenu}
@@ -1129,6 +1125,8 @@ export default function App() {
         );
       case 'google-drive':
         return <GoogleDriveModule />;
+      case 'benefit-pasien':
+        return <BenefitPasienModule />;
       case 'div-hygiene-kendaraan':
       case 'div-hygiene-periodik':
       case 'div-hygiene-coating':
@@ -1332,7 +1330,7 @@ export default function App() {
             const parkingTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               { id: 'parking-cards', label: 'Kartu Parkir', visible: checkAccess('parking-cards'), activeFor: ['parking-cards'] },
               { id: 'access-cards', label: 'Kartu Akses', visible: checkAccess('access-cards'), activeFor: ['access-cards'] },
-              { id: 'parking-revenue', label: 'Pendapatan Parkir', visible: checkAccess('parking-revenue'), activeFor: ['parking-revenue'] },
+              { id: 'parking-revenue', label: 'Rekap Data Parkir', visible: checkAccess('parking-revenue'), activeFor: ['parking-revenue'] },
             ];
             const mortuaryTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               {
@@ -1378,12 +1376,6 @@ export default function App() {
                 label: 'Temuan',
                 visible: checkGranularAccess('fleet-findings', 'fleet'),
                 activeFor: ['fleet-findings'],
-              },
-              {
-                id: 'fleet-manpower',
-                label: 'Man Power',
-                visible: checkGranularAccess('fleet-manpower', 'fleet'),
-                activeFor: ['fleet-manpower'],
               },
             ];
             const perizinanTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
