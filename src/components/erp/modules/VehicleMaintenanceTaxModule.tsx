@@ -813,6 +813,10 @@ export function VehicleMaintenanceModule({
       setError('Tanggal pencucian wajib diisi.');
       return;
     }
+    if (washDate < getTodayIso()) {
+      setError('Tanggal pencucian tidak boleh tanggal sebelumnya, hanya hari ini dan tanggal berikutnya.');
+      return;
+    }
     // Cegah double input: autolock jika jenis pencucian atau tanggal sudah terisi untuk kendaraan tersebut.
     const existingSlot = isSlotLockedForVehicleMonth(slot, washVehicleId, washDate);
     if (existingSlot) {
@@ -2436,6 +2440,7 @@ export function VehicleMaintenanceModule({
                 </label>
                 <input
                   type="date"
+                  min={getTodayIso()}
                   value={washDate}
                   onChange={(e) => handleWashDateChange(e.target.value)}
                   required
