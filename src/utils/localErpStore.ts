@@ -2070,6 +2070,45 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
+  // Kartu pemeriksaan Ambulance belum lengkap: TTD Kanit/PJ IGD belum terisi.
+  // Selama shift belum terlewat -> notifikasi Dashboard Operasional Kendaraan;
+  // jika waktu shift sudah terlewat -> masuk Temuan Daily.
+  for (const log of db.fleetOperationalLogs ?? []) {
+    if (log.vehicleCategory !== 'Ambulance' || log.igdSignatureData) continue;
+    const win = TRANSPORTATION_SHIFT_WINDOWS.find((w) => w.key === log.shift);
+    const shiftPassed =
+      log.logDate < operationalToday ||
+      (log.logDate === operationalToday &&
+        getTransportationShiftPhase(log.shift, nowRef) === 'elapsed');
+    if (shiftPassed) {
+      dailyFindings.push({
+        id: `find-d-igd-${log.id}`,
+        period: 'daily',
+        category: 'Checklist Monitoring',
+        date: log.logDate,
+        plateNumber: log.plateNumber,
+        vehicleLabel: log.vehicleBrand || log.plateNumber,
+        detail: `Kartu pemeriksaan Ambulance Shift ${win?.label ?? log.shift} (${win?.windowText ?? ''}) belum lengkap: Kanit/PJ IGD belum melakukan tanda tangan digital.`,
+        shiftKey: log.shift,
+        targetMenu: 'dashboard-operational-checklist',
+      });
+    } else {
+      operasionalKendaraanNotifications.push({
+        id: `ok-igd-${log.id}`,
+        category: 'Checklist',
+        title: `Kartu Pemeriksaan Ambulance Belum Lengkap (${log.plateNumber})`,
+        subtitle: `${formatDdMmYyLocal(log.logDate)} · Shift ${win?.label ?? log.shift} · Kanit/PJ IGD belum melakukan tanda tangan`,
+        badgeText: 'Belum Lengkap',
+        severity: 'critical',
+        dueDate: log.logDate,
+        daysRemaining: 0,
+        plateNumber: log.plateNumber,
+        targetMenu: 'dashboard-operational-checklist',
+        shiftKey: log.shift,
+      });
+    }
+  }
+
   // Temuan Daily: Checklist Monitoring Kendaraan yang terlewat (kemarin + tanggal sebelumnya s/d H-7 yang punya aktivitas log)
   const loggedDatesSet = new Set(db.fleetOperationalLogs.map((l) => l.logDate));
   const checkDatesForFindings: string[] = [];

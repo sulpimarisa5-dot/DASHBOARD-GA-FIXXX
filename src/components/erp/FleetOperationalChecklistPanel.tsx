@@ -386,9 +386,16 @@ export function FleetOperationalChecklistPanel({
     () => getOperationalShiftStatus(selectedShift, logDate, nowTick),
     [selectedShift, logDate, nowTick],
   );
-  const isLocked = activeShiftStatus.locked || readOnlyMode;
-
   const isAmbulance = category === 'Ambulance';
+  // Ambulance Shift M: TTD Kanit/PJ IGD tidak wajib saat Simpan. Jika ceklist
+  // sudah tersimpan tetapi TTD Kanit/PJ IGD belum terisi, mode edit hanya
+  // untuk bagian TTD Kanit/PJ IGD; kolom pemeriksaan A-C terlock.
+  const savedActiveLog = logByShift[selectedShift];
+  const isIgdEditOnly = Boolean(
+    isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData,
+  );
+  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly;
+  const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
   // Aturan TTD Dokumentasi & Validasi Pemeriksaan:
   // Senin-Sabtu: Driver (Pagi/Siang/Malam) + HK/Staff GA (Pagi saja);
   // Ambulance ditambah Kanit/PJ IGD (Pagi/Siang/Malam).
@@ -401,11 +408,11 @@ export function FleetOperationalChecklistPanel({
         items,
         driverSignature,
         staffGaSignature,
-        isAmbulance,
+        isAmbulance && (selectedShift !== 'M' || isIgdEditOnly),
         igdSignature,
         staffGaRequired,
       ),
-    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, staffGaRequired],
+    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, staffGaRequired, selectedShift, isIgdEditOnly],
   );
 
   const itemByKey = useMemo(() => {
@@ -514,7 +521,7 @@ export function FleetOperationalChecklistPanel({
   const currentShiftKey = `${selectedPlate}|${logDate}|${selectedShift}`;
 
   const handleSave = async () => {
-    if (isLocked) {
+    if (isIgdEditOnly ? isIgdLocked : isLocked) {
       setFeedback({
         type: 'err',
         text: activeShiftStatus.reason || `Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) terkunci otomatis.`,
@@ -1061,6 +1068,8 @@ export function FleetOperationalChecklistPanel({
                 </span>
                 {igdSignature ? (
                   <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
+                ) : selectedShift === 'M' && !isIgdEditOnly ? (
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib (Shift M)</span>
                 ) : (
                   <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
                 )}
@@ -1071,7 +1080,7 @@ export function FleetOperationalChecklistPanel({
                 </label>
                 <input
                   type="text"
-                  disabled={isLocked}
+                  disabled={isIgdLocked}
                   value={igdName}
                   onChange={(e) => setIgdName(e.target.value)}
                   placeholder="Nama Kanit / PJ IGD"
@@ -1082,7 +1091,7 @@ export function FleetOperationalChecklistPanel({
                 label="Tanda Tangan Digital"
                 value={igdSignature}
                 onChange={setIgdSignature}
-                disabled={isLocked}
+                disabled={isIgdLocked}
               />
             </div>
           )}
@@ -1129,7 +1138,7 @@ export function FleetOperationalChecklistPanel({
 
             <button
               type="button"
-              disabled={saving || isLocked}
+              disabled={saving || (isIgdEditOnly ? isIgdLocked : isLocked)}
               onClick={handleSave}
               className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-bold shadow-lg transition-all disabled:opacity-50 ${
                 isButtonShowingSaved
