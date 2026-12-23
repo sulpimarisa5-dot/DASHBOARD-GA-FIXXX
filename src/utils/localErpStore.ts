@@ -2011,7 +2011,7 @@ export function buildDashboardSummaryFromLocalDb(
           id: `ok-wash-w-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Mingguan${/^m[1-4]$/i.test(rawType) ? ` (${rawType.toUpperCase()})` : ''} · 21.00 · Hari ini`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian ${/^m([1-3])$/i.test(rawType) ? `Minggu ${rawType.slice(1)}` : 'Mingguan'} · 21.00 · Hari ini`,
           badgeText: 'Malam Ini',
           severity: 'critical',
           dueDate: w.dueDate,
@@ -2053,7 +2053,7 @@ export function buildDashboardSummaryFromLocalDb(
           id: `ok-wash-m-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Rutin (1x Perbulan) · ${formatDayCountText(w.daysRemaining)}`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian Rutinitas · ${formatDayCountText(w.daysRemaining)}`,
           badgeText:
             w.daysRemaining < 0
               ? 'Terlewat'
