@@ -775,6 +775,12 @@ export function VehicleMaintenanceModule({
   };
 
   const handleWashDateChange = (nextDate: string) => {
+    // Tanggal sebelumnya tidak bisa dipilih: hanya hari ini dan berikutnya.
+    if (nextDate && nextDate < getTodayIso()) {
+      setWashDate(getTodayIso());
+      setError('Tanggal pencucian tidak boleh tanggal sebelumnya, hanya hari ini dan tanggal berikutnya.');
+      return;
+    }
     setWashDate(nextDate);
     setError(null);
     if (
@@ -1967,7 +1973,7 @@ export function VehicleMaintenanceModule({
         >
           <form
             onSubmit={handleCreateServis}
-            className="w-full max-w-lg rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+            className="w-full max-w-lg rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto [&_input]:box-border [&_input]:w-full [&_input]:max-w-full [&_input]:min-w-0 [&_select]:box-border [&_select]:w-full [&_select]:max-w-full [&_select]:min-w-0 [&_textarea]:box-border [&_textarea]:w-full [&_textarea]:max-w-full [&_textarea]:min-w-0"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
