@@ -13,6 +13,12 @@ import {
   isAssetAvailabilitySection,
   type FleetUnitMeta,
 } from './vehicleHygieneTemplates';
+import {
+  drawMayapadaLogoBadge,
+  MAYAPADA_GREEN_RGB,
+  MAYAPADA_NAVY_RGB,
+  withMayapadaLogo,
+} from './pdfBrandLogo';
 
 export const FORM_DOC_CODE = 'FRM/MHKN/GA/012-01';
 export const FORM_TITLE = 'CEKLIS KENDARAAN MOBIL OPERASIONAL MAYAPADA HOSPITAL KUNINGAN';
@@ -1478,6 +1484,7 @@ export function exportOperationalDailyPortalPdf(
   const usableW = pageWidth - marginX * 2;
   const displayDate = formatDdMmYyyy(options.dateIso);
 
+  withMayapadaLogo((logoDataUrl) => {
   unitsToRender.forEach((unit, unitIdx) => {
     if (unitIdx > 0) doc.addPage('a4', 'landscape');
 
@@ -1499,23 +1506,38 @@ export function exportOperationalDailyPortalPdf(
     // 1. Top Portal Ocean Header Banner
     const bannerY = 12;
     const bannerH = 44;
-    doc.setFillColor(13, 59, 122); // #0D3B7A
+    doc.setFillColor(...MAYAPADA_NAVY_RGB); // #0A366C
     doc.roundedRect(marginX, bannerY, usableW, bannerH, 8, 8, 'F');
     // Emerald bottom accent bar
-    doc.setFillColor(0, 168, 89); // #00A859
+    doc.setFillColor(...MAYAPADA_GREEN_RGB); // #00A859
     doc.rect(marginX + 6, bannerY + bannerH - 3.5, usableW - 12, 3.5, 'F');
+
+    // Left rounded white badge with Mayapada Hospital logo
+    const logoBadgeX = marginX + 9;
+    const logoBadgeY = bannerY + 5.5;
+    const logoBadgeW = 94;
+    const logoBadgeH = 30;
+    drawMayapadaLogoBadge(doc, {
+      x: logoBadgeX,
+      y: logoBadgeY,
+      width: logoBadgeW,
+      height: logoBadgeH,
+      radius: 5,
+      dataUrl: logoDataUrl,
+    });
+    const titleStartX = logoBadgeX + logoBadgeW + 11;
 
     doc.setTextColor(186, 230, 253); // sky-200
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
-    doc.text('MAYAPADA HOSPITAL KUNINGAN', marginX + 14, bannerY + 13);
+    doc.text('MAYAPADA HOSPITAL KUNINGAN', titleStartX, bannerY + 13);
 
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.text(
       `Checklist Operasional GA — ${unit.category.toUpperCase()}`,
-      marginX + 14,
+      titleStartX,
       bannerY + 26.5,
     );
 
@@ -1524,7 +1546,7 @@ export function exportOperationalDailyPortalPdf(
     doc.setFontSize(6.5);
     doc.text(
       'Terintegrasi langsung dengan Kartu Pemeriksaan Armada & menu Driver & Transport',
-      marginX + 14,
+      titleStartX,
       bannerY + 37,
     );
 
@@ -1882,4 +1904,5 @@ export function exportOperationalDailyPortalPdf(
       ? options.category
       : formatFilenameSegment(unitsToRender[0]?.plateNumber ?? options.selectedPlate);
   doc.save(`Ceklis_Harian_Operasional_${platePart}_${options.dateIso}.pdf`);
+  });
 }

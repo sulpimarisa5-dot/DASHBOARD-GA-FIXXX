@@ -1,6 +1,12 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
+import {
+  drawMayapadaLogoBadge,
+  loadMayapadaLogoDataUrl,
+  MAYAPADA_GREEN_RGB,
+  MAYAPADA_NAVY_RGB,
+} from './pdfBrandLogo';
 
 export type PdfPaperSize = 'a4' | 'f4';
 export type PdfOrientation = 'portrait' | 'landscape';
@@ -284,25 +290,43 @@ export async function exportDivisionChecklistToPdf(
   const resolvedTitle = cfg.reportTitle.trim() || input.defaultTitle;
 
   // --- KOP SURAT RESMI ---
-  doc.setFillColor(11, 44, 95);
+  const logoDataUrl = await loadMayapadaLogoDataUrl();
+  doc.setFillColor(...MAYAPADA_NAVY_RGB);
   doc.roundedRect(marginX, 10, contentWidth, 24, 4, 4, 'F');
-  doc.setFillColor(0, 168, 89);
+  doc.setFillColor(...MAYAPADA_GREEN_RGB);
   doc.rect(marginX + 3, 32.5, contentWidth - 6, 1.5, 'F');
+
+  const logoBadgeX = marginX + 3.5;
+  const logoBadgeY = 14;
+  const logoBadgeW = 46;
+  const logoBadgeH = 15.5;
+  drawMayapadaLogoBadge(doc, {
+    x: logoBadgeX,
+    y: logoBadgeY,
+    width: logoBadgeW,
+    height: logoBadgeH,
+    radius: 2.4,
+    dataUrl: logoDataUrl,
+  });
+  const textStartX = logoBadgeX + logoBadgeW + 4.5;
+  const titleMaxW = Math.max(40, pageWidth - marginX - 48 - textStartX);
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12.5);
-  doc.text(cfg.hospitalName || 'Mayapada Hospital Kuningan', marginX + 5, 17.5);
+  doc.setFontSize(11.5);
+  doc.text(cfg.hospitalName || 'Mayapada Hospital Kuningan', textStartX, 17.5, {
+    maxWidth: titleMaxW,
+  });
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(9);
   doc.setTextColor(167, 243, 208);
-  doc.text(cfg.unitName || 'GA Operations', marginX + 5, 23);
+  doc.text(cfg.unitName || 'GA Operations', textStartX, 23, { maxWidth: titleMaxW });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
   doc.setTextColor(226, 232, 240);
-  doc.text(cfg.address || '', marginX + 5, 28.5, { maxWidth: contentWidth - 52 });
+  doc.text(cfg.address || '', textStartX, 28.5, { maxWidth: titleMaxW });
 
   // Right document metadata inside header
   doc.setFont('helvetica', 'bold');

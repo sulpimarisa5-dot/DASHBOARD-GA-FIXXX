@@ -179,6 +179,7 @@ export type ErpMenuId =
   | 'fleet-usage'
   | 'fleet-log'
   | 'fleet-findings'
+  | 'fleet-manpower'
   | 'driver-sim'
   | 'parking-revenue'
   | 'vehicle-maintenance'
@@ -1247,6 +1248,7 @@ export interface ErpDashboardSummary {
       weekly: FleetFindingItem[];
       periodik: FleetFindingItem[];
     };
+    mortuaryApdFindings?: MortuaryApdFindingItem[];
   };
   workPrograms: {
     currentMonth: string;
@@ -1326,6 +1328,19 @@ export interface FleetFindingItem {
   detail: string;
   shiftKey?: 'P' | 'S' | 'M';
   targetMenu: ErpMenuId;
+}
+
+export interface MortuaryApdFindingItem {
+  id: string;
+  source: 'logbook' | 'checklist';
+  recordId: string;
+  registrationId: string;
+  patientName: string;
+  noRm: string;
+  date: string;
+  diseaseType: string;
+  itemName: string;
+  officerName: string;
 }
 
 export type ReportCategory =

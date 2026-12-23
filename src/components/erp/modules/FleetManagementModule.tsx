@@ -49,6 +49,7 @@ import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
+import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
 import { VehicleLogPanel } from '../VehicleLogPanel';
 
@@ -62,7 +63,7 @@ interface FleetManagementModuleProps {
   fleetFindings?: { daily: FleetFindingItem[]; weekly: FleetFindingItem[]; periodik: FleetFindingItem[] };
   selectedShift?: 'P' | 'S' | 'M';
   onSelectShift?: (shift: 'P' | 'S' | 'M') => void;
-  sectionMode?: 'checklist' | 'usage' | 'log' | 'findings';
+  sectionMode?: 'checklist' | 'usage' | 'log' | 'findings' | 'manpower';
   onSelectVehicle?: (vehicle: SelectedChecklistVehicle) => void;
   onNavigate?: (menu: ErpMenuId) => void;
   onChecklistChanged?: () => void | Promise<void>;
@@ -977,7 +978,9 @@ export function FleetManagementModule({
                 ? 'Log Kendaraan'
                 : sectionMode === 'findings'
                   ? 'Temuan'
-                  : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
+                  : sectionMode === 'manpower'
+                    ? 'Man Power'
+                    : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {sectionMode === 'usage'
@@ -986,7 +989,9 @@ export function FleetManagementModule({
                 ? 'Pencatatan keluar-masuk kendaraan operasional, pengisian bahan bakar, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
                 : sectionMode === 'findings'
                   ? 'Daftar temuan keterlambatan Checklist Monitoring Kendaraan (Daily) dan Pencucian Kendaraan mingguan (Weekly).'
-                  : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
+                  : sectionMode === 'manpower'
+                    ? 'Pengelolaan Jadwal Dinas dan Sertifikasi Wajib driver & operasional transportasi.'
+                    : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
           </p>
         </div>
       </div>
@@ -1032,6 +1037,16 @@ export function FleetManagementModule({
           periodikFindings={fleetFindings?.periodik ?? []}
           canDelete={canDelete}
           onNavigate={onNavigate}
+        />
+      )}
+
+      {/* ==================== MODE 5: MAN POWER ==================== */}
+      {sectionMode === 'manpower' && (
+        <DriverManPowerPanel
+          userName={userName}
+          canCreate={canCreate}
+          canEdit={canEdit}
+          canDelete={canDelete}
         />
       )}
 

@@ -1,6 +1,11 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { VehicleWashScheduleRecord } from '../types/erp';
+import {
+  drawMayapadaHeaderBanner,
+  MAYAPADA_NAVY_RGB,
+  withMayapadaLogo,
+} from './pdfBrandLogo';
 
 const SLOT_LABELS: Record<string, string> = {
   frontSeat: 'Bangku Penumpang Bagian Depan',
@@ -52,23 +57,37 @@ export function exportWashRiwayatPdf(
   records: VehicleWashScheduleRecord[],
   statusLabel: (w: VehicleWashScheduleRecord) => string,
 ): void {
+  withMayapadaLogo((logoDataUrl) => {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 28;
   const usable = pageWidth - margin * 2;
 
+  const { textStartX } = drawMayapadaHeaderBanner(doc, {
+    width: pageWidth,
+    height: 60,
+    accentHeight: 4,
+    badgeX: 24,
+    badgeY: 11,
+    badgeWidth: 122,
+    badgeHeight: 38,
+    badgeRadius: 6,
+    badgeGap: 14,
+    dataUrl: logoDataUrl,
+  });
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.setTextColor(11, 44, 95);
-  doc.text(`Riwayat Pencucian ${plateNumber}`, margin, 36);
+  doc.setTextColor(255, 255, 255);
+  doc.text(`Riwayat Pencucian ${plateNumber}`, textStartX, 27);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Mayapada Hospital Kuningan — General Affairs', margin, 50);
+  doc.setFontSize(9);
+  doc.setTextColor(226, 232, 240);
+  doc.text('Mayapada Hospital Kuningan — General Affairs', textStartX, 45);
 
   autoTable(doc, {
-    startY: 62,
+    startY: 80,
     head: [[
       'Tanggal Pencucian',
       'Kendaraan',
@@ -90,7 +109,7 @@ export function exportWashRiwayatPdf(
     margin: { left: margin, right: margin },
     theme: 'grid',
     styles: { fontSize: 8, cellPadding: 4, lineColor: [203, 213, 225], lineWidth: 0.4 },
-    headStyles: { fillColor: [11, 44, 95], textColor: [255, 255, 255], fontStyle: 'bold' },
+    headStyles: { fillColor: MAYAPADA_NAVY_RGB, textColor: [255, 255, 255], fontStyle: 'bold' },
   });
 
   let y =
@@ -178,4 +197,5 @@ export function exportWashRiwayatPdf(
   }
 
   doc.save(`Riwayat-Pencucian-${plateNumber.replace(/\s+/g, '-')}.pdf`);
+  });
 }

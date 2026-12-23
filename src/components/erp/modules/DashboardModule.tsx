@@ -80,6 +80,11 @@ import {
   exportRowsToExcel,
 } from '../../../utils/exportUtils';
 import {
+  drawMayapadaHeaderBanner,
+  loadMayapadaLogoDataUrl,
+  MAYAPADA_NAVY_RGB,
+} from '../../../utils/pdfBrandLogo';
+import {
   exportOperationalDailyPortalPdf,
   exportOperationalMonthlyFormExcel,
   exportOperationalMonthlyFormPdf,
@@ -239,6 +244,27 @@ export function DashboardModule({
   );
   const canEditChecklistMode = canUseChecklistInputMode(roleCode);
   const activeChecklistMode = resolveChecklistInteractionMode(roleCode, requestedChecklistMode);
+  const [dismissedMortuaryFindingIds, setDismissedMortuaryFindingIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('mhkn_dismissed_mortuary_apd_findings_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const handleDismissMortuaryFinding = (id: string) => {
+    setDismissedMortuaryFindingIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      try {
+        localStorage.setItem('mhkn_dismissed_mortuary_apd_findings_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!selectedChecklistVehicle) return;
@@ -1335,17 +1361,35 @@ export function DashboardModule({
                       ? (b.bookingDate || '').startsWith(monthPrefix)
                       : b.bookingDate === selDate,
                   );
-                  const doc = new jsPDF({ orientation: 'landscape' });
-                  doc.setFontSize(13);
-                  doc.text('Mayapada Hospital Kuningan — Meeting Room Utilization', 14, 15);
-                  doc.setFontSize(9);
+                  const logoDataUrl = await loadMayapadaLogoDataUrl();
+                  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                  const pageWidth = doc.internal.pageSize.getWidth();
+                  const { textStartX } = drawMayapadaHeaderBanner(doc, {
+                    width: pageWidth,
+                    height: 22,
+                    accentHeight: 1.6,
+                    badgeX: 12,
+                    badgeY: 3.8,
+                    badgeWidth: 42,
+                    badgeHeight: 14.4,
+                    badgeRadius: 2.2,
+                    badgeGap: 4.5,
+                    dataUrl: logoDataUrl,
+                  });
+                  doc.setTextColor(255, 255, 255);
+                  doc.setFont('helvetica', 'bold');
+                  doc.setFontSize(12);
+                  doc.text('Mayapada Hospital Kuningan — Meeting Room Utilization', textStartX, 10.5);
+                  doc.setFont('helvetica', 'normal');
+                  doc.setFontSize(8.5);
                   doc.text(
                     `Mode: ${meetingViewMode} | Periode: ${meetingViewMode === 'Bulanan' ? monthPrefix : selDate} | Dicetak oleh: ${userName}`,
-                    14,
-                    21,
+                    textStartX,
+                    16.5,
                   );
+                  doc.setTextColor(15, 23, 42);
                   autoTable(doc, {
-                    startY: 26,
+                    startY: 28,
                     head: [['Tanggal', 'Ruangan', 'Jam', 'Agenda', 'Penyelenggara', 'Bagian', 'Catatan']],
                     body:
                       filtered.length > 0
@@ -1362,7 +1406,7 @@ export function DashboardModule({
                           ])
                         : [['-', 'Belum ada jadwal pemesanan pada periode ini', '-', '-', '-', '-', '-']],
                     styles: { fontSize: 8 },
-                    headStyles: { fillColor: [13, 59, 122] },
+                    headStyles: { fillColor: MAYAPADA_NAVY_RGB },
                   });
                   doc.save(
                     `Meeting-Room-${meetingViewMode}-${meetingViewMode === 'Bulanan' ? monthPrefix : selDate}.pdf`,
@@ -3338,6 +3382,9 @@ export function DashboardModule({
         const availableRoomCount = Math.max(0, totalRoomCount - usedRoomCount);
 
         const allNotifications = operationalChecklistMonitor.operasionalKendaraanNotifications ?? [];
+        const visibleMortuaryFindings = (operationalChecklistMonitor.mortuaryApdFindings ?? []).filter(
+          (item) => !dismissedMortuaryFindingIds.includes(item.id),
+        );
         const nextMonthLabel = formatIndonesianMonthYear(workPrograms.nextMonth);
 
         const formatDdMmYyCard = (iso: string | undefined): string => {
@@ -3454,6 +3501,74 @@ export function DashboardModule({
                 </div>
               )}
             </section>
+
+            {/* ==================== OPERASIONAL MORTUARY (MUNCUL HANYA JIKA ADA TEMUAN APD "TIDAK") ==================== */}
+            {visibleMortuaryFindings.length > 0 && (
+              <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3 border border-rose-300/80 dark:border-rose-700/60">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-rose-600 flex items-center justify-center shrink-0 text-white shadow-sm">
+                      <ShieldAlert className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm sm:text-base font-bold text-[#0D3B7A] dark:text-white truncate">
+                        Operasional Mortuary
+                      </h2>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        Temuan ceklist APD Mortuary berstatus &ldquo;Tidak&rdquo;
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold tabular-nums">
+                    {visibleMortuaryFindings.length} Temuan
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[340px] overflow-y-auto pr-0.5">
+                  {visibleMortuaryFindings.map((finding) => (
+                    <div
+                      key={finding.id}
+                      className="rounded-xl p-3 bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex items-start justify-between gap-2.5 min-w-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('mortuary-history')}
+                        className="text-left min-w-0 flex-1 space-y-0.5 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-bold text-rose-800 dark:text-rose-200 [overflow-wrap:anywhere]">
+                            {finding.itemName}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                            Tidak
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          {finding.patientName} ({finding.noRm})
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                          {formatDdMmYyCard(finding.date)} · {finding.registrationId}
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                          {finding.diseaseType !== '-' ? `${finding.diseaseType} · ` : ''}
+                          Petugas: {finding.officerName}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDismissMortuaryFinding(finding.id)}
+                        title="Hapus temuan"
+                        aria-label={`Hapus temuan ${finding.itemName}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-700 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white dark:hover:bg-rose-600 dark:hover:text-white text-[10px] font-bold shrink-0 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Hapus
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* ==================== BARIS 2: FACILITY TOUR MONITORING (KIRI) | MONTHLY WORK PROGRAM (KANAN) ==================== */}
             {(showFacilityTourCard || showWorkProgramCard) && (

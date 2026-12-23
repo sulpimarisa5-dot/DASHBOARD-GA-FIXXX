@@ -44,6 +44,7 @@ import {
   type MonthlyRiskRecord,
   type MonthlyWorkProgramRecord,
   type MortuaryApdChecklistRecord,
+  type MortuaryApdFindingItem,
   type MortuaryRecord,
   type OperationalChecklistMonitorRecord,
   type OperasionalKendaraanNotificationItem,
@@ -2255,6 +2256,47 @@ export function buildDashboardSummaryFromLocalDb(
         weekly: weeklyFindings,
         periodik: periodikFindings,
       },
+      mortuaryApdFindings: (() => {
+        const list: MortuaryApdFindingItem[] = [];
+        for (const rec of db.mortuary ?? []) {
+          const apdItems = rec.details?.apdItems ?? [];
+          for (const it of apdItems) {
+            if (it.checked) continue;
+            const slug = it.item.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            list.push({
+              id: `mort-log-${rec.id}-${slug}`,
+              source: 'logbook',
+              recordId: rec.id,
+              registrationId: rec.registrationId,
+              patientName: rec.details?.patientName?.trim() || '-',
+              noRm: rec.details?.noRm?.trim() || rec.referenceNumber || '-',
+              date: rec.recordDate || '',
+              diseaseType: rec.details?.diseaseType?.trim() || '-',
+              itemName: it.item,
+              officerName: rec.details?.mortuaryOfficerName?.trim() || rec.responsibleStaff || '-',
+            });
+          }
+        }
+        for (const chk of db.mortuaryApdChecklists ?? []) {
+          for (const it of chk.items ?? []) {
+            if (it.checked) continue;
+            const slug = it.item.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            list.push({
+              id: `mort-chk-${chk.id}-${slug}`,
+              source: 'checklist',
+              recordId: chk.id,
+              registrationId: chk.checklistCode,
+              patientName: `Shift ${chk.shift}`,
+              noRm: chk.checklistCode,
+              date: chk.checkDate || '',
+              diseaseType: '-',
+              itemName: it.item,
+              officerName: chk.officerName || chk.inspector || '-',
+            });
+          }
+        }
+        return list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      })(),
     },
     workPrograms: {
       currentMonth: turnover.currentMonth,
