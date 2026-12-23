@@ -657,7 +657,8 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
 
   const patientName = d.patientName?.trim() || '-';
   const noRm = d.noRm?.trim() || record.referenceNumber || '-';
-  const ttl = [d.birthPlace?.trim(), d.birthDate?.trim()].filter(Boolean).join(', ') || '-';
+  const birthPlace = d.birthPlace?.trim() || '-';
+  const birthDate = d.birthDate?.trim() || '-';
   const fromRoom = d.fromRoom?.trim() || record.unit || '-';
   const roomNote = d.roomNote?.trim() || '-';
   const deathTime = d.deathTime?.trim() || '-';
@@ -741,11 +742,12 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
     body: [
       ['1. Nama Pasien', patientName],
       ['2. No. RM', noRm],
-      ['3. Tempat, Tanggal Lahir', ttl],
-      ['4. Dari Ruangan', fromRoom],
+      ['3. Tempat Lahir', birthPlace],
+      ['4. Tanggal Lahir', birthDate],
+      ['5. Dari Ruangan', fromRoom],
       ['Keterangan (Optional)', roomNote],
-      ['5. Waktu Meninggal', deathTime],
-      ['6. Jam Turun', downTime],
+      ['6. Waktu Meninggal', deathTime],
+      ['7. Jam Turun Ke Ruang Mortuary', downTime],
     ],
   });
 

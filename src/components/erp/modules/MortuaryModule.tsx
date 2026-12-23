@@ -426,7 +426,7 @@ export function MortuaryModule({
     if (!birthDate) missing.push('Tanggal Lahir');
     if (!fromRoom) missing.push('Dari Ruangan');
     if (!deathTime.trim()) missing.push('Waktu Meninggal');
-    if (!downTime.trim()) missing.push('Jam Turun');
+    if (!downTime.trim()) missing.push('Jam Turun Ke Ruang Mortuary');
     if (!ambulanceService) missing.push('Pelayanan Ambulance');
     if (ambulanceService === 'Ambulance Luar' && !ambulanceNote.trim()) {
       missing.push('Keterangan Ambulance Luar');
@@ -845,11 +845,12 @@ export function MortuaryModule({
         'Tanggal',
         'Nama Pasien',
         'No. RM',
-        'Tempat, Tanggal Lahir',
+        'Tempat Lahir',
+        'Tanggal Lahir',
         'Dari Ruangan',
         'Keterangan Ruangan',
         'Waktu Meninggal',
-        'Jam Turun',
+        'Jam Turun Ke Ruang Mortuary',
         'Pelayanan Ambulance',
         'Keterangan Ambulance Luar',
         'Alamat Pengantaran',
@@ -870,11 +871,12 @@ export function MortuaryModule({
         Tanggal: r.recordDate,
         'Nama Pasien': r.details?.patientName || '-',
         'No. RM': r.details?.noRm || r.referenceNumber,
-        'Tempat, Tanggal Lahir': [r.details?.birthPlace, r.details?.birthDate].filter(Boolean).join(', ') || '-',
+        'Tempat Lahir': r.details?.birthPlace || '-',
+        'Tanggal Lahir': r.details?.birthDate || '-',
         'Dari Ruangan': r.details?.fromRoom || r.unit,
         'Keterangan Ruangan': r.details?.roomNote || '-',
         'Waktu Meninggal': r.details?.deathTime || '-',
-        'Jam Turun': r.details?.downTime || r.recordTime,
+        'Jam Turun Ke Ruang Mortuary': r.details?.downTime || r.recordTime,
         'Pelayanan Ambulance': r.details?.ambulanceService || '-',
         'Keterangan Ambulance Luar': r.details?.ambulanceNote || '-',
         'Alamat Pengantaran': r.details?.deliveryAddress || '-',
@@ -2153,13 +2155,14 @@ export function MortuaryModule({
                 </div>
                 <div><span className="text-slate-500">Nama Pasien:</span> <strong>{detailTarget.details?.patientName || '-'}</strong></div>
                 <div><span className="text-slate-500">No. RM:</span> <strong className="font-mono">{detailTarget.details?.noRm || detailTarget.referenceNumber}</strong></div>
-                <div><span className="text-slate-500">TTL:</span> <strong>{[detailTarget.details?.birthPlace, detailTarget.details?.birthDate].filter(Boolean).join(', ') || '-'}</strong></div>
+                <div><span className="text-slate-500">Tempat Lahir:</span> <strong>{detailTarget.details?.birthPlace || '-'}</strong></div>
+                <div><span className="text-slate-500">Tanggal Lahir:</span> <strong>{detailTarget.details?.birthDate || '-'}</strong></div>
                 <div><span className="text-slate-500">Dari Ruangan:</span> <strong>{detailTarget.details?.fromRoom || detailTarget.unit}</strong></div>
                 {detailTarget.details?.roomNote && (
                   <div><span className="text-slate-500">Keterangan (Optional):</span> <strong>{detailTarget.details.roomNote}</strong></div>
                 )}
                 <div><span className="text-slate-500">Waktu Meninggal:</span> <strong>{detailTarget.details?.deathTime || '-'}</strong></div>
-                <div><span className="text-slate-500">Jam Turun:</span> <strong>{detailTarget.details?.downTime || detailTarget.recordTime}</strong></div>
+                <div><span className="text-slate-500">Jam Turun Ke Ruang Mortuary:</span> <strong>{detailTarget.details?.downTime || detailTarget.recordTime}</strong></div>
                 <div><span className="text-slate-500">Pelayanan Ambulance:</span> <strong>{detailTarget.details?.ambulanceService || '-'}</strong></div>
                 {detailTarget.details?.ambulanceNote && (
                   <div><span className="text-slate-500">Keterangan Ambulance Luar:</span> <strong>{detailTarget.details.ambulanceNote}</strong></div>

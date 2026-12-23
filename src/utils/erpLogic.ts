@@ -663,7 +663,6 @@ export function getDefaultPermissionForRoleModule(
     'fleet',
     'fleet-usage',
     'fleet-log',
-    'fleet-manpower',
     'driver-sim',
     'vehicle-maintenance',
     'vehicle-tax',
@@ -754,7 +753,7 @@ export function syncDerivedModulePermissions(
       }),
     );
   }
-  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log', 'fleet-manpower']));
+  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log']));
 
   return Array.from(map.values());
 }
@@ -1755,7 +1754,7 @@ export function getMortuaryMissingFields(
   if (!hasText(d.birthDate)) missing.push('Tanggal Lahir');
   if (!hasText(d.fromRoom) && !hasText(fallback?.unit)) missing.push('Dari Ruangan');
   if (!hasText(d.deathTime)) missing.push('Waktu Meninggal');
-  if (!hasText(d.downTime)) missing.push('Jam Turun');
+  if (!hasText(d.downTime)) missing.push('Jam Turun Ke Ruang Mortuary');
   if (!hasText(d.ambulanceService)) {
     missing.push('Pelayanan Ambulance');
   } else if (d.ambulanceService === 'Ambulance Luar' && !hasText(d.ambulanceNote)) {
