@@ -1410,36 +1410,6 @@ export function FleetManagementModule({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl glass-sunken text-[11px] font-semibold">
-                    <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                      <span className={`w-2.5 h-2.5 rounded-sm ${cardTab === 'RFID' ? 'bg-[#16803C]' : 'bg-[#1D63B8]'}`} />
-                      Kartu {cardTab}
-                    </span>
-                  </div>
-
-                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl glass-sunken">
-                    {(
-                      ['Perkendaraan', 'Perhari', 'Perminggu', 'Perbulan', 'Pertahun'] as const
-                    ).map((mode) => {
-                      const active = costPeriodMode === mode;
-                      return (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => setCostPeriodMode(mode)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                            active
-                              ? 'bg-gradient-to-r from-[#0D3B7A] to-[#1D63B8] text-white shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
-                          }`}
-                        >
-                          {mode}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
 
               {costChartData.length === 0 ? (
