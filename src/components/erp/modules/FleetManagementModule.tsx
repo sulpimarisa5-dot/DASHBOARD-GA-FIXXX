@@ -602,8 +602,12 @@ export function FleetManagementModule({
         notes: cNotes.trim(),
         evidencePhotos: cEvidencePhotos,
       });
-      setCardModalOpen(false);
+      // Auto sync: riwayat langsung diperbarui tanpa refresh, dan
+      // filter kendaraan dikembalikan ke Semua Kendaraan agar catatan
+      // yang baru diinput langsung terlihat di kotak riwayat.
+      setCardVehicleFilter('ALL');
       await load();
+      setCardModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan rekap pemakaian kartu.');
@@ -707,8 +711,9 @@ export function FleetManagementModule({
         notes: tNotes.trim(),
         evidencePhotos: tEvidencePhotos,
       });
-      setTopUpModalOpen(false);
+      setCardVehicleFilter('ALL');
       await load();
+      setTopUpModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan top up kartu.');
