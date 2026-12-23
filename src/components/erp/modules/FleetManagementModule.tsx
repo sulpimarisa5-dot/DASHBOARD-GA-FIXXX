@@ -211,6 +211,8 @@ export function FleetManagementModule({
   const [cPortal, setCPortal] = useState('');
   const [cNotes, setCNotes] = useState('');
   const [cKeterangan, setCKeterangan] = useState('');
+  const [usageSaveAttempted, setUsageSaveAttempted] = useState(false);
+  const [topUpSaveAttempted, setTopUpSaveAttempted] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [cEvidencePhotos, setCEvidencePhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   // Modal Catat Pengisian Kartu (RFID / Elektronik)
@@ -521,6 +523,46 @@ export function FleetManagementModule({
     }
   };
 
+  const getMissingUsageFields = (): string[] => {
+    const missing: string[] = [];
+    if (!cVehicleId) missing.push('Kendaraan');
+    if (!cCardNumber.trim()) missing.push('Nomor Kartu');
+    if (!cDriver.trim()) missing.push('Driver');
+    if (!cUser.trim()) missing.push('User');
+    if (!cDate) missing.push('Tanggal');
+    if (!cPortal.trim()) missing.push('Portal');
+    if (!cPurpose) missing.push('Keperluan / Tujuan');
+    if (cardTab === 'RFID') {
+      if (!cKeterangan.trim()) missing.push('Keterangan');
+      if (!cFuelType) missing.push('Jenis BBM');
+      if (!((Number(String(cFuelLiters).replace(',', '.')) || 0) > 0)) missing.push('BBM (L)');
+      if (!((Number(cFuelCost) || 0) > 0)) missing.push('BBM (Rp)');
+    } else if (
+      cTollEntries.length === 0 ||
+      cTollEntries.some((x) => !x.kind || !x.location.trim() || !((Number(x.amount) || 0) > 0))
+    ) {
+      missing.push('Lokasi Gerbang Tol/Parkir dan Terpakai (Rp)');
+    }
+    if (!cNotes.trim()) missing.push('Catatan/Bukti Dokumentasi');
+    if (cEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
+    return missing;
+  };
+  const getMissingTopUpFields = (): string[] => {
+    const missing: string[] = [];
+    if (cardTab === 'Elektronik') {
+      if (!tVehicleId) missing.push('Kendaraan');
+      if (!tCardNumber.trim()) missing.push('Nomor Kartu');
+    }
+    if (!tDate) missing.push('Tanggal');
+    if (!((Number(tTopUpAmount) || 0) > 0)) missing.push('Nominal Top Up');
+    if (!tNotes.trim()) missing.push('Keterangan');
+    if (tEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
+    return missing;
+  };
+  // Kolom belum lengkap berwarna merah setelah klik Simpan.
+  const invalidFormClass =
+    '[&_input:placeholder-shown]:!border-rose-500 [&_input:placeholder-shown]:ring-2 [&_input:placeholder-shown]:ring-rose-300 [&_textarea:placeholder-shown]:!border-rose-500 [&_textarea:placeholder-shown]:ring-2 [&_textarea:placeholder-shown]:ring-rose-300 [&_select:invalid]:!border-rose-500 [&_select:invalid]:ring-2 [&_select:invalid]:ring-rose-300';
+
   const handleSaveCardUsage = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -528,27 +570,9 @@ export function FleetManagementModule({
       setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
       return;
     }
-    // Semua kolom pemakaian wajib terisi; jika belum, belum bisa tersimpan.
-    const missingUsage: string[] = [];
-    if (!cVehicleId) missingUsage.push('Kendaraan');
-    if (!cCardNumber.trim()) missingUsage.push('Nomor Kartu');
-    if (!cDriver.trim()) missingUsage.push('Driver');
-    if (!cUser.trim()) missingUsage.push('User');
-    if (!cDate) missingUsage.push('Tanggal');
-    if (!cPortal.trim()) missingUsage.push('Portal');
-    if (!cPurpose) missingUsage.push('Keperluan / Tujuan');
-    if (cardTab === 'RFID') {
-      if (!cKeterangan.trim()) missingUsage.push('Keterangan');
-      if (!cFuelType) missingUsage.push('Jenis BBM');
-      if (!((Number(String(cFuelLiters).replace(',', '.')) || 0) > 0)) missingUsage.push('BBM (L)');
-      if (!((Number(cFuelCost) || 0) > 0)) missingUsage.push('BBM (Rp)');
-    } else {
-      if (cTollEntries.length === 0 || cTollEntries.some((x) => !x.kind || !x.location.trim() || !((Number(x.amount) || 0) > 0))) {
-        missingUsage.push('Lokasi Gerbang Tol/Parkir dan Terpakai (Rp)');
-      }
-    }
-    if (!cNotes.trim()) missingUsage.push('Catatan/Bukti Dokumentasi');
+    const missingUsage = getMissingUsageFields();
     if (missingUsage.length > 0) {
+      setUsageSaveAttempted(true);
       setError(`Semua kolom wajib terisi. Belum terisi: ${missingUsage.join(', ')}.`);
       return;
     }
@@ -699,16 +723,9 @@ export function FleetManagementModule({
     e.preventDefault();
     setError(null);
     const topUpNum = Number(tTopUpAmount) || 0;
-    // Semua kolom top up wajib terisi; jika belum, belum bisa tersimpan.
-    const missingTopUp: string[] = [];
-    if (cardTab === 'Elektronik') {
-      if (!tVehicleId) missingTopUp.push('Kendaraan');
-      if (!tCardNumber.trim()) missingTopUp.push('Nomor Kartu');
-    }
-    if (!tDate) missingTopUp.push('Tanggal');
-    if (topUpNum <= 0) missingTopUp.push('Nominal Top Up');
-    if (!tNotes.trim()) missingTopUp.push('Keterangan');
+    const missingTopUp = getMissingTopUpFields();
     if (missingTopUp.length > 0) {
+      setTopUpSaveAttempted(true);
       setError(`Semua kolom wajib terisi. Belum terisi: ${missingTopUp.join(', ')}.`);
       return;
     }
@@ -1533,7 +1550,7 @@ export function FleetManagementModule({
         >
           <form
             onSubmit={handleSaveTopUp}
-            className="w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+            className={`w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto ${topUpSaveAttempted ? invalidFormClass : ''}`}
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
@@ -1707,7 +1724,8 @@ export function FleetManagementModule({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm"
+                disabled={topUpSaveAttempted && getMissingTopUpFields().length > 0}
+                className="px-4 py-2 rounded-xl bg-[#00A859] hover:bg-[#008A49] text-white text-xs font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Simpan Top Up
               </button>
@@ -1725,7 +1743,7 @@ export function FleetManagementModule({
         >
           <form
             onSubmit={handleSaveCardUsage}
-            className="w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto"
+            className={`w-full max-w-xl rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 space-y-3.5 my-auto ${usageSaveAttempted ? invalidFormClass : ''}`}
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
@@ -2198,7 +2216,7 @@ export function FleetManagementModule({
               </button>
               <button
                 type="submit"
-                disabled={cEvidencePhotos.length === 0}
+                disabled={usageSaveAttempted && getMissingUsageFields().length > 0}
                 title={
                   cEvidencePhotos.length === 0
                     ? 'Ambil foto dari kamera terlebih dahulu (wajib) sebelum menyimpan'
