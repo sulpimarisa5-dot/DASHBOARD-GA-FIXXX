@@ -441,8 +441,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               placeholder="Masukkan tujuan perjalanan"
               className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
             />
-  
-
+          </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
               User
