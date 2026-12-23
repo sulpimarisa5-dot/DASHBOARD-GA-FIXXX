@@ -472,9 +472,8 @@ export function VehicleMaintenanceModule({
     setRealizationPhotos(w.realization?.photos ? { ...w.realization.photos } : {});
     setRealizationOfficerName(w.realization?.officerName ?? '');
     setRealizationOfficerSignature(w.realization?.officerSignatureData ?? '');
-    setRealizationNotes(
-      w.realization?.notes ?? (w.notes || '').replace(/^\[(M1|M2|M3|M4|R)\]\s*/i, ''),
-    );
+    // Kolom Keterangan kosong saat pengisian baru (tidak mengambil catatan jadwal).
+    setRealizationNotes(w.realization?.notes ?? '');
     setWashCameraSlotKey(null);
     setCompressingSlotKey(null);
     setRealizationPhotoPreview(null);
@@ -526,7 +525,7 @@ export function VehicleMaintenanceModule({
 
   const handleSaveWashRealization = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWashRealization) return;
+    if (!activeWashRealization || activeWashRealization.realization) return;
     setError(null);
     if (!realizationDriverName.trim()) {
       setError('Nama Driver wajib diisi.');
@@ -2658,6 +2657,7 @@ export function VehicleMaintenanceModule({
                 <input
                   type="text"
                   required
+                  disabled={Boolean(activeWashRealization.realization)}
                   value={realizationDriverName}
                   onChange={(e) => setRealizationDriverName(e.target.value)}
                   placeholder="Masukkan nama driver"
@@ -2673,9 +2673,10 @@ export function VehicleMaintenanceModule({
               </label>
               <textarea
                 rows={2}
+                disabled={Boolean(activeWashRealization.realization)}
                 value={realizationNotes}
                 onChange={(e) => setRealizationNotes(e.target.value)}
-                placeholder="Keterangan realisasi pembersihan..."
+                placeholder=""
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
               />
             </div>
@@ -2712,6 +2713,7 @@ export function VehicleMaintenanceModule({
                           }
                           className="w-full h-full object-cover cursor-pointer"
                         />
+                        {!Boolean(activeWashRealization.realization) && (
                         <button
                           type="button"
                           onClick={() =>
@@ -2726,9 +2728,11 @@ export function VehicleMaintenanceModule({
                         >
                           <X className="w-3 h-3" />
                         </button>
+                        )}
                       </div>
                     )}
 
+                    {!Boolean(activeWashRealization.realization) && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -2743,6 +2747,7 @@ export function VehicleMaintenanceModule({
                         Auto-compress aktif
                       </span>
                     </div>
+                    )}
                   </div>
                 );
               };
@@ -2769,6 +2774,7 @@ export function VehicleMaintenanceModule({
                         <input
                           type="text"
                           required
+                          disabled={Boolean(activeWashRealization.realization)}
                           value={realizationOfficerName}
                           onChange={(e) => setRealizationOfficerName(e.target.value)}
                           placeholder="Masukkan nama petugas pemeriksa"
@@ -2777,6 +2783,7 @@ export function VehicleMaintenanceModule({
                       </div>
                       <SignaturePad
                         label="Paraf Digital Petugas"
+                        disabled={Boolean(activeWashRealization.realization)}
                         value={realizationOfficerSignature}
                         onChange={setRealizationOfficerSignature}
                         height={112}
@@ -2806,6 +2813,7 @@ export function VehicleMaintenanceModule({
                         <input
                           type="text"
                           required
+                          disabled={Boolean(activeWashRealization.realization)}
                           value={realizationOfficerName}
                           onChange={(e) => setRealizationOfficerName(e.target.value)}
                           placeholder="Masukkan nama petugas pemeriksa"
@@ -2814,6 +2822,7 @@ export function VehicleMaintenanceModule({
                       </div>
                       <SignaturePad
                         label="Paraf Digital Petugas"
+                        disabled={Boolean(activeWashRealization.realization)}
                         value={realizationOfficerSignature}
                         onChange={setRealizationOfficerSignature}
                         height={112}
@@ -2838,8 +2847,9 @@ export function VehicleMaintenanceModule({
                   onClick={() => setActiveWashRealization(null)}
                   className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                 >
-                  Batal
+                  {Boolean(activeWashRealization.realization) ? 'Tutup' : 'Batal'}
                 </button>
+                {!Boolean(activeWashRealization.realization) && (
                 <button
                   type="submit"
                   disabled={savingRealization || Boolean(compressingSlotKey)}
@@ -2847,6 +2857,7 @@ export function VehicleMaintenanceModule({
                 >
                   {savingRealization ? 'Menyimpan...' : 'Simpan Pembersihan'}
                 </button>
+                )}
               </div>
             </div>
           </form>

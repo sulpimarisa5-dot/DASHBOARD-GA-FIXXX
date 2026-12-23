@@ -85,6 +85,7 @@ const PRESET_VEHICLE_CARDS: PresetVehicleCard[] = [
   { plateNumber: 'B 4368 SPT', electronicCard: '0145014700010512', rfidCard: 'D2D96502', vehicleName: 'HONDA BEAT' },
   { plateNumber: 'B 1792 SIX', electronicCard: '0145014700028233', rfidCard: 'D2D08F82', vehicleName: 'AMBULANCE LUXIO' },
   { plateNumber: 'B 1794 SIX', electronicCard: '0145014700035519', rfidCard: 'D2D5C212', vehicleName: 'AMBULANCE HIACE' },
+  { plateNumber: 'Kurir', electronicCard: '0145014700035501', rfidCard: '', vehicleName: 'Kurir' },
 ];
 
 const PURPOSE_OPTIONS: Record<'Mobil' | 'Ambulance' | 'Motor', string[]> = {
@@ -204,6 +205,7 @@ export function FleetManagementModule({
   ]);
   const [cPurpose, setCPurpose] = useState('');
   const [cPurposeNote, setCPurposeNote] = useState('');
+  const [cTujuan, setCTujuan] = useState('');
   const [cFuelLiters, setCFuelLiters] = useState('0');
   const [cFuelCost, setCFuelCost] = useState('0');
   const [cFuelType, setCFuelType] = useState<string>(RFID_FUEL_TYPE_OPTIONS[0]);
@@ -399,6 +401,7 @@ export function FleetManagementModule({
     setCLocation('');
     setCTollEntries([{ location: '', amount: '' }]);
     setCPurpose('');
+    setCTujuan('');
     setCPurposeNote('');
     setCFuelLiters('');
     setCFuelCost('0');
@@ -532,7 +535,8 @@ export function FleetManagementModule({
     if (!cUser.trim()) missing.push('User');
     if (!cDate) missing.push('Tanggal');
     if (!cPortal.trim()) missing.push('Portal');
-    if (!cPurpose) missing.push('Keperluan / Tujuan');
+    if (!cPurpose) missing.push('Keperluan');
+    if (!cTujuan.trim()) missing.push('Tujuan');
     if (cardTab === 'RFID') {
       if (!cKeterangan.trim()) missing.push('Keterangan');
       if (!cFuelType) missing.push('Jenis BBM');
@@ -573,7 +577,7 @@ export function FleetManagementModule({
       return;
     }
     if (cPurpose === 'Lainnya' && !cPurposeNote.trim()) {
-      setError('Keterangan Keperluan / Tujuan Lainnya wajib diisi.');
+      setError('Keterangan Keperluan Lainnya wajib diisi.');
       return;
     }
     if (cardTab === 'RFID' && (Number(cFuelCost) || 0) > (Number(cInitialBalance) || 0)) {
@@ -629,7 +633,7 @@ export function FleetManagementModule({
         usageDate: cDate,
         location: locationString,
         locations: cleanLocations,
-        purpose: cPurpose === 'Lainnya' ? `Lainnya: ${cPurposeNote.trim()}` : cPurpose,
+        purpose: `${cPurpose === 'Lainnya' ? `Lainnya: ${cPurposeNote.trim()}` : cPurpose} — Tujuan: ${cTujuan.trim()}`,
         fuelLiters:
           cardTab === 'RFID'
             ? Math.max(0, Number(cFuelLiters.trim().replace(',', '.')) || 0)
@@ -937,34 +941,49 @@ export function FleetManagementModule({
   const purposeOptions =
     PURPOSE_OPTIONS[vehicleCategoryOf(selectedVehicleOption?.displayName ?? '')];
   const purposeField = (
-    <div>
-      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-        Keperluan / Tujuan
-      </label>
-      <select
-        required
-        value={cPurpose}
-        onChange={(e) => setCPurpose(e.target.value)}
-        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#0D3B7A] dark:text-slate-100"
-      >
-        <option value="">Pilih Keperluan / Tujuan</option>
-        {purposeOptions.map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
-      {cPurpose === 'Lainnya' && (
+    <>
+      <div>
+        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+          Keperluan
+        </label>
+        <select
+          required
+          value={cPurpose}
+          onChange={(e) => setCPurpose(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#0D3B7A] dark:text-slate-100"
+        >
+          <option value="">Pilih Keperluan</option>
+          {purposeOptions.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+        {cPurpose === 'Lainnya' && (
+          <input
+            type="text"
+            required
+            value={cPurposeNote}
+            onChange={(e) => setCPurposeNote(e.target.value)}
+            placeholder="Keterangan (wajib diisi)"
+            className="mt-2 w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          />
+        )}
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+          Tujuan
+        </label>
         <input
           type="text"
           required
-          value={cPurposeNote}
-          onChange={(e) => setCPurposeNote(e.target.value)}
-          placeholder="Keterangan (wajib diisi)"
-          className="mt-2 w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          value={cTujuan}
+          onChange={(e) => setCTujuan(e.target.value)}
+          placeholder=""
+          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
         />
-      )}
-    </div>
+      </div>
+    </>
   );
 
   return (
@@ -1112,7 +1131,7 @@ export function FleetManagementModule({
               <option value="ALL">Semua Kendaraan</option>
               {cardVehicleOptions.map((opt) => (
                 <option key={opt.id} value={opt.plateNumber}>
-                  {opt.plateNumber} — {opt.displayName}
+                  {opt.plateNumber === opt.displayName ? opt.plateNumber : `${opt.plateNumber} — ${opt.displayName}`}
                 </option>
               ))}
             </select>
@@ -1561,7 +1580,7 @@ export function FleetManagementModule({
                 >
                   {cardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.plateNumber} — {v.displayName}
+                      {v.plateNumber === v.displayName ? v.plateNumber : `${v.plateNumber} — ${v.displayName}`}
                     </option>
                   ))}
                 </select>
@@ -1754,7 +1773,7 @@ export function FleetManagementModule({
                 >
                   {cardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.plateNumber} — {v.displayName}
+                      {v.plateNumber === v.displayName ? v.plateNumber : `${v.plateNumber} — ${v.displayName}`}
                     </option>
                   ))}
                 </select>
@@ -1853,7 +1872,7 @@ export function FleetManagementModule({
 
             {cardTab === 'RFID' ? (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {purposeField}
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -1976,8 +1995,8 @@ export function FleetManagementModule({
               </>
             ) : (
               <>
-                {/* Kartu Elektronik: Keperluan / Tujuan (Kiri) & Saldo Awal (Rp) (Kanan) di atas Lokasi Gerbang Tol / Parkir */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Kartu Elektronik: Keperluan, Tujuan & Saldo Awal (Rp) di atas Lokasi Gerbang Tol / Parkir */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {purposeField}
                   <div>
                     <div className="flex items-center justify-between mb-1">
