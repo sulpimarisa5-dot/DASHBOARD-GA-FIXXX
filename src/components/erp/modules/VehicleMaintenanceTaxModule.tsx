@@ -978,10 +978,17 @@ export function VehicleMaintenanceModule({
       })
       .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
   })();
+  // Highlight Terlewat & Selesai: total akumulasi dalam 1 bulan berjalan.
+  const inCurrentMonth = (w: (typeof washRecords)[number]) => {
+    const d = (w.washDate || '').slice(0, 10);
+    return d >= currentMonthStartIso && d <= currentMonthEndIso;
+  };
   const washNonCompliantCount = washRecords.filter(
-    (w) => getWashStatusLabel(w) === 'Terlewat',
+    (w) => inCurrentMonth(w) && getWashStatusLabel(w) === 'Terlewat',
   ).length;
-  const washDoneCount = washRecords.filter((w) => getWashStatusLabel(w) === 'Selesai').length;
+  const washDoneCount = washRecords.filter(
+    (w) => inCurrentMonth(w) && getWashStatusLabel(w) === 'Selesai',
+  ).length;
   const currentWeekRange = getCurrentWeekRangeIso();
   const washWeeklyTotalCount = washRecords.filter((w) => {
     const d = (w.washDate || '').slice(0, 10);
