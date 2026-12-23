@@ -875,8 +875,8 @@ export function FleetManagementModule({
       let label = '';
       let fullLabel = '';
 
-      // Diagram perkendaraan: teks sumbu diganti nomor plat kendaraan.
-      if (true) {
+      // Diagram perkendaraan (teks sumbu nomor plat) atau per periode.
+      if (costPeriodMode === 'Perkendaraan') {
         sortKey = r.plateNumber || r.vehicleName || r.vehicleId;
         label = r.plateNumber || '-';
         fullLabel = `${r.plateNumber} — ${r.vehicleName}`;
@@ -923,7 +923,7 @@ export function FleetManagementModule({
     }
 
     const list = Array.from(map.values());
-    if (true) {
+    if (costPeriodMode === 'Perkendaraan') {
       list.sort((a, b) => b.elektronik + b.rfid - (a.elektronik + a.rfid));
     } else {
       list.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
@@ -1445,7 +1445,41 @@ export function FleetManagementModule({
                     </span>
                   </p>
                 </div>
-
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['Perkendaraan', 'Perhari', 'Perminggu', 'Perbulan', 'Pertahun'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setCostPeriodMode(mode)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold border cursor-pointer transition ${
+                        costPeriodMode === mode
+                          ? 'bg-[#0D3B7A] text-white border-[#0D3B7A]'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-[#1D63B8]'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { exportAnalyticsChartPdf } = await import('../../../utils/analyticsChartPdf');
+                      exportAnalyticsChartPdf({
+                        title: `Analitik Penggunaan Kendaraan — Pemakaian Kartu ${cardTab}`,
+                        subtitle: `Akumulasi pemakaian (Rp) berdasarkan tampilan ${costPeriodMode}`,
+                        items: costChartData.map((d) => ({
+                          label: d.label,
+                          value: cardTab === 'RFID' ? d.rfid : d.elektronik,
+                        })),
+                        fileName: `Analitik-Penggunaan-Kendaraan-Kartu-${cardTab}-${costPeriodMode}.pdf`,
+                        color: cardTab === 'RFID' ? [34, 197, 94] : [37, 99, 235],
+                      });
+                    }}
+                    className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#00A859] hover:bg-[#008F4C] text-white cursor-pointer"
+                  >
+                    Export to PDF
+                  </button>
+                </div>
               </div>
 
               {costChartData.length === 0 ? (
