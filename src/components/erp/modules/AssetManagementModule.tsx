@@ -63,13 +63,6 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-function formatDateDdMmYy(iso?: string): string {
-  if (!iso) return '-';
-  const parts = iso.slice(0, 10).split('-');
-  if (parts.length !== 3) return iso;
-  return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
-}
-
 interface SerahTerimaParty {
   name: string;
   nik: string;
@@ -124,13 +117,13 @@ export function AssetManagementModule({
   const [transfers, setTransfers] = useState<AssetTransferRecord[]>([]);
   const [maintenance, setMaintenance] = useState<AssetMaintenanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'all' | 'active' | 'nonactive' | 'transfers' | 'maintenance'>('all');
+  const [tab, setTab] = useState<'active' | 'transfers' | 'maintenance' | 'nonactive'>('active');
 
   const [search, setSearch] = useState('');
-  const [catFilter, setCatFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [exportDateFrom, setExportDateFrom] = useState('');
-  const [exportDateTo, setExportDateTo] = useState('');
+  const [floorFilter, setFloorFilter] = useState('ALL');
+  const [unitFilter, setUnitFilter] = useState('ALL');
+  const [wrenchChoiceTarget, setWrenchChoiceTarget] = useState<AssetRecord | null>(null);
+  const [pemusnahanTarget, setPemusnahanTarget] = useState<AssetRecord | null>(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
@@ -198,14 +191,41 @@ export function AssetManagementModule({
   const canEdit = hasModulePermission(roleCode, permissions, 'assets', 'edit');
   const canDelete = hasModulePermission(roleCode, permissions, 'assets', 'delete');
 
-  const brandOptions = useMemo(() => {
+  const unitOptions = useMemo(() => {
     const set = new Set<string>();
     for (const a of assets) {
-      const m = (a.categoryName || '').trim();
-      if (m) set.add(m);
+      const u = (a.departmentName || '').trim();
+      if (u) set.add(u);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [assets]);
+
+  const renderFloorUnitDropdowns = () => (
+    <>
+      <select
+        aria-label="Dropdown Lantai"
+        value={floorFilter}
+        onChange={(e) => { setFloorFilter(e.target.value); setPage(1); }}
+        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+      >
+        <option value="ALL">Semua Lantai</option>
+        {ASSET_FLOOR_LOCATIONS.map((floor) => (
+          <option key={floor} value={floor}>{floor}</option>
+        ))}
+      </select>
+      <select
+        aria-label="Dropdown Unit"
+        value={unitFilter}
+        onChange={(e) => { setUnitFilter(e.target.value); setPage(1); }}
+        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+      >
+        <option value="ALL">Semua Unit</option>
+        {unitOptions.map((u) => (
+          <option key={u} value={u}>{u}</option>
+        ))}
+      </select>
+    </>
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -225,35 +245,10 @@ export function AssetManagementModule({
     load();
   }, [load]);
 
-  const currentMonthIso = getTodayIso().slice(0, 7);
-
-  const transfersThisMonthCount = useMemo(
-    () => transfers.filter((t) => (t.transferDate || '').slice(0, 7) === currentMonthIso).length,
-    [transfers, currentMonthIso],
-  );
-
-  const maintenanceThisMonthCount = useMemo(
-    () => maintenance.filter((m) => (m.maintenanceDate || '').slice(0, 7) === currentMonthIso).length,
-    [maintenance, currentMonthIso],
-  );
-
-  const inDateRange = useCallback(
-    (isoDate?: string) => {
-      if (!exportDateFrom && !exportDateTo) return true;
-      const d = (isoDate || '').slice(0, 10);
-      if (!d) return false;
-      if (exportDateFrom && d < exportDateFrom) return false;
-      if (exportDateTo && d > exportDateTo) return false;
-      return true;
-    },
-    [exportDateFrom, exportDateTo],
-  );
-
   const filtered = useMemo(() => {
     return assets.filter((a) => {
       if (tab === 'active' && a.status === 'Dihapuskan') return false;
       if (tab === 'nonactive' && a.status !== 'Dihapuskan') return false;
-      if (!inDateRange(a.purchaseDate)) return false;
       const q = search.trim().toLowerCase();
       if (
         q &&
@@ -267,55 +262,11 @@ export function AssetManagementModule({
       ) {
         return false;
       }
-      if (catFilter !== 'ALL' && (a.categoryName || '').trim() !== catFilter) return false;
-      if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
+      if (floorFilter !== 'ALL' && a.locationName !== floorFilter) return false;
+      if (unitFilter !== 'ALL' && (a.departmentName || '').trim() !== unitFilter) return false;
       return true;
     });
-  }, [assets, search, catFilter, statusFilter, tab, inDateRange]);
-
-  const filteredTransfers = useMemo(
-    () => transfers.filter((t) => inDateRange(t.transferDate)),
-    [transfers, inDateRange],
-  );
-
-  const filteredMaintenance = useMemo(
-    () => maintenance.filter((m) => inDateRange(m.maintenanceDate)),
-    [maintenance, inDateRange],
-  );
-
-  const isCreateFormComplete = useMemo(
-    () =>
-      Boolean(
-        name.trim() &&
-          assetCode.trim() &&
-          brand.trim() &&
-          assetType.trim() &&
-          specification.trim() &&
-          supplier.trim() &&
-          parseRupiahInput(purchaseValue) > 0 &&
-          locationName.trim() &&
-          departmentName.trim() &&
-          locationNote.trim() &&
-          (condition === 'Baik' || condition === 'Rusak') &&
-          responsiblePerson.trim() &&
-          assetPhotos.length > 0,
-      ),
-    [
-      name,
-      assetCode,
-      brand,
-      assetType,
-      specification,
-      supplier,
-      purchaseValue,
-      locationName,
-      departmentName,
-      locationNote,
-      condition,
-      responsiblePerson,
-      assetPhotos.length,
-    ],
-  );
+  }, [assets, search, floorFilter, unitFilter, tab]);
 
   const pageSize = 8;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -382,10 +333,6 @@ export function AssetManagementModule({
   const handleCreateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!isCreateFormComplete) {
-      setError('Seluruh kolom Registrasi Aset termasuk minimal 1 foto wajib diisi sebelum menyimpan.');
-      return;
-    }
     try {
       await erpApi.createAsset(token, {
         assetCode: assetCode.trim(),
@@ -642,7 +589,7 @@ export function AssetManagementModule({
     'Petugas',
     'Catatan',
   ];
-  const transferExportRows = filteredTransfers.map((t) => ({
+  const transferExportRows = transfers.map((t) => ({
     Tanggal: t.transferDate,
     'Kode Aset': t.assetCode,
     'Nama Aset': t.assetName,
@@ -661,7 +608,7 @@ export function AssetManagementModule({
     'Status',
     'Catatan',
   ];
-  const maintenanceExportRows = filteredMaintenance.map((m) => ({
+  const maintenanceExportRows = maintenance.map((m) => ({
     Tanggal: m.maintenanceDate,
     'Kode Aset': m.assetCode,
     'Nama Aset': m.assetName,
@@ -672,93 +619,36 @@ export function AssetManagementModule({
     Catatan: m.notes || '-',
   }));
 
-  const exportPeriodLabel =
-    exportDateFrom || exportDateTo
-      ? `${exportDateFrom ? formatDateDdMmYy(exportDateFrom) : 'Awal'} - ${exportDateTo ? formatDateDdMmYy(exportDateTo) : 'Sekarang'}`
-      : 'Semua Periode';
-
-  const exportFileSuffix =
-    exportDateFrom || exportDateTo
-      ? `-${exportDateFrom || 'awal'}_sd_${exportDateTo || 'sekarang'}`
-      : '';
-
   const renderExportButtons = (
     filenameBase: string,
     title: string,
     columns: string[],
     rows: Array<Record<string, string | number>>,
+    excelOnly = false,
   ) => (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="glass-sunken rounded-lg inline-flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900">
-        <input
-          type="date"
-          aria-label="Tanggal mulai filter & export (dd/mm/yy)"
-          value={exportDateFrom}
-          onChange={(e) => {
-            setExportDateFrom(e.target.value);
-            setPage(1);
-          }}
-          className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
-        />
-        <span className="text-[11px] font-bold text-slate-400">-</span>
-        <input
-          type="date"
-          aria-label="Tanggal akhir filter & export (dd/mm/yy)"
-          value={exportDateTo}
-          onChange={(e) => {
-            setExportDateTo(e.target.value);
-            setPage(1);
-          }}
-          className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
-        />
-        {(exportDateFrom || exportDateTo) && (
-          <button
-            type="button"
-            onClick={() => {
-              setExportDateFrom('');
-              setExportDateTo('');
-              setPage(1);
-            }}
-            title="Reset rentang tanggal"
-            aria-label="Reset rentang tanggal"
-            className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        )}
-      </div>
+    <div className="flex items-center gap-2">
       <button
         type="button"
         onClick={() =>
-          exportRowsToExcel(
-            `${filenameBase}${exportFileSuffix}`,
-            title,
-            columns,
-            rows,
-            { generatedBy: userName, periodLabel: exportPeriodLabel },
-          )
+          exportRowsToExcel(filenameBase, title, columns, rows, { generatedBy: userName })
         }
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
       >
         <Download className="w-3.5 h-3.5" />
         Export Excel
       </button>
+      {!excelOnly && (
       <button
         type="button"
         onClick={() =>
-          exportRowsToPdf(
-            `${filenameBase}${exportFileSuffix}`,
-            title,
-            columns,
-            rows,
-            { generatedBy: userName, subtitle: `Periode: ${exportPeriodLabel}` },
-          )
+          exportRowsToPdf(filenameBase, title, columns, rows, { generatedBy: userName })
         }
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
       >
         <Download className="w-3.5 h-3.5" />
         Export PDF
       </button>
+      )}
     </div>
   );
 
@@ -782,21 +672,37 @@ export function AssetManagementModule({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              exportRowsToExcel(
+                'Daftar-Aset-GA',
+                'Laporan Inventaris Aset Divisi GA',
+                assetExportColumns,
+                assetExportRows(filtered),
+                { generatedBy: userName },
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Excel
+          </button>
           {canCreate && (
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
-              Registrasi Aset
+              Tambah Aset
             </button>
           )}
           {canCreate && (
             <button
               type="button"
               onClick={openMutasiModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
               Tambah Mutasi Aset
@@ -811,43 +717,36 @@ export function AssetManagementModule({
         </div>
       )}
 
-      {/* Highlight: klik untuk menampilkan daftar / riwayat keseluruhan */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+      {/* Highlight: klik untuk menampilkan daftar / riwayatnya */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          {
-            id: 'all' as const,
-            label: 'Total Seluruh Aset',
-            value: assets.length,
-            sub: 'Klik untuk seluruh aset',
-            color: 'text-[#0B2C5F] dark:text-white',
-          },
           {
             id: 'active' as const,
             label: 'Total Aset Aktif',
             value: assets.filter((a) => a.status !== 'Dihapuskan').length,
-            sub: 'Klik untuk aset aktif',
+            sub: `Dari ${assets.length} total aset terdaftar`,
             color: 'text-[#0077B6] dark:text-sky-400',
           },
           {
-            id: 'nonactive' as const,
-            label: 'Total Aset Nonaktif',
-            value: assets.filter((a) => a.status === 'Dihapuskan').length,
-            sub: 'Klik untuk aset nonaktif',
-            color: 'text-rose-600 dark:text-rose-400',
-          },
-          {
             id: 'transfers' as const,
-            label: 'Riwayat Mutasi',
-            value: transfersThisMonthCount,
-            sub: 'Akumulasi 1 bulan · klik riwayat',
+            label: 'Riwayat Mutasi Aset',
+            value: transfers.length,
+            sub: 'Klik untuk melihat riwayat mutasi',
             color: 'text-emerald-600 dark:text-emerald-400',
           },
           {
             id: 'maintenance' as const,
             label: 'Riwayat Pemeliharaan Aset',
-            value: maintenanceThisMonthCount,
-            sub: 'Akumulasi 1 bulan · klik riwayat',
+            value: maintenance.length,
+            sub: 'Klik untuk melihat riwayat pemeliharaan',
             color: 'text-amber-600 dark:text-amber-400',
+          },
+          {
+            id: 'nonactive' as const,
+            label: 'Total Aset Non Aktif',
+            value: assets.filter((a) => a.status === 'Dihapuskan').length,
+            sub: 'Klik untuk melihat aset non aktif',
+            color: 'text-rose-600 dark:text-rose-400',
           },
         ].map((h) => (
           <button
@@ -871,31 +770,24 @@ export function AssetManagementModule({
         ))}
       </div>
 
-      {(tab === 'all' || tab === 'active' || tab === 'nonactive') && (
+      {(tab === 'active' || tab === 'nonactive') && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              {tab === 'all'
-                ? 'Daftar Seluruh Aset'
-                : tab === 'active'
-                  ? 'Daftar Aset Aktif'
-                  : 'Daftar Aset Nonaktif'}{' '}
-              ({filtered.length})
+              {tab === 'active' ? 'Daftar Aset Aktif' : 'Daftar Aset Non Aktif'}
             </h2>
-            {renderExportButtons(
-              tab === 'all'
-                ? 'Daftar-Seluruh-Aset-GA'
-                : tab === 'active'
-                  ? 'Daftar-Aset-Aktif-GA'
-                  : 'Daftar-Aset-Nonaktif-GA',
-              tab === 'all'
-                ? 'Daftar Seluruh Aset Divisi GA'
-                : tab === 'active'
+            <div className="flex flex-wrap items-center gap-2">
+              {renderFloorUnitDropdowns()}
+              {renderExportButtons(
+                tab === 'active' ? 'Daftar-Aset-Aktif-GA' : 'Daftar-Aset-Non-Aktif-GA',
+                tab === 'active'
                   ? 'Daftar Aset Aktif Divisi GA'
-                  : 'Daftar Aset Nonaktif Divisi GA',
-              assetExportColumns,
-              assetExportRows(filtered),
-            )}
+                  : 'Daftar Aset Non Aktif Divisi GA',
+                assetExportColumns,
+                assetExportRows(filtered),
+                true,
+              )}
+            </div>
           </div>
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
             <div className="relative flex-1 min-w-[200px]">
@@ -911,29 +803,7 @@ export function AssetManagementModule({
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
               />
             </div>
-            <select
-              aria-label="Filter merk aset"
-              value={catFilter}
-              onChange={(e) => setCatFilter(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-            >
-              <option value="ALL">Semua Merk</option>
-              {brandOptions.map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter status aset"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-            >
-              <option value="ALL">Semua Status</option>
-              <option value="Aktif">Aktif</option>
-              <option value="Pemeliharaan">Pemeliharaan</option>
-              <option value="Dipindahkan">Dipindahkan</option>
-              <option value="Dihapuskan">Dihapuskan</option>
-            </select>
+            {renderFloorUnitDropdowns()}
           </div>
 
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-hidden">
@@ -1012,8 +882,27 @@ export function AssetManagementModule({
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => setMaintTarget(a)}
-                                    title="Catat Pemeliharaan Aset"
+                                    onClick={() => {
+                                      openMutasiModal();
+                                      setSerahTerimaItem({
+                                        name: a.name,
+                                        code: a.assetCode,
+                                        merk: a.categoryName || '',
+                                        tipe: a.assetType || '',
+                                        serialNumber: '',
+                                        condition: a.condition === 'Rusak' ? 'Rusak' : 'Baik',
+                                        notes: '',
+                                      });
+                                    }}
+                                    title="Mutasi Aset"
+                                    className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  >
+                                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setWrenchChoiceTarget(a)}
+                                    title="Pemeliharaan / Pemusnahan Aset"
                                     className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                   >
                                     <Wrench className="w-3.5 h-3.5" />
@@ -1069,7 +958,7 @@ export function AssetManagementModule({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Riwayat Mutasi Aset ({filteredTransfers.length})
+              Riwayat Mutasi Aset ({transfers.length})
             </h2>
             {renderExportButtons(
               'Riwayat-Mutasi-Aset-GA',
@@ -1092,14 +981,14 @@ export function AssetManagementModule({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredTransfers.length === 0 ? (
+              {transfers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    Belum ada riwayat mutasi aset{exportDateFrom || exportDateTo ? ' pada rentang tanggal ini.' : '.'}
+                    Belum ada riwayat mutasi aset.
                   </td>
                 </tr>
               ) : (
-                filteredTransfers.map((t) => (
+                transfers.map((t) => (
                   <tr key={t.id}>
                     <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{t.transferDate}</td>
@@ -1121,7 +1010,7 @@ export function AssetManagementModule({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Riwayat Pemeliharaan Aset ({filteredMaintenance.length})
+              Riwayat Pemeliharaan Aset ({maintenance.length})
             </h2>
             {renderExportButtons(
               'Riwayat-Pemeliharaan-Aset-GA',
@@ -1145,14 +1034,14 @@ export function AssetManagementModule({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredMaintenance.length === 0 ? (
+              {maintenance.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                    Belum ada riwayat pemeliharaan aset{exportDateFrom || exportDateTo ? ' pada rentang tanggal ini.' : '.'}
+                    Belum ada riwayat pemeliharaan aset.
                   </td>
                 </tr>
               ) : (
-                filteredMaintenance.map((m) => (
+                maintenance.map((m) => (
                   <tr key={m.id}>
                     <td className="px-4 py-3 font-mono font-semibold">{m.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{m.maintenanceDate}</td>
@@ -1187,7 +1076,7 @@ export function AssetManagementModule({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Nama Aset <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Nama Aset</label>
                 <input
                   type="text" required
                   value={name}
@@ -1197,9 +1086,9 @@ export function AssetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Kode Aset <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Kode Aset</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={assetCode}
                   onChange={(e) => setAssetCode(e.target.value)}
                   placeholder="Masukkan kode aset / inventaris"
@@ -1207,9 +1096,9 @@ export function AssetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Merk <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Merk</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={brand}
                   onChange={(e) => setBrand(e.target.value)}
                   placeholder="Masukkan merk aset"
@@ -1219,9 +1108,9 @@ export function AssetManagementModule({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Tipe <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Tipe</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={assetType}
                   onChange={(e) => setAssetType(e.target.value)}
                   placeholder="Masukkan tipe aset"
@@ -1229,9 +1118,9 @@ export function AssetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Spesifikasi <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Spesifikasi</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={specification}
                   onChange={(e) => setSpecification(e.target.value)}
                   placeholder="Masukkan spesifikasi aset"
@@ -1241,9 +1130,9 @@ export function AssetManagementModule({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Supplier <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Supplier</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={supplier}
                   onChange={(e) => setSupplier(e.target.value)}
                   placeholder="Masukkan nama supplier"
@@ -1251,9 +1140,9 @@ export function AssetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Harga Beli <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Harga Beli</label>
                 <input
-                  type="text" required
+                  type="text"
                   inputMode="numeric"
                   value={purchaseValue}
                   onChange={(e) => setPurchaseValue(formatRupiahInput(e.target.value))}
@@ -1264,9 +1153,8 @@ export function AssetManagementModule({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Lantai <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Lantai</label>
                 <select
-                  required
                   value={locationName}
                   onChange={(e) => setLocationName(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
@@ -1277,9 +1165,9 @@ export function AssetManagementModule({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Unit <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Unit</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={departmentName}
                   onChange={(e) => setDepartmentName(e.target.value)}
                   placeholder="Masukkan nama unit"
@@ -1287,9 +1175,9 @@ export function AssetManagementModule({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Lokasi <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Lokasi</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={locationNote}
                   onChange={(e) => setLocationNote(e.target.value)}
                   placeholder="Masukkan lokasi"
@@ -1299,21 +1187,22 @@ export function AssetManagementModule({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Kondisi <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">Kondisi</label>
                 <select
-                  required
-                  value={condition === 'Rusak' ? 'Rusak' : 'Baik'}
+                  value={condition}
                   onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
+                  <option value="Baru">Baru</option>
                   <option value="Baik">Baik</option>
+                  <option value="Perlu Perbaikan">Perlu Perbaikan</option>
                   <option value="Rusak">Rusak</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">PIC <span className="text-rose-500">*</span></label>
+                <label className="block text-xs font-semibold mb-1">PIC</label>
                 <input
-                  type="text" required
+                  type="text"
                   value={responsiblePerson}
                   onChange={(e) => setResponsiblePerson(e.target.value)}
                   placeholder="Masukkan nama PIC"
@@ -1322,7 +1211,7 @@ export function AssetManagementModule({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1.5">Foto Aset <span className="text-rose-500">*</span></label>
+              <label className="block text-xs font-semibold mb-1.5">Foto Aset</label>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1379,20 +1268,9 @@ export function AssetManagementModule({
                 </div>
               )}
             </div>
-            {!isCreateFormComplete && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                Lengkapi seluruh kolom bertanda * termasuk minimal 1 foto aset untuk mengaktifkan tombol Simpan Aset.
-              </p>
-            )}
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
-              <button
-                type="submit"
-                disabled={!isCreateFormComplete}
-                className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Simpan Aset
-              </button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Simpan Aset</button>
             </div>
           </form>
         </div>
@@ -1786,6 +1664,55 @@ export function AssetManagementModule({
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setTransferTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Proses Mutasi</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pilihan icon kunci: Pemeliharaan / Pemusnahan */}
+      {wrenchChoiceTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-xs rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">{wrenchChoiceTarget.assetCode}</h2>
+            <button
+              type="button"
+              onClick={() => { setMaintTarget(wrenchChoiceTarget); setWrenchChoiceTarget(null); }}
+              className="w-full px-4 py-2.5 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              Pemeliharaan
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPemusnahanTarget(wrenchChoiceTarget); setWrenchChoiceTarget(null); }}
+              className="w-full px-4 py-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              Pemusnahan
+            </button>
+            <button
+              type="button"
+              onClick={() => setWrenchChoiceTarget(null)}
+              className="w-full px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Form Pemusnahan (isian dikosongkan dulu) */}
+      {pemusnahanTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
+          <form
+            onSubmit={(e) => { e.preventDefault(); setPemusnahanTarget(null); }}
+            className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3"
+          >
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemusnahan {pemusnahanTarget.assetCode}</h2>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              Format isian pemusnahan belum ditentukan.
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPemusnahanTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold">Simpan</button>
             </div>
           </form>
         </div>
