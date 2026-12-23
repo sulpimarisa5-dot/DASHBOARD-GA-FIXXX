@@ -114,7 +114,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   const [kmStart, setKmStart] = useState<string>('');
   const [kmEnd, setKmEnd] = useState<string>('');
   const [photos, setPhotos] = useState<CompressedCameraPhoto[]>([]);
-  const [signerName, setSignerName] = useState<string>(userName || '');
+  const [signerName, setSignerName] = useState<string>('');
   const [signatureData, setSignatureData] = useState<string>('');
 
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -251,6 +251,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     setKmStart('');
     setKmEnd('');
     setPhotos([]);
+    setSignerName('');
     setSignatureData('');
   };
 
@@ -387,16 +388,18 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               Portal
             </label>
             <input
-              type="text"
+              type="number"
+              inputMode="numeric"
+              min="0"
               value={portal}
-              onChange={(e) => setPortal(e.target.value)}
-              placeholder="Contoh: Portal Utama / IGD"
+              onChange={(e) => setPortal(e.target.value.replace(/\D/g, ''))}
+              placeholder="Nomor portal"
               className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
             />
           </div>
         </div>
 
-        {/* Baris 2: Detail Perjalanan | Jumlah Liter Bensin (selalu tampil) | Tujuan Kendaraan */}
+        {/* Baris 2: Detail Perjalanan | Tujuan Kendaraan */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
@@ -415,29 +418,6 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
             </select>
           </div>
 
-          <div>
-            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              <Fuel className="w-3.5 h-3.5 text-[#16803C] dark:text-emerald-400" />
-              Jumlah Liter Bensin
-            </label>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={fuelLiters}
-              onChange={(e) => {
-                const raw = e.target.value.replace(/[^0-9.,]/g, '');
-                const parts = raw.split(/[.,]/);
-                const sep = raw.match(/[.,]/)?.[0] ?? '.';
-                const normalized =
-                  parts.length > 2
-                    ? `${parts[0]}${sep}${parts.slice(1).join('')}`
-                    : raw;
-                setFuelLiters(normalized);
-              }}
-              placeholder="Contoh: 24,596"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
-            />
-          </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
