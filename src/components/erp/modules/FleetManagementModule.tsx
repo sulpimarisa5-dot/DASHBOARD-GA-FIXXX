@@ -1025,7 +1025,7 @@ export function FleetManagementModule({
               : sectionMode === 'log'
                 ? 'Pencatatan keluar-masuk kendaraan operasional, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
                 : sectionMode === 'findings'
-                  ? 'Daftar temuan keterlambatan Checklist Monitoring Kendaraan (Daily) dan Pencucian Kendaraan mingguan (Weekly).'
+                  ? 'Daily: temuan pekerjaan harian/per shift. Weekly: temuan pekerjaan mingguan. Periodik: temuan pekerjaan bulanan. Berlaku untuk seluruh pekerjaan pada menu Driver & Transport.'
                   : sectionMode === 'manpower'
                     ? 'Pengelolaan Jadwal Dinas dan Sertifikasi Wajib driver & operasional transportasi.'
                     : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
@@ -2626,17 +2626,17 @@ function FleetFindingsSection({
             <div>
               <h2 className="text-sm font-bold text-[#0D3B7A] dark:text-white">
                 {tab === 'daily'
-                  ? 'Riwayat Temuan Daily — Checklist Monitoring Kendaraan'
+                  ? 'Riwayat Temuan Daily — Pekerjaan Harian/Per Shift'
                   : tab === 'weekly'
-                    ? 'Riwayat Temuan Weekly — Pencucian Kendaraan Mingguan'
-                    : 'Riwayat Temuan Periodik — Temuan Monthly Driver & Transport'}
+                    ? 'Riwayat Temuan Weekly — Pekerjaan Mingguan'
+                    : 'Riwayat Temuan Periodik — Pekerjaan Bulanan'}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {tab === 'daily'
-                  ? 'Riwayat shift checklist kendaraan yang tidak terlaksana setelah melewati 1 hari.'
+                  ? 'Keseluruhan temuan pekerjaan yang sifatnya harian/per shift pada menu Driver & Transport.'
                   : tab === 'weekly'
-                    ? 'Riwayat jadwal pencucian kendaraan mingguan yang tidak dilaksanakan melewati jadwal.'
-                    : 'Keseluruhan temuan monthly yang ada pada menu Driver & Transport.'}
+                    ? 'Keseluruhan temuan pekerjaan yang sifatnya mingguan pada menu Driver & Transport.'
+                    : 'Keseluruhan temuan pekerjaan yang sifatnya bulanan pada menu Driver & Transport.'}
               </p>
             </div>
           </div>

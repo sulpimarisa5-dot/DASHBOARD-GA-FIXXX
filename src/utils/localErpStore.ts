@@ -2102,6 +2102,44 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
+  // Temuan Periodik (pekerjaan bulanan/periodik seluruh menu Driver & Transport):
+  // pencucian Rutin (di atas), servis kendaraan, pajak, uji KIR, dan GPS yang terlewat.
+  for (const srv of pendingMaintSchedules) {
+    if (srv.daysRemaining < 0 || srv.isDueActive) {
+      periodikFindings.push({
+        id: `find-p-servis-${srv.id}`,
+        period: 'periodik',
+        category: 'Servis Kendaraan',
+        date: srv.dueDate || today,
+        plateNumber: srv.plateNumber,
+        vehicleLabel: srv.vehicleName || srv.plateNumber,
+        detail: srv.isDueActive
+          ? 'Servis kendaraan jatuh tempo dan belum dilaksanakan.'
+          : `Jadwal servis kendaraan belum dilaksanakan (terlewat ${Math.abs(srv.daysRemaining)} hari).`,
+        targetMenu: 'vehicle-maintenance',
+      });
+    }
+  }
+  for (const t of [...pendingTaxOnlySchedules, ...pendingKirSchedules, ...pendingGpsSchedules]) {
+    if (t.daysRemaining < 0) {
+      const kind = pendingKirSchedules.some((x) => x.id === t.id)
+        ? 'Uji KIR'
+        : pendingGpsSchedules.some((x) => x.id === t.id)
+          ? 'GPS'
+          : 'Pajak Kendaraan';
+      periodikFindings.push({
+        id: `find-p-tax-${t.id}`,
+        period: 'periodik',
+        category: kind,
+        date: t.dueDate,
+        plateNumber: t.plateNumber,
+        vehicleLabel: t.vehicleName || t.plateNumber,
+        detail: `${kind} belum dilaksanakan (terlewat ${Math.abs(t.daysRemaining)} hari).`,
+        targetMenu: 'vehicle-maintenance',
+      });
+    }
+  }
+
   const sevRank: Record<'critical' | 'warning' | 'info', number> = {
     critical: 0,
     warning: 1,
