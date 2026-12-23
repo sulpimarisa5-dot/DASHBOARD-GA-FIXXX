@@ -233,7 +233,7 @@ export function VehicleMaintenanceModule({
   const [openWashModal, setOpenWashModal] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'Jadwal' | 'Dahis'>('Jadwal');
   const [showUpcomingWash, setShowUpcomingWash] = useState(false);
-  const [upcomingWashMonth, setUpcomingWashMonth] = useState(() => getTodayIso().slice(5, 7));
+  const [upcomingWashMonth, setUpcomingWashMonth] = useState(() => getTodayIso().slice(0, 7));
   const [pendingDahisScheduleId, setPendingDahisScheduleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1045,7 +1045,7 @@ export function VehicleMaintenanceModule({
       .filter((w) => {
         const d = (w.washDate || '').slice(0, 10);
         if (!d) return false;
-        if (upcomingWashMonth && d.slice(5, 7) !== upcomingWashMonth) return false;
+        if (upcomingWashMonth && d.slice(0, 7) !== upcomingWashMonth) return false;
         return true;
       })
       .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
@@ -1516,16 +1516,13 @@ export function VehicleMaintenanceModule({
                   Seluruh Jadwal Pencucian 1 Bulan ({upcomingWashRecords.length})
                 </h3>
                 <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Filter bulan jadwal"
+                  <input
+                    type="month"
+                    aria-label="Filter bulan jadwal (mm/yy)"
                     value={upcomingWashMonth}
                     onChange={(e) => setUpcomingWashMonth(e.target.value)}
                     className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
-                  >
-                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((mm) => (
-                      <option key={mm} value={mm}>{mm}/{getTodayIso().slice(2, 4)}</option>
-                    ))}
-                  </select>
+                  />
                   <button
                     type="button"
                     onClick={() => setShowUpcomingWash(false)}
