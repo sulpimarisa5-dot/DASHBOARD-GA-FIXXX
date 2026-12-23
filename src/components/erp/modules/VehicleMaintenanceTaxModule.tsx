@@ -235,6 +235,7 @@ export function VehicleMaintenanceModule({
   const [openWashModal, setOpenWashModal] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'Jadwal' | 'Dahis'>('Jadwal');
   const [showUpcomingWash, setShowUpcomingWash] = useState(false);
+  const [upcomingWashMonth, setUpcomingWashMonth] = useState('');
   const [pendingDahisScheduleId, setPendingDahisScheduleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -950,12 +951,12 @@ export function VehicleMaintenanceModule({
       { generatedBy: userName },
     );
 
-  // Highlight Terjadwal = total jadwal untuk 1 bulan yang akan datang
-  // (hari ini s.d. 1 bulan ke depan, belum selesai).
+  // Logika baru: Highlight Terjadwal menampilkan seluruh jadwal
+  // pembersihan selama 1 tahun (hari ini s.d. 1 tahun ke depan).
   const washPendingCount = (() => {
     const todayIso = getTodayIso();
     const limit = new Date(`${todayIso}T00:00:00`);
-    limit.setMonth(limit.getMonth() + 1);
+    limit.setFullYear(limit.getFullYear() + 1);
     const limitIso = getLocalIsoDate(limit);
     return washRecords.filter((w) => {
       const d = (w.washDate || '').slice(0, 10);
@@ -965,12 +966,15 @@ export function VehicleMaintenanceModule({
   const upcomingWashRecords = (() => {
     const todayIso = getTodayIso();
     const limit = new Date(`${todayIso}T00:00:00`);
-    limit.setMonth(limit.getMonth() + 1);
+    limit.setFullYear(limit.getFullYear() + 1);
     const limitIso = getLocalIsoDate(limit);
     return washRecords
       .filter((w) => {
         const d = (w.washDate || '').slice(0, 10);
-        return d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai';
+        if (!(d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai')) return false;
+        // Dropdown bulan (Januari-Desember) sebagai filter jadwal 1 bulan.
+        if (upcomingWashMonth && d.slice(5, 7) !== upcomingWashMonth) return false;
+        return true;
       })
       .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
   })();
@@ -1426,13 +1430,26 @@ export function VehicleMaintenanceModule({
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Riwayat Jadwal yang Akan Datang ({upcomingWashRecords.length})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowUpcomingWash(false)}
-                  className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-                >
-                  Tutup
-                </button>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Filter bulan jadwal"
+                    value={upcomingWashMonth}
+                    onChange={(e) => setUpcomingWashMonth(e.target.value)}
+                    className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                  >
+                    <option value="">Semua Bulan</option>
+                    {['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'].map((name, i) => (
+                      <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowUpcomingWash(false)}
+                    className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1450,7 +1467,7 @@ export function VehicleMaintenanceModule({
                     {upcomingWashRecords.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                          Belum ada jadwal pencucian 1 bulan yang akan datang.
+                          Belum ada jadwal pencucian pada bulan yang dipilih.
                         </td>
                       </tr>
                     ) : (
