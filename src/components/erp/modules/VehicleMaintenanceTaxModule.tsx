@@ -2439,8 +2439,8 @@ export function VehicleMaintenanceModule({
               </select>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 [&>*]:min-w-0">
+              <div className="min-w-0 overflow-hidden">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Pencucian
                 </label>

@@ -614,3 +614,21 @@
     padding: 0 !important;
   }
 }
+
+/* Kolom tanggal sejajar kolom lain di mobile/layar kecil (iOS Safari):
+   input date tidak boleh melebar melebihi lebar kolomnya. */
+input[type='date'],
+input[type='month'],
+input[type='time'],
+input[type='datetime-local'] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
+  min-width: 0;
+}
