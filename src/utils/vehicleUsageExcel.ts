@@ -791,17 +791,23 @@ export async function exportVehicleCardUsageExcel({
       const vehicleLabel = [r.plateNumber, r.vehicleName].filter(Boolean).join(' - ') || '-';
       const nominal = display.nominal;
       const isFirstEntry = display.entryIndex === 0;
-      const saldoAwal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
-      const balAfter = Number(r.balanceAfter) || 0;
+      const saldoAwalRecord = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
+      // Saldo berjalan per baris Gerbang Tol/Parkir: Saldo Akhir terisi di
+      // semua baris sesuai pengurangan Pemakaian (Rp) baris tersebut.
+      const spentBefore = (r.tollEntries ?? [])
+        .slice(0, display.entryIndex)
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const saldoAwal = saldoAwalRecord - spentBefore;
+      const balAfter = saldoAwal - nominal;
 
       row.getCell(1).value = isFirstEntry ? parseIsoDateToExcelDate(r.usageDate) : '';
       row.getCell(2).value = isFirstEntry ? vehicleLabel : '';
       row.getCell(3).value = isFirstEntry ? r.cardNumber || '-' : '';
       row.getCell(4).value = isFirstEntry ? formatPurposeAndNotes(r, false) : '';
       row.getCell(5).value = display.location;
-      row.getCell(6).value = isFirstEntry ? saldoAwal : '';
+      row.getCell(6).value = saldoAwal;
       row.getCell(7).value = nominal;
-      row.getCell(8).value = isFirstEntry ? balAfter : '';
+      row.getCell(8).value = balAfter;
       row.getCell(9).value = isFirstEntry ? r.driver || '-' : '';
       row.getCell(10).value = isFirstEntry ? r.user || '-' : '';
       row.getCell(11).value = isFirstEntry ? r.portal || '-' : '';

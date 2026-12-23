@@ -1245,6 +1245,85 @@ export function FleetManagementModule({
                 <Download className="w-3.5 h-3.5" />
                 {exportingExcel ? 'Membuat Excel...' : 'Export Excel'}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const matchPeriod = (r: VehicleCardUsageRecord) => {
+                    const d = (r.usageDate || '').slice(0, 10);
+                    if (usageExportFrom && d < usageExportFrom) return false;
+                    if (usageExportTo && d > usageExportTo) return false;
+                    return true;
+                  };
+                  const chronological = (list: VehicleCardUsageRecord[]) =>
+                    list.map((r, i) => ({ r, i }))
+                      .sort((a, b) => {
+                        const d = (a.r.usageDate || '').localeCompare(b.r.usageDate || '');
+                        return d !== 0 ? d : b.i - a.i;
+                      }).map(({ r }) => r);
+                  const fmtDate = (iso: string) => {
+                    const m = (iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso || '-';
+                  };
+                  if (cardTab === 'Elektronik') {
+                    const rows: Array<Record<string, string | number>> = [];
+                    for (const r of chronological(electronicRecords.filter(matchPeriod))) {
+                      const saldoAwalRecord = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
+                      const entries = r.tollEntries && r.tollEntries.length > 0
+                        ? r.tollEntries
+                        : [{ location: r.location || '-', amount: r.amount || 0 }];
+                      let running = saldoAwalRecord;
+                      entries.forEach((entry, idx) => {
+                        const nominal = Number(entry.amount) || 0;
+                        const saldoAwal = running;
+                        running = saldoAwal - nominal;
+                        rows.push({
+                          Tanggal: idx === 0 ? fmtDate(r.usageDate) : '',
+                          Kendaraan: idx === 0 ? `${r.plateNumber} - ${r.vehicleName}` : '',
+                          'Nomor Kartu': idx === 0 ? r.cardNumber : '',
+                          Keperluan: idx === 0 ? r.purpose || '-' : '',
+                          'Gerbang Tol/Parkir': entry.location || '-',
+                          'Saldo Awal': formatIdr(saldoAwal),
+                          'Pemakaian (Rp)': formatIdr(nominal),
+                          'Saldo Akhir': formatIdr(running),
+                          Driver: idx === 0 ? r.driver || '-' : '',
+                          User: idx === 0 ? r.user || '-' : '',
+                          Portal: idx === 0 ? r.portal || '-' : '',
+                        });
+                      });
+                    }
+                    exportRowsToPdf(
+                      'Rekap_Pemakaian_Kartu_Elektronik',
+                      'Rekap Pemakaian Kartu Elektronik',
+                      ['Tanggal', 'Kendaraan', 'Nomor Kartu', 'Keperluan', 'Gerbang Tol/Parkir', 'Saldo Awal', 'Pemakaian (Rp)', 'Saldo Akhir', 'Driver', 'User', 'Portal'],
+                      rows,
+                      { generatedBy: userName },
+                    );
+                  } else {
+                    exportRowsToPdf(
+                      'Rekap_Pemakaian_Kartu_RFID',
+                      'Rekap Pemakaian Kartu RFID',
+                      ['Tanggal', 'Kendaraan', 'Nomor Kartu', 'Keperluan', 'Saldo Awal', 'Pemakaian BBM (Rp)', 'Saldo Akhir', 'Driver', 'User', 'Portal'],
+                      chronological(rfidRecords.filter(matchPeriod)).map((r) => ({
+                        Tanggal: fmtDate(r.usageDate),
+                        Kendaraan: `${r.plateNumber} - ${r.vehicleName}`,
+                        'Nomor Kartu': r.cardNumber,
+                        Keperluan: r.purpose || '-',
+                        'Saldo Awal': formatIdr(typeof r.initialBalance === 'number' ? r.initialBalance : 0),
+                        'Pemakaian BBM (Rp)': formatIdr(r.fuelCost || r.amount || 0),
+                        'Saldo Akhir': formatIdr(Number(r.balanceAfter) || 0),
+                        Driver: r.driver || '-',
+                        User: r.user || '-',
+                        Portal: r.portal || '-',
+                      })),
+                      { generatedBy: userName },
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export PDF
+              </button>
             </div>
           </div>
 
