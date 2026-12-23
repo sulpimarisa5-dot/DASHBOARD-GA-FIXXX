@@ -82,7 +82,7 @@ export function getServiceOdometerAlertThresholdKm(vehicleCategoryOrType: string
 }
 
 export function getServiceDateAlertWindowDays(vehicleCategoryOrType: string): number {
-  return /motor/i.test(vehicleCategoryOrType || '') ? 14 : 90;
+  return /motor/i.test(vehicleCategoryOrType || '') ? 30 : 90;
 }
 
 export interface ServiceReminderEvaluation {

@@ -126,6 +126,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
   'fleet-log': 'Driver & Transport · Log Kendaraan',
   'fleet-findings': 'Driver & Transport · Temuan',
+  'fleet-manpower': 'Driver & Transport · Man Power',
   'driver-sim': 'Perizinan · Perizinan Kendaraan · SIM Driver',
   'vehicle-maintenance': 'Driver & Transport · Perawatan Kendaraan',
   'vehicle-tax': 'Perizinan · Perizinan Kendaraan',

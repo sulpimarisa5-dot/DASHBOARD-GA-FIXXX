@@ -133,7 +133,7 @@ const SUBMENU_HEADERS: Record<DashboardSubMenuId, { title: string; subtitle: str
   },
   'dashboard-rapor-kendaraan': {
     title: 'Operasional Kendaraan',
-    subtitle: 'Notifikasi pekerjaan terpadu Driver & Transport dan Perizinan Kendaraan.',
+    subtitle: 'Notifikasi pekerjaan Driver & Transport: Ceklist Kendaraan Operasional, Servis Kendaraan, dan Pembersihan Kendaraan.',
   },
   'dashboard-facility-tour': {
     title: 'Facility Tour Monitoring',
@@ -3434,7 +3434,7 @@ export function DashboardModule({
                       Tidak ada pekerjaan tertunda
                     </div>
                     <div className="text-[11px] text-white/90">
-                      Semua jadwal checklist, servis, pencucian, pajak, uji KIR, GPS, dan SIM dalam kondisi aman atau sudah selesai.
+                      Semua jadwal ceklist kendaraan operasional, servis kendaraan, dan pembersihan kendaraan dalam kondisi aman atau sudah selesai.
                     </div>
                   </div>
                 </div>
