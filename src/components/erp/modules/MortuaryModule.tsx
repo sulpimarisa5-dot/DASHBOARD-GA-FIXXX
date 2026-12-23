@@ -1508,18 +1508,7 @@ export function MortuaryModule({
 
                 {/* Navigasi Slide 1 -> Simpan Sementara atau Lanjut ke Slide 2 */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                  {formEditable ? (
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl glass-raised text-xs font-bold text-[#0D3B7A] dark:text-sky-300 border border-[#0E5A8A]/25 hover:brightness-[1.03] disabled:opacity-50"
-                    >
-                      <Save className="w-4 h-4" />
-                      {saving ? 'Menyimpan...' : editingRecord ? 'Simpan Perubahan' : 'Simpan'}
-                    </button>
-                  ) : (
-                    <span />
-                  )}
+                  <span />
                   <div className="flex flex-col items-end gap-1">
                     <button
                       type="button"
