@@ -357,7 +357,7 @@ export function ErpSidebar({
         id: 'fleet',
         label: 'Driver & Transport',
         icon: <Car className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['fleet', 'fleet-usage', 'fleet-log', 'fleet-findings', 'vehicle-maintenance', 'div-driver-ambulance'],
+        matches: ['fleet', 'fleet-usage', 'fleet-log', 'fleet-findings', 'fleet-manpower', 'vehicle-maintenance', 'div-driver-ambulance'],
       });
     }
 

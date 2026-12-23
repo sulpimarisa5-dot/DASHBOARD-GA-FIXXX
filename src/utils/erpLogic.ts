@@ -663,6 +663,7 @@ export function getDefaultPermissionForRoleModule(
     'fleet',
     'fleet-usage',
     'fleet-log',
+    'fleet-manpower',
     'driver-sim',
     'vehicle-maintenance',
     'vehicle-tax',
@@ -753,7 +754,7 @@ export function syncDerivedModulePermissions(
       }),
     );
   }
-  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log']));
+  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log', 'fleet-manpower']));
 
   return Array.from(map.values());
 }

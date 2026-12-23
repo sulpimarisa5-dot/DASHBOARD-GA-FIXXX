@@ -1261,14 +1261,16 @@ export const erpApi = {
   // Vehicle Card Usage
   getVehicleCardUsage: (_token: string, cardType?: 'RFID' | 'Elektronik') => {
     const db = loadLocalErpDb();
-    const records = cardType ? db.vehicleCardUsage.filter((r) => r.cardType === cardType) : db.vehicleCardUsage;
+    const list = Array.isArray(db.vehicleCardUsage) ? db.vehicleCardUsage : [];
+    const records = (cardType ? list.filter((r) => r.cardType === cardType) : list).map((r) => ({ ...r }));
     return ok({ records });
   },
 
   createVehicleCardUsage: (_token: string, body: Record<string, unknown>) => {
     const db = loadLocalErpDb();
+    const existing = Array.isArray(db.vehicleCardUsage) ? db.vehicleCardUsage : [];
     const id = uid('vcu');
-    const recordCode = `CRD-${String(db.vehicleCardUsage.length + 1).padStart(3, '0')}`;
+    const recordCode = `CRD-${String(existing.length + 1).padStart(3, '0')}`;
     const veh = db.vehicles.find((v) => v.id === body.vehicleId);
     const locations = Array.isArray(body.locations)
       ? (body.locations as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
@@ -1294,7 +1296,7 @@ export const erpApi = {
     const evidencePhotos = Array.isArray(body.evidencePhotos)
       ? (body.evidencePhotos as MortuaryDocumentationPhoto[])
       : [];
-    db.vehicleCardUsage.unshift({
+    const record: VehicleCardUsageRecord = {
       id,
       recordCode,
       cardType: (body.cardType as 'RFID' | 'Elektronik') || 'RFID',
@@ -1321,16 +1323,20 @@ export const erpApi = {
       status: (body.status as VehicleCardUsageRecord['status']) || 'Selesai',
       notes: String(body.notes || ''),
       evidencePhotos,
-    });
+    };
+    db.vehicleCardUsage = [record, ...existing];
     saveLocalErpDb(db, 'vehicle-card-usage-create');
-    return ok({ id, recordCode });
+    return ok({ id, recordCode, record: { ...record } });
   },
 
   updateVehicleCardUsage: (_token: string, id: string, body: Record<string, unknown>) => {
     const db = loadLocalErpDb();
-    const idx = db.vehicleCardUsage.findIndex((r) => r.id === id);
+    const existing = Array.isArray(db.vehicleCardUsage) ? db.vehicleCardUsage : [];
+    const idx = existing.findIndex((r) => r.id === id);
     if (idx >= 0) {
-      db.vehicleCardUsage[idx] = { ...db.vehicleCardUsage[idx], ...body } as VehicleCardUsageRecord;
+      db.vehicleCardUsage = existing.map((r, i) =>
+        i === idx ? ({ ...r, ...body } as VehicleCardUsageRecord) : r,
+      );
       saveLocalErpDb(db, 'vehicle-card-usage-update');
     }
     return ok({ updated: true });
@@ -1338,7 +1344,8 @@ export const erpApi = {
 
   deleteVehicleCardUsage: (_token: string, id: string) => {
     const db = loadLocalErpDb();
-    db.vehicleCardUsage = db.vehicleCardUsage.filter((r) => r.id !== id);
+    const existing = Array.isArray(db.vehicleCardUsage) ? db.vehicleCardUsage : [];
+    db.vehicleCardUsage = existing.filter((r) => r.id !== id);
     saveLocalErpDb(db, 'vehicle-card-usage-delete');
     return ok({ deleted: true });
   },

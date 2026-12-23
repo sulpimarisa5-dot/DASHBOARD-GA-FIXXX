@@ -515,6 +515,14 @@ export function VehicleMaintenanceModule({
 
   const handleWashCameraCapture = (photo: CompressedCameraPhoto) => {
     if (!washCameraSlotKey) return;
+    if (
+      activeWashRealization &&
+      (activeWashRealization.status === 'Selesai' ||
+        Boolean(activeWashRealization.realization?.updatedAt))
+    ) {
+      setWashCameraSlotKey(null);
+      return;
+    }
     setRealizationPhotos((prev) => ({
       ...prev,
       [washCameraSlotKey]: {
@@ -529,6 +537,12 @@ export function VehicleMaintenanceModule({
   const handleSaveWashRealization = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWashRealization) return;
+    if (
+      activeWashRealization.status === 'Selesai' ||
+      Boolean(activeWashRealization.realization?.updatedAt)
+    ) {
+      return;
+    }
     setError(null);
     if (!realizationDriverName.trim()) {
       setError('Nama Driver wajib diisi.');
@@ -784,13 +798,14 @@ export function VehicleMaintenanceModule({
         setWashRecords((prev) =>
           prev.some((w) => w.id === createdRecord.id) ? prev : [createdRecord, ...prev],
         );
-        setWashPlateFilter(createdRecord.plateNumber);
-        setCleaningUnit({
-          plateNumber: createdRecord.plateNumber,
-          vehicleLabel: createdRecord.vehicleName,
-          mode: 'mengisi',
-        });
       }
+      // Setelah simpan jadwal pencucian, langsung kembali ke halaman
+      // Pembersihan Kendaraan Monitoring (bukan tampilan realisasi).
+      setActiveWashRealization(null);
+      setCleaningUnit(null);
+      setWashPlateFilter(null);
+      autoOpenedCleaningRef.current = '';
+      setSubTab('pencucian');
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -1735,6 +1750,16 @@ export function VehicleMaintenanceModule({
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
+                            {(w.status === 'Selesai' || Boolean(w.realization?.updatedAt)) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWashRealization(w)}
+                                title="Lihat hasil realisasi pembersihan"
+                                className="p-1.5 rounded-lg text-[#0D3B7A] dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {canEdit && (
                               <button
                                 type="button"
@@ -1798,7 +1823,9 @@ export function VehicleMaintenanceModule({
                                 ? 'Jadwal terlewat — Auto-Lock, tidak bisa diklik'
                                 : isFutureSchedule
                                   ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
-                                  : 'Buka kartu realisasi pembersihan'
+                                  : status === 'Selesai'
+                                    ? 'Lihat hasil realisasi pembersihan'
+                                    : 'Buka kartu realisasi pembersihan'
                             }
                             onClick={() => handleOpenWashRealization(w)}
                             className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 px-3.5 py-3 transition-all ${
@@ -1834,7 +1861,9 @@ export function VehicleMaintenanceModule({
                               className={`mt-2 text-[11px] font-bold ${
                                 isLocked
                                   ? 'text-slate-400 dark:text-slate-500 inline-flex items-center gap-1'
-                                  : 'text-[#00A859]'
+                                  : status === 'Selesai'
+                                    ? 'text-[#0D3B7A] dark:text-sky-300 inline-flex items-center gap-1'
+                                    : 'text-[#00A859]'
                               }`}
                             >
                               {isOverdueLocked ? (
@@ -1844,6 +1873,10 @@ export function VehicleMaintenanceModule({
                               ) : isFutureSchedule ? (
                                 <>
                                   <Lock className="w-3 h-3" /> Belum Masuk Tanggal Jadwal
+                                </>
+                              ) : status === 'Selesai' ? (
+                                <>
+                                  <Eye className="w-3 h-3" /> Lihat Hasil Realisasi
                                 </>
                               ) : (
                                 'Buka Kartu Realisasi'
@@ -2434,7 +2467,11 @@ export function VehicleMaintenanceModule({
       )}
 
       {/* ==================== MODAL: REALISASI PEMBERSIHAN KENDARAAN ==================== */}
-      {activeWashRealization && (
+      {activeWashRealization && (() => {
+        const isReadOnlyRealization =
+          activeWashRealization.status === 'Selesai' ||
+          Boolean(activeWashRealization.realization?.updatedAt);
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
           role="dialog"
@@ -2447,9 +2484,17 @@ export function VehicleMaintenanceModule({
             {/* Banner seperti Kartu Pemeriksaan Mobil */}
             <div className="rounded-2xl bg-gradient-to-r from-[#0D3B7A] via-[#1D63B8] to-[#00A859] text-white px-5 py-4 flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
-                  Realisasi Pembersihan Kendaraan
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
+                    Realisasi Pembersihan Kendaraan
+                  </h2>
+                  {isReadOnlyRealization && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/20 text-white text-[10px] font-bold">
+                      <Lock className="w-3 h-3" />
+                      Sudah Disimpan · Hanya Lihat
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-white/85 mt-0.5">
                   {activeWashRealization.washType === 'Rutin'
                     ? 'Rutin (1x Perbulan)'
@@ -2548,10 +2593,15 @@ export function VehicleMaintenanceModule({
                 <input
                   type="text"
                   required
+                  readOnly={isReadOnlyRealization}
                   value={realizationDriverName}
                   onChange={(e) => setRealizationDriverName(e.target.value)}
                   placeholder="Masukkan nama driver"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className={`w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs ${
+                    isReadOnlyRealization
+                      ? 'bg-slate-100 dark:bg-slate-800 cursor-not-allowed select-none'
+                      : 'bg-white dark:bg-slate-900'
+                  }`}
                 />
               </div>
             </div>
@@ -2563,10 +2613,15 @@ export function VehicleMaintenanceModule({
               </label>
               <textarea
                 rows={2}
+                readOnly={isReadOnlyRealization}
                 value={realizationNotes}
                 onChange={(e) => setRealizationNotes(e.target.value)}
                 placeholder="Keterangan realisasi pembersihan..."
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
+                className={`w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs resize-y ${
+                  isReadOnlyRealization
+                    ? 'bg-slate-100 dark:bg-slate-800 cursor-not-allowed select-none'
+                    : 'bg-white dark:bg-slate-900'
+                }`}
               />
             </div>
 
@@ -2602,37 +2657,45 @@ export function VehicleMaintenanceModule({
                           }
                           className="w-full h-full object-cover cursor-pointer"
                         />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRealizationPhotos((prev) => {
-                              const next = { ...prev };
-                              delete next[slot.key];
-                              return next;
-                            })
-                          }
-                          title="Hapus foto"
-                          className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
+                        {!isReadOnlyRealization && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRealizationPhotos((prev) => {
+                                const next = { ...prev };
+                                delete next[slot.key];
+                                return next;
+                              })
+                            }
+                            title="Hapus foto"
+                            className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setWashCameraSlotKey(slot.key)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0D3B7A] hover:bg-[#1D63B8] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        {savedPhoto ? 'Foto Ulang (Kamera)' : 'Ambil Foto (Kamera)'}
-                      </button>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                        Auto-compress aktif
-                      </span>
-                    </div>
+                    {isReadOnlyRealization ? (
+                      <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        {savedPhoto ? 'Foto tersimpan · Tidak dapat diubah' : 'Tidak ada foto diunggah'}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setWashCameraSlotKey(slot.key)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0D3B7A] hover:bg-[#1D63B8] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          {savedPhoto ? 'Foto Ulang (Kamera)' : 'Ambil Foto (Kamera)'}
+                        </button>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Auto-compress aktif
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               };
@@ -2659,16 +2722,22 @@ export function VehicleMaintenanceModule({
                         <input
                           type="text"
                           required
+                          readOnly={isReadOnlyRealization}
                           value={realizationOfficerName}
                           onChange={(e) => setRealizationOfficerName(e.target.value)}
                           placeholder="Masukkan nama petugas pemeriksa"
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          className={`w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs ${
+                            isReadOnlyRealization
+                              ? 'bg-slate-100 dark:bg-slate-800 cursor-not-allowed select-none'
+                              : 'bg-white dark:bg-slate-900'
+                          }`}
                         />
                       </div>
                       <SignaturePad
                         label="Paraf Digital Petugas"
                         value={realizationOfficerSignature}
                         onChange={setRealizationOfficerSignature}
+                        disabled={isReadOnlyRealization}
                         height={112}
                       />
                     </div>
@@ -2696,16 +2765,22 @@ export function VehicleMaintenanceModule({
                         <input
                           type="text"
                           required
+                          readOnly={isReadOnlyRealization}
                           value={realizationOfficerName}
                           onChange={(e) => setRealizationOfficerName(e.target.value)}
                           placeholder="Masukkan nama petugas pemeriksa"
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          className={`w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs ${
+                            isReadOnlyRealization
+                              ? 'bg-slate-100 dark:bg-slate-800 cursor-not-allowed select-none'
+                              : 'bg-white dark:bg-slate-900'
+                          }`}
                         />
                       </div>
                       <SignaturePad
                         label="Paraf Digital Petugas"
                         value={realizationOfficerSignature}
                         onChange={setRealizationOfficerSignature}
+                        disabled={isReadOnlyRealization}
                         height={112}
                       />
                     </div>
@@ -2720,7 +2795,7 @@ export function VehicleMaintenanceModule({
                 {isMotorWashRecord(activeWashRealization, vehicles)
                   ? MOTOR_WASH_PHOTO_SLOTS.length
                   : ALL_WASH_PHOTO_SLOTS.length}{' '}
-                area · Auto-compress JPEG
+                area · {isReadOnlyRealization ? 'Hasil tersimpan (Hanya Lihat)' : 'Auto-compress JPEG'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -2728,20 +2803,23 @@ export function VehicleMaintenanceModule({
                   onClick={() => setActiveWashRealization(null)}
                   className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                 >
-                  Batal
+                  {isReadOnlyRealization ? 'Tutup' : 'Batal'}
                 </button>
-                <button
-                  type="submit"
-                  disabled={savingRealization || Boolean(compressingSlotKey)}
-                  className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {savingRealization ? 'Menyimpan...' : 'Simpan Pembersihan'}
-                </button>
+                {!isReadOnlyRealization && (
+                  <button
+                    type="submit"
+                    disabled={savingRealization || Boolean(compressingSlotKey)}
+                    className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {savingRealization ? 'Menyimpan...' : 'Simpan Pembersihan'}
+                  </button>
+                )}
               </div>
             </div>
           </form>
         </div>
-      )}
+        );
+      })()}
 
       {/* ==================== MODAL PREVIEW FOTO REALISASI PEMBERSIHAN ==================== */}
       {realizationPhotoPreview && (

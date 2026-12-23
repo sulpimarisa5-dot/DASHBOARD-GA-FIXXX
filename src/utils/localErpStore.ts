@@ -414,306 +414,15 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
     { id: 'veh-8', vehicleCode: 'MTR-002', name: 'Motor Mio', plateNumber: 'B 4374 SKW', brand: 'Yamaha', model: 'Mio', vehicleType: 'Motor', year: 2022, driver: 'Yusuf Maulana', departmentId: 'dept-drv', departmentName: 'Driver & Transport', fuelType: 'Pertamax', currentOdometer: 19800, lastServiceOdometer: 19800, targetServiceOdometer: 21800, status: 'Available', taxDueDate: '', serviceDueDate: '', insurance: 'TLO 2026', notes: 'Operasional lapangan perizinan' },
   ];
 
-  const divisionOps: DivisionOpsRecord[] = [
-    {
-      id: 'div-sec-1',
-      recordCode: 'SEC-2026-001',
-      division: 'security',
-      subModule: 'Patroli',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'Emergency Exit Lt.1-10 & Ruang Genset',
-      title: 'Patroli Rutin Area Utilitas Vital & Pintu Darurat',
-      pic: 'A. Pratama',
-      metricValue: '100% Titik Aman',
-      status: 'Normal',
-      notes: 'Seluruh akses tangga darurat bebas hambatan, segel APAR & tekanan normal.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-sec-2',
-      recordCode: 'SEC-2026-002',
-      division: 'security',
-      subModule: 'Visitor',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'Lobby Utama & Pos Vendor',
-      title: 'Verifikasi Work Permit Vendor AC & Penukaran Kartu Tamu',
-      pic: 'M. Ridwan',
-      metricValue: '14 Tamu / 3 Vendor',
-      status: 'Normal',
-      notes: 'Seluruh vendor memiliki Work Permit valid dan telah menukar kartu identitas.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-sec-3',
-      recordCode: 'SEC-2026-003',
-      division: 'security',
-      subModule: 'Monitoring Pos & Akses Operasional',
-      recordDate: today,
-      shift: 'Siang',
-      area: 'Pos Utama, Pos IGD & Jalur Ambulans',
-      title: 'Sterilisasi Jalur Drop-Off IGD & Uji Komunikasi HT',
-      pic: 'R. Wibowo',
-      metricValue: '6 HT Aktif · Jalur Steril',
-      status: 'Normal',
-      notes: 'Jalur ambulans steril 100%, boom gate berfungsi normal (Non-CCTV).',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-cs-1',
-      recordCode: 'CS-2026-001',
-      division: 'cleaning',
-      subModule: 'Kebersihan & Sweeping',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'IGD, Poliklinik Lt.2 & Toilet Umum',
-      title: 'Damp Mopping Disinfektan & High-Touch Surfaces',
-      pic: 'Rina Kartika',
-      metricValue: '98% Kepatuhan',
-      status: 'Normal',
-      notes: 'Gagang pintu, nurse station, handrail, dan tombol lift sudah didisinfeksi.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-cs-2',
-      recordCode: 'CS-2026-002',
-      division: 'cleaning',
-      subModule: 'Kebersihan & Sweeping',
-      recordDate: today,
-      shift: 'Siang',
-      area: 'Koridor Lt.5 & TPS Sementara',
-      title: 'Pengangkutan Sampah Medis & Domestik (2/3 Kapasitas)',
-      pic: 'Siti Aminah',
-      metricValue: '12 Kantong Terangkut',
-      status: 'Selesai',
-      notes: 'Pemilahan kantong kuning infeksius dan hitam domestik sesuai standar K3RS.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-lin-1',
-      recordCode: 'LIN-2026-001',
-      division: 'linen',
-      subModule: 'Stok Linen & Wash',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'Laundry Sentral & Gudang Linen Bersih',
-      title: 'Distribusi Linen Bersih Paviliun Rawat Inap & OK',
-      pic: 'Hendra Wijaya',
-      metricValue: '420 pcs Tersalurkan',
-      status: 'Normal',
-      notes: 'Suhu termal disinfeksi 75°C terpenuhi, rotasi FIFO berjalan baik.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-lin-2',
-      recordCode: 'LIN-2026-002',
-      division: 'linen',
-      subModule: 'Kerusakan Kain',
-      recordDate: addDaysIso(today, -1),
-      shift: 'Siang',
-      area: 'Ruang Sortir Linen',
-      title: 'Rekap Linen Aphkir (Noda Permanen / Robek)',
-      pic: 'Hendra Wijaya',
-      metricValue: '6 pcs Aphkir',
-      status: 'Perlu Tindak Lanjut',
-      notes: '4 sprei & 2 selimut diajukan penggantian stok bulanan.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-drv-1',
-      recordCode: 'DRV-2026-001',
-      division: 'driver',
-      subModule: 'SLA Ambulance',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'IGD Mayapada Hospital Kuningan',
-      title: 'Respon Dispatch Ambulans Rujukan Pasien',
-      pic: 'Surya Pratama',
-      metricValue: '4 Menit Respon',
-      status: 'Selesai',
-      notes: 'Respon di bawah target SLA 5 menit, peralatan medis dan oksigen lengkap.',
-      createdAt: nowIso,
-    },
-    {
-      id: 'div-hyg-1',
-      recordCode: 'HYG-2026-001',
-      division: 'hygiene',
-      subModule: 'Limbah B3 & Medis',
-      recordDate: today,
-      shift: 'Pagi',
-      area: 'TPS Limbah B3 MHKN',
-      title: 'Penimbangan & Manifest Transporter Resmi Limbah B3',
-      pic: 'N. Sari',
-      metricValue: '84.5 kg Terangkut',
-      status: 'Selesai',
-      notes: 'Manifest elektronik Festronik terverifikasi lengkap.',
-      createdAt: nowIso,
-    },
-  ];
+  const divisionOps: DivisionOpsRecord[] = [];
 
-  const slas: SlaRecord[] = [
-    { id: 'sla-1', slaCode: 'SLA-2026-001', category: 'Security', departmentId: 'dept-sec', departmentName: 'Security', requestDate: addDaysIso(today, -2), targetDate: today, actualDate: today, responsiblePerson: 'A. Pratama', status: 'Tercapai', notes: '[Harian] Kepatuhan patroli 3 shift & sterilisasi jalur IGD 100%.' },
-    { id: 'sla-2', slaCode: 'SLA-2026-002', category: 'Cleaning Service', departmentId: 'dept-cs', departmentName: 'Cleaning Service', requestDate: addDaysIso(today, -3), targetDate: today, actualDate: today, responsiblePerson: 'Rina Kartika', status: 'Tercapai', notes: '[Harian] Respon pembersihan tumpahan klinis < 10 menit.' },
-    { id: 'sla-3', slaCode: 'SLA-2026-003', category: 'Linen & Laundry', departmentId: 'dept-lin', departmentName: 'Linen & Laundry', requestDate: addDaysIso(today, -5), targetDate: addDaysIso(today, -1), actualDate: addDaysIso(today, -1), responsiblePerson: 'Hendra Wijaya', status: 'Tercapai', notes: '[Mingguan] Ketepatan distribusi linen bersih sebelum pukul 08:30 WIB.' },
-    { id: 'sla-4', slaCode: 'SLA-2026-004', category: 'Driver', departmentId: 'dept-drv', departmentName: 'Driver & Transport', requestDate: addDaysIso(today, -4), targetDate: addDaysIso(today, 2), actualDate: null, responsiblePerson: 'Dedi Kurniawan', status: 'Menunggu', notes: '[Bulanan] Evaluasi kesiapan armada ambulans & servis berkala.' },
-    { id: 'sla-5', slaCode: 'SLA-2026-005', category: 'Hygiene', departmentId: 'dept-hyg', departmentName: 'Hygiene', requestDate: addDaysIso(today, -7), targetDate: addDaysIso(today, -1), actualDate: addDaysIso(today, -1), responsiblePerson: 'N. Sari', status: 'Tercapai', notes: '[Bulanan] Pest control & pengecekan isi ulang sabun/tisu seluruh lantai.' },
-    { id: 'sla-6', slaCode: 'SLA-2026-006', category: 'Aset Non Medis', departmentId: 'dept-ast', departmentName: 'Aset Non Medis', requestDate: addDaysIso(today, -10), targetDate: addDaysIso(today, 5), actualDate: null, responsiblePerson: 'T. Maharani', status: 'Menunggu', notes: '[Tahunan] Stock opname aset non-medis & penempelan QR asset tag.' },
-  ];
+  const slas: SlaRecord[] = [];
 
-  const inspections: InspectionRecord[] = [
-    {
-      id: 'insp-1',
-      inspectionCode: 'INSP-D-001',
-      inspectionType: 'Daily',
-      inspectionDate: today,
-      inspector: 'Rina Kartika',
-      location: 'Area Operasional Cleaning Service — Lt. 1, 2 & IGD',
-      checklist: [
-        { item: 'Pengepelan damp mopping disinfektan area klinis & koridor publik', passed: true },
-        { item: 'Disinfeksi high-touch surfaces (gagang pintu, nurse station, lift)', passed: true },
-        { item: 'Sanitasi toilet umum/pasien & pemasangan Wet Floor Sign', passed: true },
-        { item: 'Pengosongan tempat sampah maksimal 2/3 kapasitas', passed: true },
-      ],
-      findings: 'Seluruh area klinis dan toilet umum bersih, kering, dan wangi.',
-      evidenceRef: 'Checklist Harian CS',
-      correctiveAction: 'Pertahankan jadwal pengecekan tiap 2 jam di jam puncak poliklinik.',
-      pic: 'Rina Kartika',
-      dueDate: today,
-      status: 'Closed',
-      score: 100,
-    },
-    {
-      id: 'insp-2',
-      inspectionCode: 'INSP-D-002',
-      inspectionType: 'Daily',
-      inspectionDate: today,
-      inspector: 'A. Pratama',
-      location: 'Area Operasional Security — Pos Utama, Pos IGD & Basement',
-      checklist: [
-        { item: 'Kelengkapan personel jaga Pos Utama, Pos IGD & Pos Parkir', passed: true },
-        { item: 'Pemeriksaan akses Emergency Exit & jalur ambulans steril', passed: true },
-        { item: 'Verifikasi log Visitor, Work Permit & pengembalian kartu akses', passed: true },
-        { item: 'Uji fungsi HT komunikasi & boom gate (Non-CCTV)', passed: true },
-      ],
-      findings: 'Pos jaga lengkap dan komunikasi HT jernih.',
-      evidenceRef: 'Log Patroli Security',
-      correctiveAction: 'Lanjutkan monitoring rutin saat jam besuk sore.',
-      pic: 'A. Pratama',
-      dueDate: today,
-      status: 'Closed',
-      score: 100,
-    },
-    {
-      id: 'insp-3',
-      inspectionCode: 'INSP-W-001',
-      inspectionType: 'Weekly',
-      inspectionDate: addDaysIso(today, -2),
-      inspector: 'Hendra Wijaya',
-      location: 'Area Operasional Linen & Laundry — Gudang Linen Lt.3',
-      checklist: [
-        { item: 'Audit kebersihan rak, suhu & kelembapan gudang linen bersih (FIFO)', passed: true },
-        { item: 'Rekapitulasi linen rusak/noda permanen & pengajuan aphkir', passed: true },
-        { item: 'Pemeriksaan performa mesin cuci, dryer & setrika laundry', passed: true },
-        { item: 'Evaluasi ketepatan waktu distribusi linen antar ruangan', passed: false, note: '1 troli paviliun Lt.6 terlambat 15 menit' },
-      ],
-      findings: 'Suhu & kelembapan gudang sesuai standar; distribusi Lt.6 perlu penyesuaian jadwal lift barang.',
-      evidenceRef: 'Audit Mingguan Linen',
-      correctiveAction: 'Koordinasi slot lift servis pukul 07:30 WIB.',
-      pic: 'Hendra Wijaya',
-      dueDate: addDaysIso(today, 3),
-      status: 'Closed',
-      score: 100,
-    },
-    {
-      id: 'insp-4',
-      inspectionCode: 'INSP-M-001',
-      inspectionType: 'Monthly',
-      inspectionDate: addDaysIso(today, -5),
-      inspector: 'Admin General Affair',
-      location: 'Gedung Utama Mayapada Hospital Kuningan (9 Bagian GA)',
-      checklist: [
-        { item: 'Rekapitulasi bulanan kepatuhan SLA lintas 9 Bagian General Affairs', passed: true },
-        { item: 'Audit menyeluruh fasilitas gedung, utilitas vital & program kerja bulanan', passed: true },
-        { item: 'Stock opname aset non-medis, stok linen & perlengkapan operasional', passed: true },
-        { item: 'Review kepuasan unit layanan RS & rencana perbaikan bulan berikutnya', passed: true },
-      ],
-      findings: 'Skor kepatuhan rata-rata 9 Bagian mencapai 96,4% pada evaluasi bulanan.',
-      evidenceRef: 'Laporan Evaluasi Bulanan GA',
-      correctiveAction: 'Lanjutkan digitalisasi checklist & sinkronisasi Google Sheets.',
-      pic: 'Koordinator GA',
-      dueDate: addDaysIso(today, 10),
-      status: 'Closed',
-      score: 100,
-    },
-  ];
+  const inspections: InspectionRecord[] = [];
 
   const facilityTours: FacilityTourRecord[] = [];
 
-  const operationalChecklists: OperationalChecklistMonitorRecord[] = [
-    {
-      id: 'oc-1',
-      checklistCode: 'CHK-H-001',
-      cadence: 'Harian',
-      divisionScope: 'Security',
-      subDivisionScope: 'Patroli',
-      title: 'Patroli Keamanan & Akses Darurat 3 Shift',
-      pic: 'A. Pratama',
-      dueDate: today,
-      completedItems: 6,
-      totalItems: 6,
-      completionRate: 100,
-      status: 'Selesai',
-      items: [
-        { item: 'Pengecekan pintu darurat & tangga darurat', checked: true },
-        { item: 'Pemeriksaan ruang genset & utilitas vital', checked: true },
-        { item: 'Pengecekan segel APAR & kotak Hydrant', checked: true },
-        { item: 'Kontrol perimeter luar & penerangan malam', checked: true },
-        { item: 'Pemeriksaan keamanan area parkir basement', checked: true },
-        { item: 'Penguncian ruang farmasi & arsip luar jam kerja', checked: true },
-      ],
-    },
-    {
-      id: 'oc-2',
-      checklistCode: 'CHK-H-002',
-      cadence: 'Harian',
-      divisionScope: 'Cleaning Service',
-      subDivisionScope: 'Kebersihan & Sweeping',
-      title: 'Kebersihan Area Klinis, Toilet & Limbah Awal',
-      pic: 'Rina Kartika',
-      dueDate: today,
-      completedItems: 5,
-      totalItems: 5,
-      completionRate: 100,
-      status: 'Selesai',
-      items: [
-        { item: 'Damp mopping disinfektan area klinis & IGD', checked: true },
-        { item: 'Disinfeksi high-touch surfaces tiap shift', checked: true },
-        { item: 'Sanitasi toilet umum & pengisian sabun/tisu', checked: true },
-        { item: 'Pengangkutan sampah 2/3 kapasitas ke TPS', checked: true },
-        { item: 'Serah terima area tugas shift malam', checked: true },
-      ],
-    },
-    {
-      id: 'oc-3',
-      checklistCode: 'CHK-H-003',
-      cadence: 'Harian',
-      divisionScope: 'Linen & Laundry',
-      subDivisionScope: 'Stok Linen & Wash',
-      title: 'Siklus Penerimaan, Pencucian & Distribusi Linen',
-      pic: 'Hendra Wijaya',
-      dueDate: today,
-      completedItems: 3,
-      totalItems: 3,
-      completionRate: 100,
-      status: 'Selesai',
-      items: [
-        { item: 'Pemilahan kantong linen infeksius & non-infeksius', checked: true },
-        { item: 'Pemantauan suhu termal disinfeksi laundry', checked: true },
-        { item: 'Pencatatan stok akhir & distribusi linen bersih FIFO', checked: true },
-      ],
-    },
-  ];
+  const operationalChecklists: OperationalChecklistMonitorRecord[] = [];
 
   const workPrograms: MonthlyWorkProgramRecord[] = [];
 
@@ -728,11 +437,7 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
 
   const meetingBookings: Array<MeetingRoomBookingItem & { roomId: string }> = [];
 
-  const licenses: GaLicenseRecord[] = [
-    { id: 'lic-1', licenseCode: 'IZN-2026-001', licenseName: 'Izin Operasional Pengelolaan Parkir RS', issuer: 'Dinas Perhubungan DKI Jakarta', category: 'Outsource', issueDate: '2025-01-15', expiryDate: addDaysIso(today, 90), pic: 'Legal & GA', renewalStatus: 'Aktif', slaDays: 30, notes: 'Dokumen lengkap dan aktif.', createdAt: nowIso },
-    { id: 'lic-2', licenseCode: 'IZN-2026-002', licenseName: 'Izin TPS Limbah B3 & Kontrak Transporter', issuer: 'DLH DKI Jakarta', category: 'Outsource', issueDate: '2025-03-01', expiryDate: addDaysIso(today, 25), pic: 'PJ Hygiene', renewalStatus: 'Proses Perpanjangan', slaDays: 21, notes: 'Berkas perpanjangan sudah diunggah.', createdAt: nowIso },
-    { id: 'lic-3', licenseCode: 'IZN-2026-003', licenseName: 'Perizinan Operasional Tenant Kafetaria Lobby', issuer: 'Manajemen MHKN', category: 'Tenant', issueDate: '2025-06-01', expiryDate: addDaysIso(today, 120), pic: 'Admin GA', renewalStatus: 'Aktif', slaDays: 14, notes: 'Sertifikat laik hygiene berlaku.', createdAt: nowIso },
-  ];
+  const licenses: GaLicenseRecord[] = [];
 
   const budgets: GaBudgetRecord[] = [];
 
@@ -740,57 +445,24 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
 
   const parkingCards: ParkingCardRecord[] = [];
 
-  const accessCards: AccessCardRecord[] = [
-    { id: 'ac-1', cardNumber: 'ACS-001', holderName: 'Hendra Wijaya', employeeId: 'LIN-2222', departmentId: 'dept-lin', departmentName: 'Linen & Laundry', accessLevel: 'Akses Gedung Utama Lt.1-10', accessLocation: 'Lift Servis & Gudang Linen Lt.3', registrationDate: '2025-01-15', activationDate: '2025-01-15', expirationDate: '2026-12-31', status: 'Active', responsibleStaff: 'Admin GA', notes: 'Aktif penuh' },
-  ];
+  const accessCards: AccessCardRecord[] = [];
 
-  const parkingTransactions: ParkingTransactionRecord[] = [
-    { id: 'pt-1', txCode: 'PTX-001', txDate: today, shift: 'Pagi', cashier: 'Kasir Pos B1', parkingType: 'Mobil Umum & Pasien', transactionCount: 285, grossRevenue: 4_850_000, discount: 250_000, refund: 0, netRevenue: 4_600_000, cashPayment: 1_100_000, nonCashPayment: 3_500_000, settlementStatus: 'Settled', notes: 'Rekonsiliasi QRIS & e-Money cocok.' },
-    { id: 'pt-2', txCode: 'PTX-002', txDate: addDaysIso(today, -1), shift: 'Siang', cashier: 'Kasir Pos B1', parkingType: 'Mobil Umum & Pasien', transactionCount: 312, grossRevenue: 5_240_000, discount: 180_000, refund: 20_000, netRevenue: 5_040_000, cashPayment: 1_240_000, nonCashPayment: 3_800_000, settlementStatus: 'Settled', notes: 'Normal' },
-  ];
+  const parkingTransactions: ParkingTransactionRecord[] = [];
 
-  const audits: AuditRecord[] = [
-    {
-      id: 'aud-1',
-      auditCode: 'AUD-PRK-001',
-      auditType: 'Parking Audit',
-      auditDate: addDaysIso(today, -3),
-      auditor: 'Admin General Affair',
-      location: 'Pos Parkir B1 & Gate Utama',
-      shift: 'Pagi',
-      correctiveAction: 'Kalibrasi sensor palang parkir gate keluar.',
-      pic: 'Koordinator Parkir',
-      dueDate: addDaysIso(today, 4),
-      status: 'Closed',
-      closingDate: addDaysIso(today, -1),
-      evidenceRef: 'BA Audit Parkir',
-      checklists: [
-        { id: 'ac-c1', auditId: 'aud-1', itemText: 'Kesesuaian jumlah tiket & transaksi non-tunai', checked: true, remarks: 'Cocok 100%' },
-        { id: 'ac-c2', auditId: 'aud-1', itemText: 'Fungsi boom gate & mesin dispenser karcis', checked: true, remarks: 'Normal' },
-      ],
-      findings: [],
-    },
-  ];
+  const audits: AuditRecord[] = [];
 
   const vehicleMaintenance: VehicleMaintenanceRecord[] = [];
 
   const vehicleTax: VehicleTaxRecord[] = [];
 
-  const mortuary: MortuaryRecord[] = [
-    { id: 'mrt-1', registrationId: 'MRT-2026-001', recordDate: addDaysIso(today, -1), recordTime: '14:20', referenceNumber: 'REF-MRT-01', unit: 'Kamar Jenazah MHKN', status: 'Selesai', responsibleStaff: 'B. Santoso', notes: 'Serah terima keluarga berjalan tertib & lengkap.', attachmentId: null, completionStatus: 'Selesai', createdAt: nowIso },
-  ];
+  const mortuary: MortuaryRecord[] = [];
 
-  const hygieneItems: HygieneDispenserItemRecord[] = [
-    { id: 'hyg-i1', categoryKey: 'sabun-sanitizer', code: 'HYG-SB-01', area: 'Lobby Utama & Poliklinik Lt.1', productType: 'Hand Sanitizer Gel 500ml', vendor: 'Calmic Indonesia', statusIsi: 'Terisi Baik', stockQty: 24, stockUnit: 'Botol', minStock: 8, lastCheckedAt: nowIso, officerName: 'N. Sari', notes: 'Sensor dispenser normal', updatedAt: nowIso },
-    { id: 'hyg-i2', categoryKey: 'tisu', code: 'HYG-TS-01', area: 'Toilet Umum Lt.1 - Lt.5', productType: 'Hand Towel Tissue', vendor: 'Gudang Umum MHKN', statusIsi: 'Terisi Baik', stockQty: 42, stockUnit: 'Pack', minStock: 15, lastCheckedAt: nowIso, officerName: 'N. Sari', notes: 'Stok mencukupi', updatedAt: nowIso },
-  ];
+  const hygieneItems: HygieneDispenserItemRecord[] = [];
 
-  const activityLogs: ActivityLogRecord[] = [
-    { id: 'act-1', userId: 'usr-admin-ga', userName: 'Admin General Affair', userRole: 'SUPER_ADMIN', moduleKey: 'dashboard', action: 'INIT', entityType: 'system', entityId: 'seed', details: 'Database lokal DASHBOARD GA MHKN siap digunakan (100% Standalone Client-Side).', createdAt: nowIso },
-  ];
+  const activityLogs: ActivityLogRecord[] = [];
 
   return {
-    version: 5,
+    version: 6,
     updatedAt: nowIso,
     settings: {
       companyName: 'Mayapada Hospital Kuningan',
@@ -958,6 +630,40 @@ export function loadLocalErpDb(): LocalErpDatabase {
       );
       merged.meetingRooms = [...defaults.meetingRooms, ...preservedCustomRooms];
       merged.version = 5;
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    // Migrate v6: clear remaining legacy dummy seed transactional records without touching user-created data
+    if (!merged.version || merged.version < 6) {
+      const legacyDivIds = new Set([
+        'div-sec-1', 'div-sec-2', 'div-sec-3',
+        'div-cs-1', 'div-cs-2',
+        'div-lin-1', 'div-lin-2',
+        'div-drv-1', 'div-hyg-1',
+      ]);
+      const legacySlaIds = new Set(['sla-1', 'sla-2', 'sla-3', 'sla-4', 'sla-5', 'sla-6']);
+      const legacyInspIds = new Set(['insp-1', 'insp-2', 'insp-3', 'insp-4']);
+      const legacyOcIds = new Set(['oc-1', 'oc-2', 'oc-3']);
+      const legacyLicIds = new Set(['lic-1', 'lic-2', 'lic-3']);
+      const legacyAcIds = new Set(['ac-1']);
+      const legacyPtIds = new Set(['pt-1', 'pt-2']);
+      const legacyAudIds = new Set(['aud-1']);
+      const legacyMrtIds = new Set(['mrt-1']);
+      const legacyHygItemIds = new Set(['hyg-i1', 'hyg-i2']);
+      const legacyActIds = new Set(['act-1']);
+
+      merged.divisionOps = merged.divisionOps.filter((x) => !legacyDivIds.has(x.id));
+      merged.slas = merged.slas.filter((x) => !legacySlaIds.has(x.id));
+      merged.inspections = merged.inspections.filter((x) => !legacyInspIds.has(x.id));
+      merged.operationalChecklists = merged.operationalChecklists.filter((x) => !legacyOcIds.has(x.id));
+      merged.licenses = merged.licenses.filter((x) => !legacyLicIds.has(x.id));
+      merged.accessCards = merged.accessCards.filter((x) => !legacyAcIds.has(x.id));
+      merged.parkingTransactions = merged.parkingTransactions.filter((x) => !legacyPtIds.has(x.id));
+      merged.audits = merged.audits.filter((x) => !legacyAudIds.has(x.id));
+      merged.mortuary = merged.mortuary.filter((x) => !legacyMrtIds.has(x.id));
+      merged.hygieneItems = merged.hygieneItems.filter((x) => !legacyHygItemIds.has(x.id));
+      merged.activityLogs = merged.activityLogs.filter((x) => !legacyActIds.has(x.id));
+      merged.version = 6;
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
     }
 
@@ -2009,8 +1715,8 @@ export function buildDashboardSummaryFromLocalDb(
           targetMenu: 'vehicle-maintenance',
         });
       }
-      if (w.daysRemaining <= 7) {
-      // Rutin/Bulanan: tampil mulai 7 hari sebelum tanggalnya, tetap tampil
+      if (w.daysRemaining <= 1) {
+      // Rutin/Bulanan: tampil mulai 1 hari sebelum tanggalnya (H-1), tetap tampil
       // sebagai Terlewat bila tanggalnya sudah lewat dan belum dilaksanakan.
       operasionalKendaraanNotifications.push({
         id: `ok-wash-m-${w.id}`,

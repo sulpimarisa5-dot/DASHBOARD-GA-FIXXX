@@ -67,6 +67,7 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
       { key: 'vehicle-maintenance', label: 'Perawatan Kendaraan' },
       { key: 'fleet-usage', label: 'Rekap Pemakaian Kendaraan' },
       { key: 'fleet-log', label: 'Log Kendaraan' },
+      { key: 'fleet-manpower', label: 'Man Power' },
     ],
   },
   {
@@ -179,6 +180,7 @@ export type ErpMenuId =
   | 'fleet-usage'
   | 'fleet-log'
   | 'fleet-findings'
+  | 'fleet-manpower'
   | 'driver-sim'
   | 'parking-revenue'
   | 'vehicle-maintenance'

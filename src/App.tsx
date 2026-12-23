@@ -125,6 +125,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
   'fleet-log': 'Driver & Transport · Log Kendaraan',
   'fleet-findings': 'Driver & Transport · Temuan',
+  'fleet-manpower': 'Driver & Transport · Man Power',
   'driver-sim': 'Perizinan · Perizinan Kendaraan · SIM Driver',
   'vehicle-maintenance': 'Driver & Transport · Perawatan Kendaraan',
   'vehicle-tax': 'Perizinan · Perizinan Kendaraan',
@@ -905,6 +906,7 @@ export default function App() {
       case 'fleet-usage':
       case 'fleet-log':
       case 'fleet-findings':
+      case 'fleet-manpower':
         return (
           activeMenu === 'fleet-usage'
             ? checkGranularAccess('fleet-usage', 'fleet')
@@ -912,7 +914,9 @@ export default function App() {
               ? checkGranularAccess('fleet-log', 'fleet')
               : activeMenu === 'fleet-findings'
                 ? checkGranularAccess('fleet-findings', 'fleet')
-                : checkAccess('fleet')
+                : activeMenu === 'fleet-manpower'
+                  ? checkGranularAccess('fleet-manpower', 'fleet')
+                  : checkAccess('fleet')
         ) ? (
           <FleetManagementModule
             token={token}
@@ -931,7 +935,9 @@ export default function App() {
                   ? 'log'
                   : activeMenu === 'fleet-findings'
                     ? 'findings'
-                    : 'checklist'
+                    : activeMenu === 'fleet-manpower'
+                      ? 'manpower'
+                      : 'checklist'
             }
             onSelectVehicle={handleOpenVehicleChecklist}
             onNavigate={handleSelectMenu}
@@ -1372,6 +1378,12 @@ export default function App() {
                 label: 'Temuan',
                 visible: checkGranularAccess('fleet-findings', 'fleet'),
                 activeFor: ['fleet-findings'],
+              },
+              {
+                id: 'fleet-manpower',
+                label: 'Man Power',
+                visible: checkGranularAccess('fleet-manpower', 'fleet'),
+                activeFor: ['fleet-manpower'],
               },
             ];
             const perizinanTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [

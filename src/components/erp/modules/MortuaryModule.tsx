@@ -456,13 +456,21 @@ export function MortuaryModule({
     familySignature,
   ]);
 
+  const slide2MissingFields = useMemo(() => {
+    const s1Set = new Set(slide1MissingFields);
+    return currentFormMissingFields.filter((f) => !s1Set.has(f));
+  }, [currentFormMissingFields, slide1MissingFields]);
+
   const isSlide1Complete = slide1MissingFields.length === 0;
+  const isFormComplete = currentFormMissingFields.length === 0;
 
   const handleNextSlide = () => {
     if (!isSlide1Complete) {
       setError(
         `Lengkapi semua kolom wajib di Slide 1 terlebih dahulu sebelum masuk ke Slide 2: ${slide1MissingFields.join(', ')}.`,
       );
+      document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     setError(null);
@@ -511,6 +519,26 @@ export function MortuaryModule({
     setError(null);
     setFormSuccess(null);
     setFormWarningNotice(null);
+
+    if (!isSlide1Complete) {
+      setSlide(1);
+      setError(
+        `Semua kolom wajib Slide 1 harus terisi sebelum dapat menyimpan: ${slide1MissingFields.join(', ')}.`,
+      );
+      document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (slide2MissingFields.length > 0) {
+      setSlide(2);
+      setError(
+        `Semua kolom wajib Slide 2 harus terisi sebelum dapat menyimpan: ${slide2MissingFields.join(', ')}.`,
+      );
+      document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
 
     setSaving(true);
     try {
@@ -900,7 +928,7 @@ export function MortuaryModule({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 w-full max-w-full overflow-x-clip">
       {/* Header */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1194,14 +1222,14 @@ export function MortuaryModule({
           )}
 
           {!editingRecord && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
                   setSlide(1);
                 }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer text-center ${
                   slide === 1
                     ? 'glass-pill-active text-white'
                     : 'btn-liquid-glass text-slate-700 dark:text-slate-200'
@@ -1218,7 +1246,7 @@ export function MortuaryModule({
                     ? 'Masuk ke Slide 2 · Informasi Petugas Kamar Jenazah'
                     : `Lengkapi semua kolom Slide 1 terlebih dahulu (${slide1MissingFields.length} kolom belum terisi)`
                 }
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-55 disabled:cursor-not-allowed ${
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-55 disabled:cursor-not-allowed ${
                   slide === 2
                     ? 'glass-pill-active text-white cursor-pointer'
                     : isSlide1Complete
@@ -1232,10 +1260,10 @@ export function MortuaryModule({
             </div>
           )}
 
-          <form onSubmit={handleSubmitWizard} className="space-y-5">
+          <form onSubmit={handleSubmitWizard} noValidate className="space-y-5 w-full max-w-full min-w-0">
             {/* ==================== SLIDE 1: INFORMASI PASIEN ==================== */}
             {slide === 1 && (
-              <div className="glass-raised rounded-2xl p-5 sm:p-6 space-y-6 border border-white/85 dark:border-sky-400/20">
+              <div className="glass-raised rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6 border border-white/85 dark:border-sky-400/20 w-full max-w-full min-w-0 overflow-x-clip">
                 {/* Header Slide 1 */}
                 <div className="flex items-center gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
                   <div className="w-10 h-10 rounded-xl glass-ocean-header flex items-center justify-center text-white shadow-sm shrink-0">
@@ -1252,25 +1280,25 @@ export function MortuaryModule({
                 </div>
 
                 {/* Baris 1-4: Informasi Pasien */}
-                <div className="space-y-4">
+                <div className="space-y-4 w-full min-w-0">
                   {/* Baris 1 (2 kolom): Nama Pasien | No. RM */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Nama Pasien
+                        Nama Pasien <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         disabled={!formEditable}
                         value={patientName}
                         onChange={(e) => setPatientName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
                       />
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        No. RM
+                        No. RM <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
@@ -1278,27 +1306,29 @@ export function MortuaryModule({
                         disabled={!formEditable}
                         value={noRm}
                         onChange={(e) => setNoRm(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono"
                       />
                     </div>
                   </div>
 
                   {/* Baris 2 (1 label, 2 kolom input): Tempat, Tanggal Lahir */}
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                      Tempat, Tanggal Lahir
+                      Tempat, Tanggal Lahir <span className="text-rose-500">*</span>
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        disabled={!formEditable}
-                        value={birthPlace}
-                        onChange={(e) => setBirthPlace(e.target.value)}
-                        placeholder="Tempat Lahir"
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
-                      />
-                      <div className="relative">
-                        <Calendar className="w-3.5 h-3.5 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <div className="min-w-0">
+                        <input
+                          type="text"
+                          disabled={!formEditable}
+                          value={birthPlace}
+                          onChange={(e) => setBirthPlace(e.target.value)}
+                          placeholder="Tempat Lahir"
+                          className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
+                        />
+                      </div>
+                      <div className="relative min-w-0 w-full">
+                        <Calendar className="w-3.5 h-3.5 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
                         <input
                           type="date"
                           disabled={!formEditable}
@@ -1306,7 +1336,7 @@ export function MortuaryModule({
                           onChange={(e) => setBirthDate(e.target.value)}
                           placeholder="dd/mm/yyyy"
                           aria-label="Tanggal Lahir"
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark]"
                         />
                       </div>
                     </div>
@@ -1314,15 +1344,15 @@ export function MortuaryModule({
 
                   {/* Baris 3 (3 kolom rasio 2:1:1): Dari Ruangan | Waktu Meninggal | Jam Turun */}
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div className="md:col-span-2">
+                    <div className="md:col-span-2 min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Dari Ruangan
+                        Dari Ruangan <span className="text-rose-500">*</span>
                       </label>
                       <select
                         disabled={!formEditable}
                         value={fromRoom}
                         onChange={(e) => setFromRoom(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-medium"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-medium"
                       >
                         {DARI_RUANGAN_OPTIONS.map((room) => (
                           <option key={room} value={room}>
@@ -1332,34 +1362,34 @@ export function MortuaryModule({
                       </select>
                     </div>
 
-                    <div className="md:col-span-1">
+                    <div className="md:col-span-1 min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Waktu Meninggal
+                        Waktu Meninggal <span className="text-rose-500">*</span>
                       </label>
-                      <div className="relative">
-                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <div className="relative min-w-0 w-full">
+                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
                         <input
                           type="time"
                           disabled={!formEditable}
                           value={deathTime}
                           onChange={(e) => setDeathTime(e.target.value)}
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark]"
                         />
                       </div>
                     </div>
 
-                    <div className="md:col-span-1">
+                    <div className="md:col-span-1 min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Jam Turun
+                        Jam Turun <span className="text-rose-500">*</span>
                       </label>
-                      <div className="relative">
-                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <div className="relative min-w-0 w-full">
+                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
                         <input
                           type="time"
                           disabled={!formEditable}
                           value={downTime}
                           onChange={(e) => setDownTime(e.target.value)}
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark]"
                         />
                       </div>
                     </div>
@@ -1367,7 +1397,7 @@ export function MortuaryModule({
 
                   {/* Baris 4 (1 kolom sejajar kiri): Keterangan (Optional) */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                         Keterangan (Optional)
                       </label>
@@ -1376,7 +1406,7 @@ export function MortuaryModule({
                         disabled={!formEditable}
                         value={roomNote}
                         onChange={(e) => setRoomNote(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
                       />
                     </div>
                   </div>
@@ -1390,9 +1420,9 @@ export function MortuaryModule({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Pelayanan Ambulance
+                        Pelayanan Ambulance <span className="text-rose-500">*</span>
                       </label>
                       <select
                         disabled={!formEditable}
@@ -1402,7 +1432,7 @@ export function MortuaryModule({
                           setAmbulanceService(nextVal);
                           if (nextVal !== 'Ambulance Luar') setAmbulanceNote('');
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-xs font-medium"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-xs font-medium"
                       >
                         {AMBULANCE_OPTIONS.map((opt) => (
                           <option key={opt} value={opt}>
@@ -1412,16 +1442,16 @@ export function MortuaryModule({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Alamat Pengantaran
+                        Alamat Pengantaran <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         disabled={!formEditable}
                         value={deliveryAddress}
                         onChange={(e) => setDeliveryAddress(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-full bg-white/85 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-xs"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-xs"
                       />
                     </div>
                   </div>
@@ -1500,26 +1530,17 @@ export function MortuaryModule({
                   </div>
                 </div>
 
-                {/* Navigasi Slide 1 -> Simpan Sementara atau Lanjut ke Slide 2 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                  {formEditable ? (
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl glass-raised text-xs font-bold text-[#0D3B7A] dark:text-sky-300 border border-[#0E5A8A]/25 hover:brightness-[1.03] disabled:opacity-50"
-                    >
-                      <Save className="w-4 h-4" />
-                      {saving ? 'Menyimpan...' : editingRecord ? 'Simpan Perubahan' : 'Simpan'}
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                  <div className="flex flex-col items-end gap-1">
+                {/* Navigasi Slide 1 -> Wajib lengkapi Slide 1 & lanjut ke Slide 2 */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Semua kolom wajib Slide 1 dan Slide 2 harus terisi sebelum data dapat disimpan.
+                  </div>
+                  <div className="flex flex-col items-stretch sm:items-end gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={handleNextSlide}
                       aria-disabled={!isSlide1Complete}
-                      className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition ${
+                      className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition ${
                         isSlide1Complete
                           ? 'btn-ocean cursor-pointer'
                           : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed'
@@ -1530,7 +1551,7 @@ export function MortuaryModule({
                       <ArrowRight className="w-4 h-4" />
                     </button>
                     {!isSlide1Complete && (
-                      <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                      <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300 text-center sm:text-right">
                         {slide1MissingFields.length} kolom wajib Slide 1 belum terisi
                       </span>
                     )}
@@ -1541,7 +1562,7 @@ export function MortuaryModule({
 
             {/* ==================== SLIDE 2: INFORMASI PETUGAS KAMAR JENAZAH, DOKUMENTASI & SECURITY ==================== */}
             {slide === 2 && (
-              <div className="glass-raised rounded-2xl p-5 sm:p-6 space-y-6 border border-white/85 dark:border-sky-400/20">
+              <div className="glass-raised rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6 border border-white/85 dark:border-sky-400/20 w-full max-w-full min-w-0 overflow-x-clip">
                 {/* Header Slide 2 */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
                   <div className="flex items-center gap-3">
@@ -1561,53 +1582,53 @@ export function MortuaryModule({
                 </div>
 
                 {/* Baris 1 (3 kolom sejajar) & Baris 2 (2 kolom sejajar) */}
-                <div className="space-y-4">
+                <div className="space-y-4 w-full min-w-0">
                   {/* Baris 1: Jam Pemanggilan Petugas | Mobil in Area | Mobil Out Area */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Jam Pemanggilan Petugas
+                        Jam Pemanggilan Petugas <span className="text-rose-500">*</span>
                       </label>
-                      <div className="relative">
-                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
+                      <div className="relative min-w-0 w-full">
+                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10 transition-colors" />
                         <input
                           type="time"
                           disabled={!formEditable}
                           value={officerCallTime}
                           onChange={(e) => setOfficerCallTime(e.target.value)}
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
                         />
                       </div>
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Mobil in Area
+                        Mobil in Area <span className="text-rose-500">*</span>
                       </label>
-                      <div className="relative">
-                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
+                      <div className="relative min-w-0 w-full">
+                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10 transition-colors" />
                         <input
                           type="time"
                           disabled={!formEditable}
                           value={mobilInArea}
                           onChange={(e) => setMobilInArea(e.target.value)}
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
                         />
                       </div>
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Mobil Out Area
+                        Mobil Out Area <span className="text-rose-500">*</span>
                       </label>
-                      <div className="relative">
-                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
+                      <div className="relative min-w-0 w-full">
+                        <Clock className="w-4 h-4 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10 transition-colors" />
                         <input
                           type="time"
                           disabled={!formEditable}
                           value={mobilOutArea}
                           onChange={(e) => setMobilOutArea(e.target.value)}
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
+                          className="block w-full max-w-full min-w-0 box-border appearance-none min-h-[40px] pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-left dark:[color-scheme:dark] dark:[&::-webkit-calendar-picker-indicator]:brightness-90 dark:[&::-webkit-calendar-picker-indicator]:sepia dark:[&::-webkit-calendar-picker-indicator]:saturate-[6] dark:[&::-webkit-calendar-picker-indicator]:hue-rotate-[95deg]"
                         />
                       </div>
                     </div>
@@ -1615,28 +1636,28 @@ export function MortuaryModule({
 
                   {/* Baris 2: Diagnosa Penyakit | Jenis Penyakit */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Diagnosa Penyakit
+                        Diagnosa Penyakit <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         disabled={!formEditable}
                         value={diseaseDiagnosis}
                         onChange={(e) => setDiseaseDiagnosis(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
                       />
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Jenis Penyakit
+                        Jenis Penyakit <span className="text-rose-500">*</span>
                       </label>
                       <select
                         disabled={!formEditable}
                         value={diseaseType}
                         onChange={(e) => handleDiseaseTypeChange(e.target.value as MortuaryDiseaseType)}
-                        className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-semibold"
+                        className="block w-full max-w-full min-w-0 box-border min-h-[40px] px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-semibold"
                       >
                         <option value="">-- Pilih Jenis Penyakit --</option>
                         {DISEASE_TYPE_OPTIONS.map((opt) => (
@@ -1842,31 +1863,47 @@ export function MortuaryModule({
                   </div>
                 </div>
 
-                {/* Navigasi Slide 2: Sebelumnya & Simpan */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                {/* Navigasi Slide 2: Sebelumnya & Simpan (wajib lengkap Slide 1 & Slide 2) */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => {
                       setError(null);
                       setSlide(1);
                       document.getElementById('erp-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl glass-raised text-xs font-bold text-[#0D3B7A] dark:text-slate-200 hover:brightness-[1.03]"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl glass-raised text-xs font-bold text-[#0D3B7A] dark:text-slate-200 hover:brightness-[1.03]"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     Sebelumnya
                   </button>
 
                   {formEditable && (
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="btn-fresh inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md disabled:opacity-50"
-                    >
-                      <Save className="w-4 h-4" />
-                      {saving ? 'Menyimpan...' : editingRecord ? 'Simpan & Perbarui' : 'Simpan'}
-                    </button>
+                    <div className="flex flex-col items-stretch sm:items-end gap-1 shrink-0">
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        aria-disabled={!isFormComplete}
+                        className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold shadow-md disabled:opacity-50 transition ${
+                          isFormComplete
+                            ? 'btn-fresh cursor-pointer'
+                            : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                        }`}
+                      >
+                        {!isFormComplete ? (
+                          <Lock className="w-3.5 h-3.5" />
+                        ) : (
+                          <Save className="w-4 h-4" />
+                        )}
+                        {saving ? 'Menyimpan...' : editingRecord ? 'Simpan & Perbarui' : 'Simpan'}
+                      </button>
+                      {!isFormComplete && (
+                        <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300 text-center sm:text-right">
+                          {currentFormMissingFields.length} kolom wajib Slide 1/2 belum terisi
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1920,7 +1957,7 @@ export function MortuaryModule({
                     </option>
                   ))}
                 </select>
-                <div className="relative flex items-center">
+                <div className="relative flex items-center w-full sm:w-auto min-w-0">
                   <input
                     type="date"
                     aria-label="Filter tanggal mortuary"
@@ -1929,7 +1966,7 @@ export function MortuaryModule({
                       setFilterDate(e.target.value);
                       setPage(1);
                     }}
-                    className="px-3 py-2 rounded-xl bg-white/95 dark:bg-slate-900/90 text-[#0B2C5F] dark:text-white border border-white/70 dark:border-slate-700 text-xs font-mono font-semibold shadow-sm focus:outline-none focus:ring-2 focus:ring-white/60"
+                    className="block w-full sm:w-auto max-w-full min-w-0 box-border appearance-none min-h-[38px] px-3 py-2 rounded-xl bg-white/95 dark:bg-slate-900/90 text-[#0B2C5F] dark:text-white border border-white/70 dark:border-slate-700 text-xs font-mono font-semibold text-left shadow-sm focus:outline-none focus:ring-2 focus:ring-white/60"
                   />
                   {filterDate && (
                     <button

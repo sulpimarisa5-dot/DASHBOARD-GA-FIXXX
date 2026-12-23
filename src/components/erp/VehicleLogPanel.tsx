@@ -5,11 +5,12 @@ import {
   FileSpreadsheet,
   Fuel,
   ImagePlus,
+  Lock,
   Save,
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -71,15 +72,31 @@ function formatDateDdMmYy(iso: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
 }
 
-function getWeekBucketKey(isoDate: string): string {
-  const clean = (isoDate || '').slice(0, 10);
-  const parsed = new Date(`${clean}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return clean;
-  const day = parsed.getDay();
-  const diffToMon = (day + 6) % 7;
-  const monday = new Date(parsed);
-  monday.setDate(parsed.getDate() - diffToMon);
-  return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+function normalizePlate(plate: string): string {
+  return (plate || '').replace(/\s+/g, '').toUpperCase();
+}
+
+function parseKmDigits(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
+function formatKmInput(raw: string): string {
+  const digits = parseKmDigits(raw);
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+}
+
+function getLatestKmEndByPlate(
+  plateNumber: string,
+  source: VehicleInOutLogRecord[],
+): string | null {
+  const target = normalizePlate(plateNumber);
+  if (!target) return null;
+  const prev = source.find((item) => normalizePlate(item.plateNumber) === target);
+  if (!prev) return null;
+  const val = Math.max(0, Math.round(Number(prev.kmEnd) || 0));
+  return String(val);
 }
 
 function loadLogs(): VehicleInOutLogRecord[] {
@@ -112,8 +129,8 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   const [destination, setDestination] = useState<string>('');
   const [tripUser, setTripUser] = useState<string>('');
   const [kmStart, setKmStart] = useState<string>(() => {
-    const first = loadLogs().find((item) => item.vehicleId === (vehicles[0]?.id ?? ''));
-    return first ? String(first.kmEnd ?? '') : '';
+    const initialPlate = vehicles[0]?.plateNumber ?? '';
+    return getLatestKmEndByPlate(initialPlate, loadLogs()) ?? '';
   });
   const [kmEnd, setKmEnd] = useState<string>('');
   const [photos, setPhotos] = useState<CompressedCameraPhoto[]>([]);
@@ -127,46 +144,62 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   const [previewPhoto, setPreviewPhoto] = useState<CompressedCameraPhoto | null>(null);
   const [filterVehicleId, setFilterVehicleId] = useState<string>('ALL');
 
-  // Export Excel filter state
-  const [exportScope, setExportScope] = useState<'WEEK' | 'MONTH' | 'YEAR'>('MONTH');
-  const [exportDate, setExportDate] = useState<string>(() => getTodayIso());
-  const [exportMonth, setExportMonth] = useState<string>(() => getTodayIso().slice(0, 7));
-  const [exportYear, setExportYear] = useState<string>(() => getTodayIso().slice(0, 4));
+  // Rentang tanggal Export Excel (dd/mm/yy - dd/mm/yy)
+  const [exportDateFrom, setExportDateFrom] = useState<string>('');
+  const [exportDateTo, setExportDateTo] = useState<string>('');
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
-
-  const availableExportYears = useMemo(() => {
-    const years = new Set<string>([getTodayIso().slice(0, 4)]);
-    for (const item of logs) {
-      const yr = (item.tripDate || '').slice(0, 4);
-      if (/^\d{4}$/.test(yr)) years.add(yr);
-    }
-    return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [logs]);
 
   const selectedVehicle = useMemo(
     () => vehicles.find((v) => v.id === vehicleId) ?? vehicles[0],
     [vehicles, vehicleId],
   );
 
-  const filteredLogs = useMemo(() => {
-    if (filterVehicleId === 'ALL') return logs;
-    return logs.filter((item) => item.vehicleId === filterVehicleId);
-  }, [logs, filterVehicleId]);
+  // KM Awal otomatis terisi & terkunci dari KM Akhir terakhir per plat kendaraan
+  const lockedKmStartValue = useMemo(() => {
+    if (!selectedVehicle) return null;
+    return getLatestKmEndByPlate(selectedVehicle.plateNumber, logs);
+  }, [selectedVehicle, logs]);
 
-  // KM Awal auto sync dengan KM Akhir pada inputan sebelumnya,
-  // berlaku untuk semua plat kendaraan.
-  const latestKmEndForVehicle = (vid: string, source: VehicleInOutLogRecord[] = logs): string => {
-    const prev = source.find((item) => item.vehicleId === vid);
-    return prev ? String(prev.kmEnd ?? '') : '';
-  };
+  const isKmStartLocked = lockedKmStartValue !== null;
+
+  useEffect(() => {
+    if (lockedKmStartValue !== null) {
+      setKmStart(lockedKmStartValue);
+    }
+  }, [lockedKmStartValue]);
+
+  useEffect(() => {
+    if (!vehicleId && vehicles[0]?.id) {
+      setVehicleId(vehicles[0].id);
+    }
+  }, [vehicleId, vehicles]);
+
+  const filteredLogs = useMemo(() => {
+    return logs.filter((item) => {
+      if (filterVehicleId !== 'ALL') {
+        const filterVeh = vehicles.find((v) => v.id === filterVehicleId);
+        const matchId = item.vehicleId === filterVehicleId;
+        const matchPlate = filterVeh
+          ? normalizePlate(item.plateNumber) === normalizePlate(filterVeh.plateNumber)
+          : false;
+        if (!matchId && !matchPlate) return false;
+      }
+      const d = (item.tripDate || '').slice(0, 10);
+      if (exportDateFrom && d < exportDateFrom) return false;
+      if (exportDateTo && d > exportDateTo) return false;
+      return true;
+    });
+  }, [logs, filterVehicleId, vehicles, exportDateFrom, exportDateTo]);
 
   const handleVehicleChange = (nextId: string) => {
     setVehicleId(nextId);
-    setKmStart(latestKmEndForVehicle(nextId));
     const match = vehicles.find((v) => v.id === nextId);
+    const locked = match ? getLatestKmEndByPlate(match.plateNumber, logs) : null;
+    setKmStart(locked ?? '');
     if (match?.driver && !driverName.trim()) {
       setDriverName(match.driver);
+      setSignerName(match.driver);
     }
   };
 
@@ -235,8 +268,8 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       fuelLiters: parsedFuel,
       destination: destination.trim(),
       user: tripUser.trim(),
-      kmStart: Number(kmStart) || 0,
-      kmEnd: Number(kmEnd) || 0,
+      kmStart: Number(parseKmDigits(kmStart)) || 0,
+      kmEnd: Number(parseKmDigits(kmEnd)) || 0,
       photos,
       signerName: signerName.trim(),
       signatureData,
@@ -259,7 +292,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     setFuelLiters('');
     setDestination('');
     setTripUser('');
-    setKmStart(String(Number(kmEnd) || 0));
+    setKmStart(String(Number(parseKmDigits(kmEnd)) || 0));
     setKmEnd('');
     setPhotos([]);
     setSignerName('');
@@ -274,23 +307,18 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   };
 
   const handleExportExcel = () => {
-    const targetWeekKey = getWeekBucketKey(exportDate);
-    const exportList = filteredLogs.filter((rec) => {
-      const d = (rec.tripDate || '').slice(0, 10);
-      if (exportScope === 'WEEK') return getWeekBucketKey(d) === targetWeekKey;
-      if (exportScope === 'MONTH') return d.slice(0, 7) === exportMonth;
-      return d.slice(0, 4) === exportYear;
-    });
-
+    const exportList = filteredLogs;
     const periodLabel =
-      exportScope === 'WEEK'
-        ? `Minggu ${formatDateDdMmYy(targetWeekKey)}`
-        : exportScope === 'MONTH'
-          ? `Bulan ${exportMonth}`
-          : `Tahun ${exportYear}`;
+      exportDateFrom || exportDateTo
+        ? `${exportDateFrom ? formatDateDdMmYy(exportDateFrom) : 'Awal'} - ${exportDateTo ? formatDateDdMmYy(exportDateTo) : 'Sekarang'}`
+        : 'Semua Periode';
+    const fileRange =
+      exportDateFrom || exportDateTo
+        ? `${exportDateFrom || 'awal'}_sd_${exportDateTo || 'sekarang'}`
+        : 'semua-periode';
 
     exportRowsToExcel(
-      `Log-Kendaraan-${exportScope === 'WEEK' ? targetWeekKey : exportScope === 'MONTH' ? exportMonth : exportYear}`,
+      `Log-Kendaraan-${fileRange}`,
       'Laporan Log In Out Kendaraan Operasional MHKN',
       [
         'Tanggal',
@@ -389,7 +417,11 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               type="text"
               required
               value={driverName}
-              onChange={(e) => setDriverName(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDriverName(next);
+                setSignerName(next);
+              }}
               placeholder="Masukkan nama driver"
               className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
             />
@@ -459,29 +491,48 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
         {/* Baris 3: KM Awal | KM Akhir */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              KM Awal
-            </label>
-            <input
-              type="number"
-              step="any"
-              min={0}
-              value={kmStart}
-              onChange={(e) => setKmStart(e.target.value)}
-              placeholder="0"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
-            />
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                KM Awal
+              </label>
+              {isKmStartLocked && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  Auto-Lock
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type="text"
+                inputMode="numeric"
+                readOnly={isKmStartLocked}
+                tabIndex={isKmStartLocked ? -1 : undefined}
+                value={formatKmInput(kmStart)}
+                onChange={(e) => {
+                  if (!isKmStartLocked) setKmStart(parseKmDigits(e.target.value));
+                }}
+                placeholder="0"
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono focus:outline-none ${
+                  isKmStartLocked
+                    ? 'border border-emerald-300/80 dark:border-emerald-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none pr-8'
+                    : 'glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40'
+                }`}
+              />
+              {isKmStartLocked && (
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
               KM Akhir
             </label>
             <input
-              type="number"
-              step="any"
-              min={0}
-              value={kmEnd}
-              onChange={(e) => setKmEnd(e.target.value)}
+              type="text"
+              inputMode="numeric"
+              value={formatKmInput(kmEnd)}
+              onChange={(e) => setKmEnd(parseKmDigits(e.target.value))}
               placeholder="0"
               className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
             />
@@ -600,7 +651,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
         <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/70 dark:border-slate-700/60">
           <div>
             <h3 className="text-sm font-extrabold text-[#0D3B7A] dark:text-white">
-              Riwayat Catatan In Out Kendaraan ({filteredLogs.length})
+              Riwayat Catatan In Out Kendaraan
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Arsip pergerakan masuk/keluar, pengisian BBM, kilometer, foto dokumentasi, dan paraf digital.
@@ -621,49 +672,36 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               ))}
             </select>
 
-            <select
-              aria-label="Periode export Excel log kendaraan"
-              value={exportScope}
-              onChange={(e) => setExportScope(e.target.value as 'WEEK' | 'MONTH' | 'YEAR')}
-              className="glass-sunken rounded-xl px-3 py-1.5 text-xs font-semibold text-[#0D3B7A] dark:text-slate-100 cursor-pointer"
-            >
-              <option value="WEEK">Minggu</option>
-              <option value="MONTH">Bulan</option>
-              <option value="YEAR">Tahun</option>
-            </select>
-
-            {exportScope === 'WEEK' && (
+            <div className="glass-sunken rounded-xl inline-flex items-center gap-1.5 px-2.5 py-1.5">
               <input
                 type="date"
-                aria-label="Pilih tanggal minggu export log"
-                value={exportDate}
-                onChange={(e) => setExportDate(e.target.value)}
-                className="glass-sunken rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-700 dark:text-slate-200"
+                aria-label="Tanggal mulai export log (dd/mm/yy)"
+                value={exportDateFrom}
+                onChange={(e) => setExportDateFrom(e.target.value)}
+                className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
               />
-            )}
-            {exportScope === 'MONTH' && (
+              <span className="text-[11px] font-bold text-slate-400">-</span>
               <input
-                type="month"
-                aria-label="Pilih bulan export log"
-                value={exportMonth}
-                onChange={(e) => setExportMonth(e.target.value)}
-                className="glass-sunken rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-700 dark:text-slate-200"
+                type="date"
+                aria-label="Tanggal akhir export log (dd/mm/yy)"
+                value={exportDateTo}
+                onChange={(e) => setExportDateTo(e.target.value)}
+                className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
               />
-            )}
-            {exportScope === 'YEAR' && (
-              <select
-                aria-label="Pilih tahun export log"
-                value={exportYear}
-                onChange={(e) => setExportYear(e.target.value)}
-                className="glass-sunken rounded-xl px-3 py-1.5 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                {availableExportYears.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {yr}
-                  </option>
-                ))}
-              </select>
-            )}
+              {(exportDateFrom || exportDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportDateFrom('');
+                    setExportDateTo('');
+                  }}
+                  title="Reset rentang tanggal"
+                  className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
 
             <button
               type="button"
