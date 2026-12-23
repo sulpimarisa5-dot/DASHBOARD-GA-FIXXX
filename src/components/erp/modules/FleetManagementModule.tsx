@@ -49,7 +49,6 @@ import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
-import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
 import { VehicleLogPanel } from '../VehicleLogPanel';
 
@@ -60,10 +59,10 @@ interface FleetManagementModuleProps {
   userName: string;
   departments: DepartmentRecord[];
   fleetDailyStatus?: DashboardFleetDailyChecklistSummary;
-  fleetFindings?: { daily: FleetFindingItem[]; weekly: FleetFindingItem[] };
+  fleetFindings?: { daily: FleetFindingItem[]; weekly: FleetFindingItem[]; periodik: FleetFindingItem[] };
   selectedShift?: 'P' | 'S' | 'M';
   onSelectShift?: (shift: 'P' | 'S' | 'M') => void;
-  sectionMode?: 'checklist' | 'usage' | 'log' | 'findings' | 'manpower';
+  sectionMode?: 'checklist' | 'usage' | 'log' | 'findings';
   onSelectVehicle?: (vehicle: SelectedChecklistVehicle) => void;
   onNavigate?: (menu: ErpMenuId) => void;
   onChecklistChanged?: () => void | Promise<void>;
@@ -86,25 +85,6 @@ const PRESET_VEHICLE_CARDS: PresetVehicleCard[] = [
   { plateNumber: 'B 1792 SIX', electronicCard: '0145014700028233', rfidCard: 'D2D08F82', vehicleName: 'AMBULANCE LUXIO' },
   { plateNumber: 'B 1794 SIX', electronicCard: '0145014700035519', rfidCard: 'D2D5C212', vehicleName: 'AMBULANCE HIACE' },
 ];
-
-const KURIR_ELECTRONIC_CARD_OPTION: {
-  id: string;
-  plateNumber: string;
-  displayName: string;
-  driver: string;
-  preset: PresetVehicleCard;
-} = {
-  id: 'preset-KURIR',
-  plateNumber: 'KURIR',
-  displayName: 'Kurir',
-  driver: '',
-  preset: {
-    plateNumber: 'KURIR',
-    electronicCard: '0145014700035501',
-    rfidCard: '',
-    vehicleName: 'Kurir',
-  },
-};
 
 const PURPOSE_OPTIONS: Record<'Mobil' | 'Ambulance' | 'Motor', string[]> = {
   Mobil: [
@@ -305,37 +285,21 @@ export function FleetManagementModule({
     return options;
   }, [vehicles]);
 
-  const electronicCardVehicleOptions = useMemo(
-    () => [...cardVehicleOptions, KURIR_ELECTRONIC_CARD_OPTION],
-    [cardVehicleOptions],
-  );
-
-  const activeCardVehicleOptions =
-    cardTab === 'Elektronik' ? electronicCardVehicleOptions : cardVehicleOptions;
-
   const selectedVehicleOption = useMemo(
-    () => activeCardVehicleOptions.find((o) => o.id === cVehicleId),
-    [activeCardVehicleOptions, cVehicleId],
-  );
-
-  const selectedTopUpOption = useMemo(
-    () => activeCardVehicleOptions.find((o) => o.id === tVehicleId),
-    [activeCardVehicleOptions, tVehicleId],
+    () => cardVehicleOptions.find((o) => o.id === cVehicleId),
+    [cardVehicleOptions, cVehicleId],
   );
 
   const isCardNumberLocked = Boolean(selectedVehicleOption?.preset);
-  const isTopUpCardNumberLocked = Boolean(selectedTopUpOption?.preset);
 
   const load = useCallback(async () => {
     try {
       const [fleetRes, cardRes] = await Promise.all([
         erpApi.getFleet(token),
-        erpApi.getVehicleCardUsage(token).catch(() => null),
+        erpApi.getVehicleCardUsage(token).catch(() => ({ records: [] })),
       ]);
       setVehicles(fleetRes.vehicles);
-      if (cardRes && Array.isArray(cardRes.records)) {
-        setCardRecords([...cardRes.records]);
-      }
+      setCardRecords(cardRes.records);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data armada.');
     }
@@ -412,11 +376,11 @@ export function FleetManagementModule({
     setError(null);
     const filteredOpt =
       cardVehicleFilter !== 'ALL'
-        ? activeCardVehicleOptions.find(
+        ? cardVehicleOptions.find(
             (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
           )
         : undefined;
-    const defaultOpt = filteredOpt ?? activeCardVehicleOptions[0];
+    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
     if (defaultOpt) {
       setCVehicleId(defaultOpt.id);
       setCDriver('');
@@ -448,7 +412,7 @@ export function FleetManagementModule({
 
   const handleCardVehicleChange = (vid: string) => {
     setCVehicleId(vid);
-    const opt = activeCardVehicleOptions.find((x) => x.id === vid);
+    const opt = cardVehicleOptions.find((x) => x.id === vid);
     setCDriver('');
     if (opt?.preset) {
       setCCardNumber(resolveCardNumberForOption(opt, cardTab));
@@ -652,9 +616,8 @@ export function FleetManagementModule({
           : [];
     const locationString = cleanLocations.join(' • ');
 
-    const realDate = getTodayIso();
     try {
-      const created = await erpApi.createVehicleCardUsage(token, {
+      await erpApi.createVehicleCardUsage(token, {
         cardType: cardTab,
         cardNumber: cCardNumber.trim(),
         vehicleId: cVehicleId,
@@ -662,7 +625,7 @@ export function FleetManagementModule({
         plateNumber: selectedVehicleOption?.plateNumber ?? '',
         driver: cDriver.trim(),
         user: cUser.trim(),
-        usageDate: realDate,
+        usageDate: cDate,
         location: locationString,
         locations: cleanLocations,
         purpose: cPurpose === 'Lainnya' ? `Lainnya: ${cPurposeNote.trim()}` : cPurpose,
@@ -684,16 +647,10 @@ export function FleetManagementModule({
       // Auto sync: riwayat langsung diperbarui tanpa refresh, dan
       // filter kendaraan dikembalikan ke Semua Kendaraan agar catatan
       // yang baru diinput langsung terlihat di kotak riwayat.
-      if (created?.record) {
-        setCardRecords((prev) => [
-          created.record,
-          ...prev.filter((r) => r.id !== created.record.id),
-        ]);
-      }
       setCardVehicleFilter('ALL');
-      setRiwayatMonthKey(realDate.slice(0, 7));
-      setCardModalOpen(false);
+      if (cDate) setRiwayatMonthKey(cDate.slice(0, 7));
       await load();
+      setCardModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan rekap pemakaian kartu.');
@@ -704,7 +661,6 @@ export function FleetManagementModule({
     setError(null);
     try {
       await erpApi.deleteVehicleCardUsage(token, id);
-      setCardRecords((prev) => prev.filter((r) => r.id !== id));
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -728,11 +684,11 @@ export function FleetManagementModule({
     }
     const filteredOpt =
       cardVehicleFilter !== 'ALL'
-        ? activeCardVehicleOptions.find(
+        ? cardVehicleOptions.find(
             (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
           )
         : undefined;
-    const defaultOpt = filteredOpt ?? activeCardVehicleOptions[0];
+    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
     if (defaultOpt) {
       setTVehicleId(defaultOpt.id);
       setTCardNumber(resolveCardNumberForOption(defaultOpt, cardTab));
@@ -751,7 +707,7 @@ export function FleetManagementModule({
 
   const handleTopUpVehicleChange = (vid: string) => {
     setTVehicleId(vid);
-    const opt = activeCardVehicleOptions.find((x) => x.id === vid);
+    const opt = cardVehicleOptions.find((x) => x.id === vid);
     setTCardNumber(opt?.preset ? resolveCardNumberForOption(opt, cardTab) : '');
     if (opt) setTInitialBalance(String(latestBalanceForPlate(opt.plateNumber)));
   };
@@ -771,10 +727,10 @@ export function FleetManagementModule({
       setError('Bukti Dokumentasi wajib diisi. Upload foto terlebih dahulu sebelum menyimpan.');
       return;
     }
-    const opt = activeCardVehicleOptions.find((x) => x.id === tVehicleId);
+    const opt = cardVehicleOptions.find((x) => x.id === tVehicleId);
     const isRfidPool = cardTab === 'RFID';
     try {
-      const created = await erpApi.createVehicleCardUsage(token, {
+      await erpApi.createVehicleCardUsage(token, {
         cardType: cardTab,
         cardNumber: isRfidPool ? 'Semua Kartu RFID' : tCardNumber.trim(),
         vehicleId: isRfidPool ? '' : tVehicleId,
@@ -799,16 +755,10 @@ export function FleetManagementModule({
         notes: tNotes.trim(),
         evidencePhotos: tEvidencePhotos,
       });
-      if (created?.record) {
-        setCardRecords((prev) => [
-          created.record,
-          ...prev.filter((r) => r.id !== created.record.id),
-        ]);
-      }
       setCardVehicleFilter('ALL');
       if (tDate) setRiwayatMonthKey(tDate.slice(0, 7));
-      setTopUpModalOpen(false);
       await load();
+      setTopUpModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan top up kartu.');
@@ -1027,9 +977,7 @@ export function FleetManagementModule({
                 ? 'Log Kendaraan'
                 : sectionMode === 'findings'
                   ? 'Temuan'
-                  : sectionMode === 'manpower'
-                    ? 'Man Power'
-                    : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
+                  : `Ceklist Kendaraan Operasional (${vehicles.length} Unit)`}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {sectionMode === 'usage'
@@ -1038,9 +986,7 @@ export function FleetManagementModule({
                 ? 'Pencatatan keluar-masuk kendaraan operasional, pengisian bahan bakar, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
                 : sectionMode === 'findings'
                   ? 'Daftar temuan keterlambatan Checklist Monitoring Kendaraan (Daily) dan Pencucian Kendaraan mingguan (Weekly).'
-                  : sectionMode === 'manpower'
-                    ? 'Pengelolaan jadwal dinas serta monitoring sertifikasi wajib driver dan kurir.'
-                    : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
+                  : 'Pemantauan ceklis operasional 3 shift armada Mayapada Hospital Kuningan — klik kendaraan untuk membuka Kartu Pemeriksaan.'}
           </p>
         </div>
       </div>
@@ -1083,18 +1029,9 @@ export function FleetManagementModule({
         <FleetFindingsSection
           dailyFindings={fleetFindings?.daily ?? []}
           weeklyFindings={fleetFindings?.weekly ?? []}
+          periodikFindings={fleetFindings?.periodik ?? []}
           canDelete={canDelete}
           onNavigate={onNavigate}
-        />
-      )}
-
-      {/* ==================== MODE 5: MAN POWER (JADWAL DINAS & SERTIFIKASI WAJIB) ==================== */}
-      {sectionMode === 'manpower' && (
-        <DriverManPowerPanel
-          userName={userName}
-          canCreate={canCreate}
-          canEdit={canEdit}
-          canDelete={canDelete}
         />
       )}
 
@@ -1105,12 +1042,7 @@ export function FleetManagementModule({
             <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
               <button
                 type="button"
-                onClick={() => {
-                  setCardTab('RFID');
-                  if (normalizePlate(cardVehicleFilter) === 'KURIR') {
-                    setCardVehicleFilter('ALL');
-                  }
-                }}
+                onClick={() => setCardTab('RFID')}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                   cardTab === 'RFID'
                     ? 'btn-ocean shadow-sm'
@@ -1163,9 +1095,9 @@ export function FleetManagementModule({
               className="ml-auto px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
             >
               <option value="ALL">Semua Kendaraan</option>
-              {activeCardVehicleOptions.map((opt) => (
+              {cardVehicleOptions.map((opt) => (
                 <option key={opt.id} value={opt.plateNumber}>
-                  {opt.plateNumber === 'KURIR' ? 'Kurir' : `${opt.plateNumber} — ${opt.displayName}`}
+                  {opt.plateNumber} — {opt.displayName}
                 </option>
               ))}
             </select>
@@ -1295,7 +1227,6 @@ export function FleetManagementModule({
                       <th className="px-4 py-3 font-semibold">Keperluan &amp; Catatan/Bukti</th>
                       <th className="px-4 py-3 font-semibold">BBM (L)</th>
                       <th className="px-4 py-3 font-semibold">Saldo Awal</th>
-                      <th className="px-4 py-3 font-semibold">BBM (Rp)</th>
                       <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
                       <th className="px-4 py-3 font-semibold">User</th>
                       <th className="px-4 py-3 font-semibold">Portal</th>
@@ -1305,8 +1236,8 @@ export function FleetManagementModule({
                     <>
                       <th className="px-4 py-3 font-semibold">Keperluan/Tujuan</th>
                       <th className="px-4 py-3 font-semibold">Gerbang Tol/Parkir</th>
-                      <th className="px-4 py-3 font-semibold">Saldo Awal</th>
                       <th className="px-4 py-3 font-semibold">Pemakaian (Rp)</th>
+                      <th className="px-4 py-3 font-semibold">Saldo Awal</th>
                       <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
                       <th className="px-4 py-3 font-semibold">Driver</th>
                       <th className="px-4 py-3 font-semibold">User</th>
@@ -1319,7 +1250,7 @@ export function FleetManagementModule({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {displayCardRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={cardTab === 'RFID' ? 11 : 12} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada catatan pemakaian Kartu {cardTab}. Klik tombol &ldquo;Catat Pemakaian Kartu {cardTab}&rdquo; untuk menambahkan data.
                     </td>
                   </tr>
@@ -1376,9 +1307,6 @@ export function FleetManagementModule({
                             <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
                               {formatIdr(saldoAwal)}
                             </td>
-                            <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
-                              {formatIdr(typeof r.fuelCost === 'number' ? r.fuelCost : getUsageSpendAmount(r))}
-                            </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
                               {formatIdr(r.balanceAfter)}
                             </td>
@@ -1413,11 +1341,11 @@ export function FleetManagementModule({
                                 '-'
                               )}
                             </td>
-                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
-                              {formatIdr(saldoAwal)}
-                            </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
                               {formatIdr(getUsageSpendAmount(r))}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
+                              {formatIdr(saldoAwal)}
                             </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
                               {formatIdr(r.balanceAfter)}
@@ -1616,9 +1544,9 @@ export function FleetManagementModule({
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
-                  {activeCardVehicleOptions.map((v) => (
+                  {cardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.plateNumber === 'KURIR' ? 'Kurir' : `${v.plateNumber} — ${v.displayName}`}
+                      {v.plateNumber} — {v.displayName}
                     </option>
                   ))}
                 </select>
@@ -1626,36 +1554,16 @@ export function FleetManagementModule({
               )}
               {cardTab !== 'RFID' && (
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Nomor Kartu {cardTab}
-                  </label>
-                  {isTopUpCardNumberLocked && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
-                      <Lock className="w-2.5 h-2.5" />
-                      Auto-Lock
-                    </span>
-                  )}
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    readOnly={isTopUpCardNumberLocked}
-                    value={tCardNumber}
-                    onChange={(e) => {
-                      if (!isTopUpCardNumberLocked) setTCardNumber(e.target.value);
-                    }}
-                    placeholder="Contoh: 0145014700028225"
-                    className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${
-                      isTopUpCardNumberLocked
-                        ? 'border-emerald-300/80 dark:border-emerald-800 bg-slate-100/90 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 cursor-not-allowed pr-8'
-                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
-                    }`}
-                  />
-                  {isTopUpCardNumberLocked && (
-                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  )}
-                </div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Nomor Kartu {cardTab}
+                </label>
+                <input
+                  type="text"
+                  value={tCardNumber}
+                  onChange={(e) => setTCardNumber(e.target.value)}
+                  placeholder="Contoh: 0145014700028225"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
               </div>
               )}
               <div>
@@ -1829,9 +1737,9 @@ export function FleetManagementModule({
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
-                  {activeCardVehicleOptions.map((v) => (
+                  {cardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.plateNumber === 'KURIR' ? 'Kurir' : `${v.plateNumber} — ${v.displayName}`}
+                      {v.plateNumber} — {v.displayName}
                     </option>
                   ))}
                 </select>
@@ -1901,22 +1809,15 @@ export function FleetManagementModule({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Tanggal
-                  </label>
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[#00A859] dark:text-emerald-300 text-[10px] font-bold">
-                    <Lock className="w-2.5 h-2.5" />
-                    Auto-Lock
-                  </span>
-                </div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Tanggal
+                </label>
                 <input
                   type="date"
                   required
-                  readOnly
-                  tabIndex={-1}
-                  value={getTodayIso()}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none"
+                  value={cDate}
+                  onChange={(e) => setCDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
               <div>
@@ -2374,15 +2275,17 @@ function saveDismissedFindingIds(ids: Set<string>) {
 function FleetFindingsSection({
   dailyFindings,
   weeklyFindings,
+  periodikFindings,
   canDelete,
   onNavigate,
 }: {
   dailyFindings: FleetFindingItem[];
   weeklyFindings: FleetFindingItem[];
+  periodikFindings: FleetFindingItem[];
   canDelete: boolean;
   onNavigate?: (menu: ErpMenuId) => void;
 }) {
-  const [tab, setTab] = useState<'daily' | 'weekly'>('daily');
+  const [tab, setTab] = useState<'daily' | 'weekly' | 'periodik'>('daily');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const nowForFindings = new Date();
@@ -2399,15 +2302,19 @@ function FleetFindingsSection({
     () => weeklyFindings.filter((item) => !dismissedIds.has(item.id)),
     [weeklyFindings, dismissedIds],
   );
+  const visiblePeriodik = useMemo(
+    () => periodikFindings.filter((item) => !dismissedIds.has(item.id)),
+    [periodikFindings, dismissedIds],
+  );
   const findingYears = useMemo(() => {
     const years = new Set<string>([String(new Date().getFullYear())]);
-    for (const item of [...dailyFindings, ...weeklyFindings]) {
+    for (const item of [...dailyFindings, ...weeklyFindings, ...periodikFindings]) {
       const y = (item.date || '').slice(0, 4);
       if (y) years.add(y);
     }
     return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [dailyFindings, weeklyFindings]);
-  const activeListAll = tab === 'daily' ? visibleDaily : visibleWeekly;
+  }, [dailyFindings, weeklyFindings, periodikFindings]);
+  const activeListAll = tab === 'daily' ? visibleDaily : tab === 'weekly' ? visibleWeekly : visiblePeriodik;
   const activeList = activeListAll.filter(
     (item) => (item.date || '').slice(0, 7) === `${findingYear}-${findingMonth}`,
   );
@@ -2418,8 +2325,8 @@ function FleetFindingsSection({
   const handleExportFindingsPdf = () => {
     const periodLabel = `${FINDING_MONTH_LABELS[Number(findingMonth) - 1]} ${findingYear}`;
     exportRowsToPdf(
-      `Riwayat_Temuan_${tab === 'daily' ? 'Daily' : 'Weekly'}_${findingYear}-${findingMonth}`,
-      `Riwayat Temuan ${tab === 'daily' ? 'Daily — Checklist Monitoring Kendaraan' : 'Weekly — Pencucian Kendaraan'}`,
+      `Riwayat_Temuan_${tab === 'daily' ? 'Daily' : tab === 'weekly' ? 'Weekly' : 'Periodik'}_${findingYear}-${findingMonth}`,
+      `Riwayat Temuan ${tab === 'daily' ? 'Daily — Checklist Monitoring Kendaraan' : tab === 'weekly' ? 'Weekly — Pencucian Kendaraan' : 'Periodik — Temuan Monthly Driver & Transport'}`,
       ['Tanggal', 'Kendaraan & Plat', 'Kategori', 'Keterangan'],
       activeList.map((item) => ({
         Tanggal: formatDdMmYy(item.date),
@@ -2501,6 +2408,32 @@ function FleetFindingsSection({
             {visibleWeekly.length}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab('periodik');
+            setConfirmDeleteId(null);
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer ${
+            tab === 'periodik'
+              ? 'bg-[#0D3B7A] text-white shadow-sm'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <span>Periodik</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+              tab === 'periodik'
+                ? 'bg-white/20 text-white'
+                : visiblePeriodik.length > 0
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-emerald-500/15 text-[#00A859]'
+            }`}
+          >
+            {visiblePeriodik.length}
+          </span>
+        </button>
       </div>
 
       {/* History Table Card */}
@@ -2524,12 +2457,16 @@ function FleetFindingsSection({
               <h2 className="text-sm font-bold text-[#0D3B7A] dark:text-white">
                 {tab === 'daily'
                   ? 'Riwayat Temuan Daily — Checklist Monitoring Kendaraan'
-                  : 'Riwayat Temuan Weekly — Pencucian Kendaraan Mingguan'}
+                  : tab === 'weekly'
+                    ? 'Riwayat Temuan Weekly — Pencucian Kendaraan Mingguan'
+                    : 'Riwayat Temuan Periodik — Temuan Monthly Driver & Transport'}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {tab === 'daily'
                   ? 'Riwayat shift checklist kendaraan yang tidak terlaksana setelah melewati 1 hari.'
-                  : 'Riwayat jadwal pencucian kendaraan mingguan yang tidak dilaksanakan melewati jadwal.'}
+                  : tab === 'weekly'
+                    ? 'Riwayat jadwal pencucian kendaraan mingguan yang tidak dilaksanakan melewati jadwal.'
+                    : 'Keseluruhan temuan monthly yang ada pada menu Driver & Transport.'}
               </p>
             </div>
           </div>
@@ -2586,7 +2523,7 @@ function FleetFindingsSection({
               </div>
               <div>
                 <div className="text-sm font-bold text-[#007F43] dark:text-emerald-300">
-                  Tidak ada riwayat temuan {tab === 'daily' ? 'Daily' : 'Weekly'}
+                  Tidak ada riwayat temuan {tab === 'daily' ? 'Daily' : tab === 'weekly' ? 'Weekly' : 'Periodik'}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400">
                   {tab === 'daily'

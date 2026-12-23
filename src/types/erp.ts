@@ -67,7 +67,6 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
       { key: 'vehicle-maintenance', label: 'Perawatan Kendaraan' },
       { key: 'fleet-usage', label: 'Rekap Pemakaian Kendaraan' },
       { key: 'fleet-log', label: 'Log Kendaraan' },
-      { key: 'fleet-manpower', label: 'Man Power' },
     ],
   },
   {
@@ -180,7 +179,6 @@ export type ErpMenuId =
   | 'fleet-usage'
   | 'fleet-log'
   | 'fleet-findings'
-  | 'fleet-manpower'
   | 'driver-sim'
   | 'parking-revenue'
   | 'vehicle-maintenance'
@@ -389,7 +387,7 @@ export interface MasterItemRecord {
   isActive: boolean;
 }
 
-export type MortuaryDiseaseType = '' | 'Menular' | 'Tidak Menular' | 'Antraks' | 'Ebola';
+export type MortuaryDiseaseType = '' | 'Menular' | 'Tidak Menular' | 'Penyakit Khusus (Antraks, Ebola)' | 'Antraks' | 'Ebola';
 
 export interface MortuaryDocumentationPhoto {
   dataUrl: string;
@@ -1246,6 +1244,7 @@ export interface ErpDashboardSummary {
     fleetFindings?: {
       daily: FleetFindingItem[];
       weekly: FleetFindingItem[];
+      periodik: FleetFindingItem[];
     };
   };
   workPrograms: {
@@ -1318,7 +1317,7 @@ export interface OperasionalKendaraanNotificationItem {
 
 export interface FleetFindingItem {
   id: string;
-  period: 'daily' | 'weekly';
+  period: 'daily' | 'weekly' | 'periodik';
   category: 'Checklist Monitoring' | 'Pencucian Kendaraan';
   date: string;
   plateNumber: string;
