@@ -32,7 +32,6 @@ export const CLEANING_SLOTS: Array<{
   { key: 'M1', label: 'M1', shortDesc: 'Mingguan 1', washTypeLabel: 'Mingguan' },
   { key: 'M2', label: 'M2', shortDesc: 'Mingguan 2', washTypeLabel: 'Mingguan' },
   { key: 'M3', label: 'M3', shortDesc: 'Mingguan 3', washTypeLabel: 'Mingguan' },
-  { key: 'M4', label: 'M4', shortDesc: 'Mingguan 4', washTypeLabel: 'Mingguan' },
   { key: 'R', label: 'R', shortDesc: 'Rutin', washTypeLabel: 'Rutin' },
 ];
 
