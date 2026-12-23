@@ -111,7 +111,10 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   const [fuelLiters, setFuelLiters] = useState<string>('');
   const [destination, setDestination] = useState<string>('');
   const [tripUser, setTripUser] = useState<string>('');
-  const [kmStart, setKmStart] = useState<string>('');
+  const [kmStart, setKmStart] = useState<string>(() => {
+    const first = loadLogs().find((item) => item.vehicleId === (vehicles[0]?.id ?? ''));
+    return first ? String(first.kmEnd ?? '') : '';
+  });
   const [kmEnd, setKmEnd] = useState<string>('');
   const [photos, setPhotos] = useState<CompressedCameraPhoto[]>([]);
   const [signerName, setSignerName] = useState<string>('');
@@ -151,8 +154,16 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     return logs.filter((item) => item.vehicleId === filterVehicleId);
   }, [logs, filterVehicleId]);
 
+  // KM Awal auto sync dengan KM Akhir pada inputan sebelumnya,
+  // berlaku untuk semua plat kendaraan.
+  const latestKmEndForVehicle = (vid: string, source: VehicleInOutLogRecord[] = logs): string => {
+    const prev = source.find((item) => item.vehicleId === vid);
+    return prev ? String(prev.kmEnd ?? '') : '';
+  };
+
   const handleVehicleChange = (nextId: string) => {
     setVehicleId(nextId);
+    setKmStart(latestKmEndForVehicle(nextId));
     const match = vehicles.find((v) => v.id === nextId);
     if (match?.driver && !driverName.trim()) {
       setDriverName(match.driver);
@@ -248,7 +259,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     setFuelLiters('');
     setDestination('');
     setTripUser('');
-    setKmStart('');
+    setKmStart(String(Number(kmEnd) || 0));
     setKmEnd('');
     setPhotos([]);
     setSignerName('');
@@ -367,7 +378,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               required
               value={tripDate}
               onChange={(e) => setTripDate(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              className="block w-full max-w-full min-w-0 box-border appearance-none px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
             />
           </div>
           <div>
