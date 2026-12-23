@@ -1523,8 +1523,8 @@ export function VehicleMaintenanceModule({
                     onChange={(e) => setUpcomingWashMonth(e.target.value)}
                     className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
                   >
-                    {['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'].map((name, i) => (
-                      <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((mm) => (
+                      <option key={mm} value={mm}>{mm}/{getTodayIso().slice(2, 4)}</option>
                     ))}
                   </select>
                   <button
@@ -1546,12 +1546,13 @@ export function VehicleMaintenanceModule({
                       <th className="px-4 py-3 font-semibold">Lokasi</th>
                       <th className="px-4 py-3 font-semibold">PIC / Driver</th>
                       <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {upcomingWashRecords.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                        <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                           Belum ada jadwal pencucian pada bulan yang dipilih.
                         </td>
                       </tr>
@@ -1572,6 +1573,17 @@ export function VehicleMaintenanceModule({
                             <td className="px-4 py-3">{w.location || '-'}</td>
                             <td className="px-4 py-3">{w.pic || '-'}</td>
                             <td className={`px-4 py-3 font-semibold ${stClass}`}>{st}</td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteWash(w.id)}
+                                title="Hapus Jadwal Pencucian"
+                                aria-label="Hapus Jadwal Pencucian"
+                                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
                           </tr>
                         );
                       })
