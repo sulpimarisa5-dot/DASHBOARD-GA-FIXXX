@@ -2143,35 +2143,35 @@ export function MortuaryModule({
                 <div className="font-extrabold text-[#0D3B7A] dark:text-sky-300 uppercase mb-1">
                   Slide 1 · Informasi Pasien
                 </div>
-                <div><span className="text-slate-500">Nama Pasien:</span> <strong>{detailTarget.details?.patientName || '-'}</strong></div>
-                <div><span className="text-slate-500">No. RM:</span> <strong className="font-mono">{detailTarget.details?.noRm || detailTarget.referenceNumber}</strong></div>
-                <div><span className="text-slate-500">Tempat Lahir:</span> <strong>{detailTarget.details?.birthPlace || '-'}</strong></div>
-                <div><span className="text-slate-500">Tanggal Lahir:</span> <strong>{detailTarget.details?.birthDate || '-'}</strong></div>
-                <div><span className="text-slate-500">Dari Ruangan:</span> <strong>{detailTarget.details?.fromRoom || detailTarget.unit}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Nama Pasien</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.patientName || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">No. RM</span><span className="text-slate-500">:</span><strong className="font-mono">{detailTarget.details?.noRm || detailTarget.referenceNumber}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Tempat Lahir</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.birthPlace || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Tanggal Lahir</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.birthDate || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Dari Ruangan</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.fromRoom || detailTarget.unit}</strong></div>
                 {detailTarget.details?.roomNote && (
-                  <div><span className="text-slate-500">Keterangan (Optional):</span> <strong>{detailTarget.details.roomNote}</strong></div>
+                  <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Keterangan (Optional)</span><span className="text-slate-500">:</span><strong>{detailTarget.details.roomNote}</strong></div>
                 )}
-                <div><span className="text-slate-500">Waktu Meninggal:</span> <strong>{detailTarget.details?.deathTime || '-'}</strong></div>
-                <div><span className="text-slate-500">Jam Turun Ke Ruang Mortuary:</span> <strong>{detailTarget.details?.downTime || detailTarget.recordTime}</strong></div>
-                <div><span className="text-slate-500">Pelayanan Ambulance:</span> <strong>{detailTarget.details?.ambulanceService || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Waktu Meninggal</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.deathTime || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Jam Turun Ke Ruang Mortuary</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.downTime || detailTarget.recordTime}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Pelayanan Ambulance</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.ambulanceService || '-'}</strong></div>
                 {detailTarget.details?.ambulanceNote && (
-                  <div><span className="text-slate-500">Keterangan Ambulance Luar:</span> <strong>{detailTarget.details.ambulanceNote}</strong></div>
+                  <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Keterangan Ambulance Luar</span><span className="text-slate-500">:</span><strong>{detailTarget.details.ambulanceNote}</strong></div>
                 )}
-                <div><span className="text-slate-500">Alamat Pengantaran:</span> <strong>{detailTarget.details?.deliveryAddress || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Alamat Pengantaran</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.deliveryAddress || '-'}</strong></div>
               </div>
 
               <div className="rounded-xl glass-sunken p-3.5 space-y-1.5">
                 <div className="font-extrabold text-[#0D3B7A] dark:text-sky-300 uppercase mb-1">
                   Slide 2 · Informasi Petugas Kamar Jenazah
                 </div>
-                <div><span className="text-slate-500">Jam Pemanggilan Petugas:</span> <strong className="font-mono">{detailTarget.details?.officerCallTime || '-'}</strong></div>
-                <div><span className="text-slate-500">Mobil in Area:</span> <strong className="font-mono">{detailTarget.details?.mobilInArea || '-'}</strong></div>
-                <div><span className="text-slate-500">Mobil Out Area:</span> <strong className="font-mono">{detailTarget.details?.mobilOutArea || '-'}</strong></div>
-                <div><span className="text-slate-500">Diagnosa Penyakit:</span> <strong>{detailTarget.details?.diseaseDiagnosis || '-'}</strong></div>
-                <div><span className="text-slate-500">Jenis Penyakit:</span> <strong>{detailTarget.details?.diseaseType || '-'}</strong></div>
-                <div><span className="text-slate-500">Petugas Mortuary:</span> <strong>{detailTarget.details?.mortuaryOfficerName || detailTarget.responsibleStaff}</strong></div>
-                <div><span className="text-slate-500">Keluarga:</span> <strong>{detailTarget.details?.familyName || '-'}</strong></div>
-                <div><span className="text-slate-500">Petugas Security:</span> <strong>{detailTarget.details?.securityOfficerName || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Jam Pemanggilan Petugas</span><span className="text-slate-500">:</span><strong className="font-mono">{detailTarget.details?.officerCallTime || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Mobil in Area</span><span className="text-slate-500">:</span><strong className="font-mono">{detailTarget.details?.mobilInArea || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Mobil Out Area</span><span className="text-slate-500">:</span><strong className="font-mono">{detailTarget.details?.mobilOutArea || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Diagnosa Penyakit</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.diseaseDiagnosis || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Jenis Penyakit</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.diseaseType || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Petugas Mortuary</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.mortuaryOfficerName || detailTarget.responsibleStaff}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Keluarga</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.familyName || '-'}</strong></div>
+                <div className="grid grid-cols-[minmax(0,11rem)_auto_minmax(0,1fr)] gap-x-1"><span className="text-slate-500">Petugas Security</span><span className="text-slate-500">:</span><strong>{detailTarget.details?.securityOfficerName || '-'}</strong></div>
                 {detailTarget.attachmentId && (
                   <div>
                     <button

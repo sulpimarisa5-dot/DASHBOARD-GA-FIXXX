@@ -722,7 +722,7 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
       });
       doc.setFontSize(7.2);
       doc.text(
-        `No. Reg: ${record.registrationId}   |   Tanggal: ${record.recordDate}`,
+        `Tanggal: ${record.recordDate}`,
         textStartX,
         21.2,
         { maxWidth: titleMaxW },
