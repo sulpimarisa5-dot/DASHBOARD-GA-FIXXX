@@ -960,7 +960,8 @@ export function VehicleMaintenanceModule({
     const limitIso = getLocalIsoDate(limit);
     return washRecords.filter((w) => {
       const d = (w.washDate || '').slice(0, 10);
-      return d >= todayIso && d <= limitIso && getWashStatusLabel(w) !== 'Selesai';
+      // Disamakan dengan daftarnya: Desember 2026 tidak dihitung.
+      return d >= todayIso && d <= limitIso && d.slice(0, 7) !== '2026-12' && getWashStatusLabel(w) !== 'Selesai';
     }).length;
   })();
   const upcomingWashRecords = (() => {
