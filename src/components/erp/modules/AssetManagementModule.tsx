@@ -1118,7 +1118,19 @@ export function AssetManagementModule({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Lantai</label>
+                <select
+                  value={locationName}
+                  onChange={(e) => setLocationName(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {ASSET_FLOOR_LOCATIONS.map((floor) => (
+                    <option key={floor} value={floor}>{floor}</option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Unit</label>
                 <input
@@ -1131,15 +1143,13 @@ export function AssetManagementModule({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Lokasi</label>
-                <select
-                  value={locationName}
-                  onChange={(e) => setLocationName(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  {ASSET_FLOOR_LOCATIONS.map((floor) => (
-                    <option key={floor} value={floor}>{floor}</option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  value={locationNote}
+                  onChange={(e) => setLocationNote(e.target.value)}
+                  placeholder="Masukkan lokasi"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

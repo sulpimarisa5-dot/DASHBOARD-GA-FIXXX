@@ -1011,7 +1011,7 @@ export function VehicleMaintenanceModule({
           }`}
         >
           <Wrench className="w-3.5 h-3.5" />
-          Servis Kendaraan ({records.length})
+          Servis Kendaraan
         </button>
         <button
           type="button"
@@ -1023,7 +1023,7 @@ export function VehicleMaintenanceModule({
           }`}
         >
           <Droplets className="w-3.5 h-3.5" />
-          Pembersihan Kendaraan ({washRecords.length})
+          Pembersihan Kendaraan
         </button>
       </div>
 
