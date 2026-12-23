@@ -181,6 +181,7 @@ export function FleetManagementModule({
   const [cardRecords, setCardRecords] = useState<VehicleCardUsageRecord[]>([]);
   const [cardTab, setCardTab] = useState<'RFID' | 'Elektronik'>('RFID');
   const [cardVehicleFilter, setCardVehicleFilter] = useState<string>('ALL');
+  const [riwayatMonthKey, setRiwayatMonthKey] = useState<string>(() => getTodayIso().slice(0, 7));
   const [localShift, setLocalShift] = useState<'P' | 'S' | 'M'>(() => getCurrentTransportationShift());
   const activeMonitorShift = selectedShift ?? localShift;
   const handleSelectMonitorShift = (shift: 'P' | 'S' | 'M') => {
@@ -606,6 +607,7 @@ export function FleetManagementModule({
       // filter kendaraan dikembalikan ke Semua Kendaraan agar catatan
       // yang baru diinput langsung terlihat di kotak riwayat.
       setCardVehicleFilter('ALL');
+      if (cDate) setRiwayatMonthKey(cDate.slice(0, 7));
       await load();
       setCardModalOpen(false);
       await onChecklistChanged?.();
@@ -712,6 +714,7 @@ export function FleetManagementModule({
         evidencePhotos: tEvidencePhotos,
       });
       setCardVehicleFilter('ALL');
+      if (tDate) setRiwayatMonthKey(tDate.slice(0, 7));
       await load();
       setTopUpModalOpen(false);
       await onChecklistChanged?.();
@@ -733,9 +736,8 @@ export function FleetManagementModule({
 
   // Riwayat yang ditampilkan: data tanggal 1-akhir bulan berjalan
   // (angka tanggal mengikuti keseluruhan 1 bulan Januari-Desember).
-  const currentMonthKey = getTodayIso().slice(0, 7);
   const displayCardRecords = activeCardRecords.filter(
-    (r) => (r.usageDate || '').slice(0, 7) === currentMonthKey,
+    (r) => !(r.usageDate || '') || (r.usageDate || '').slice(0, 7) === riwayatMonthKey,
   );
 
   const activeTabSpendTotal = activeCardRecords.reduce(
