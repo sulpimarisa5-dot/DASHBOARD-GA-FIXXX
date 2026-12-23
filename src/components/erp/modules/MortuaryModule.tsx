@@ -1294,7 +1294,6 @@ export function MortuaryModule({
                         disabled={!formEditable}
                         value={birthPlace}
                         onChange={(e) => setBirthPlace(e.target.value)}
-                        placeholder="Tempat Lahir"
                         className="w-full px-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs"
                       />
                     </div>
