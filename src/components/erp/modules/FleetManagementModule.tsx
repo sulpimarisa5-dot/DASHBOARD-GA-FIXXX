@@ -2528,13 +2528,13 @@ function FleetFindingsSection({
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {onNavigate && (
+                          {onNavigate && item.category === 'Pencucian Kendaraan' && (
                             <button
                               type="button"
                               onClick={() => onNavigate(item.targetMenu)}
                               className="px-2.5 py-1.5 rounded-lg bg-[#0077B6] hover:brightness-110 text-white text-[11px] font-bold transition-all cursor-pointer"
                             >
-                              {item.category === 'Pencucian Kendaraan' ? 'Buka' : 'Lengkapi'}
+                              Buka
                             </button>
                           )}
                           {canDelete && (
