@@ -1005,7 +1005,7 @@ export function FleetManagementModule({
             {sectionMode === 'usage'
               ? 'Rekapitulasi pemakaian Kartu RFID, Kartu Elektronik (E-Toll / Parkir), serta analitik penggunaan kendaraan operasional.'
               : sectionMode === 'log'
-                ? 'Pencatatan keluar-masuk kendaraan operasional, pengisian bahan bakar, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
+                ? 'Pencatatan keluar-masuk kendaraan operasional, kilometer perjalanan, dokumentasi foto, dan paraf digital.'
                 : sectionMode === 'findings'
                   ? 'Daftar temuan keterlambatan Checklist Monitoring Kendaraan (Daily) dan Pencucian Kendaraan mingguan (Weekly).'
                   : sectionMode === 'manpower'

@@ -246,6 +246,10 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setFeedback({ type: 'err', text: 'Nama Driver wajib diisi.' });
       return;
     }
+    if ((Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)) {
+      setFeedback({ type: 'err', text: 'KM Akhir tidak boleh kurang dari KM Awal.' });
+      return;
+    }
     if (!signerName.trim() || !signatureData) {
       setFeedback({ type: 'err', text: 'Nama dan Paraf Digital wajib dilengkapi.' });
       return;
@@ -534,8 +538,19 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               value={formatKmInput(kmEnd)}
               onChange={(e) => setKmEnd(parseKmDigits(e.target.value))}
               placeholder="0"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              className={`w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 ${
+                kmEnd !== '' &&
+                (Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)
+                  ? '!border-rose-500 ring-2 ring-rose-300'
+                  : ''
+              }`}
             />
+            {kmEnd !== '' &&
+              (Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0) && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                  KM Akhir tidak boleh kurang dari KM Awal.
+                </p>
+              )}
           </div>
         </div>
 
