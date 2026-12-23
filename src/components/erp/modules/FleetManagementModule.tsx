@@ -288,6 +288,13 @@ export function FleetManagementModule({
     return options;
   }, [vehicles]);
 
+  // Plat "Kurir" hanya untuk Kartu Elektronik: disembunyikan pada Catat
+  // Pemakaian Kartu RFID dan sub menu Log Kendaraan.
+  const visibleCardVehicleOptions =
+    cardTab === 'RFID'
+      ? cardVehicleOptions.filter((o) => o.plateNumber !== 'Kurir')
+      : cardVehicleOptions;
+
   const selectedVehicleOption = useMemo(
     () => cardVehicleOptions.find((o) => o.id === cVehicleId),
     [cardVehicleOptions, cVehicleId],
@@ -1063,7 +1070,7 @@ export function FleetManagementModule({
 
       {/* ==================== MODE 3: LOG KENDARAAN ==================== */}
       {sectionMode === 'log' && (
-        <VehicleLogPanel vehicles={cardVehicleOptions} userName={userName} />
+        <VehicleLogPanel vehicles={cardVehicleOptions.filter((o) => o.plateNumber !== 'Kurir')} userName={userName} />
       )}
 
       {/* ==================== MODE 4: TEMUAN (DAILY & WEEKLY) ==================== */}
@@ -1709,7 +1716,7 @@ export function FleetManagementModule({
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
-                  {cardVehicleOptions.map((v) => (
+                  {visibleCardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.plateNumber === v.displayName ? v.plateNumber : `${v.plateNumber} — ${v.displayName}`}
                     </option>
@@ -1902,7 +1909,7 @@ export function FleetManagementModule({
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
-                  {cardVehicleOptions.map((v) => (
+                  {visibleCardVehicleOptions.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.plateNumber === v.displayName ? v.plateNumber : `${v.plateNumber} — ${v.displayName}`}
                     </option>
