@@ -235,7 +235,7 @@ export function VehicleMaintenanceModule({
   const [openWashModal, setOpenWashModal] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'Jadwal' | 'Dahis'>('Jadwal');
   const [showUpcomingWash, setShowUpcomingWash] = useState(false);
-  const [upcomingWashMonth, setUpcomingWashMonth] = useState('');
+  const [upcomingWashMonth, setUpcomingWashMonth] = useState('01');
   const [pendingDahisScheduleId, setPendingDahisScheduleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1439,7 +1439,6 @@ export function VehicleMaintenanceModule({
                     onChange={(e) => setUpcomingWashMonth(e.target.value)}
                     className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
                   >
-                    <option value="">Semua Bulan</option>
                     {['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'].map((name, i) => (
                       <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>
                     ))}

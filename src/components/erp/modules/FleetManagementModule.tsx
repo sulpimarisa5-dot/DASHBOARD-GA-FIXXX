@@ -1008,7 +1008,7 @@ export function FleetManagementModule({
                 }`}
               >
                 <Radio className="w-3.5 h-3.5" />
-                Pemakaian Kartu RFID ({rfidRecords.length})
+                Pemakaian Kartu RFID
               </button>
               <button
                 type="button"
@@ -1020,7 +1020,7 @@ export function FleetManagementModule({
                 }`}
               >
                 <CreditCard className="w-3.5 h-3.5" />
-                Pemakaian Kartu Elektronik ({electronicRecords.length})
+                Pemakaian Kartu Elektronik
               </button>
             </div>
 
