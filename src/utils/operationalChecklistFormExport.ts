@@ -13,12 +13,6 @@ import {
   isAssetAvailabilitySection,
   type FleetUnitMeta,
 } from './vehicleHygieneTemplates';
-import {
-  drawMayapadaLogoBadge,
-  MAYAPADA_GREEN_RGB,
-  MAYAPADA_NAVY_RGB,
-  withMayapadaLogo,
-} from './pdfBrandLogo';
 
 export const FORM_DOC_CODE = 'FRM/MHKN/GA/012-01';
 export const FORM_TITLE = 'CEKLIS KENDARAAN MOBIL OPERASIONAL MAYAPADA HOSPITAL KUNINGAN';
@@ -787,75 +781,98 @@ function populateUnitWorksheet(
   ws.getRow(curRow - 1).height = 10;
 
   signStartRow = curRow;
-  ws.getCell(signStartRow, 1).value = jakartaSignDate(monthIso);
-  ws.getCell(signStartRow, 1).font = { name: 'Calibri', size: 8.5 };
-  safeMergeCells(ws, signStartRow, 1, signStartRow, 6);
-
-  ws.getCell(signStartRow + 1, 1).value = 'Menyetujui,';
-  ws.getCell(signStartRow + 1, 1).font = { name: 'Calibri', size: 8.5, bold: true };
-  safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, 6);
-
-  // Signature spacing rows (space for wet/digital signature above names)
-  ws.getRow(signStartRow + 2).height = 20;
-  ws.getRow(signStartRow + 3).height = 20;
-  ws.getRow(signStartRow + 4).height = 16;
-  ws.getRow(signStartRow + 5).height = 15;
-
-  // Blok tanda tangan basah mengikuti contoh tarikan: area di atas nama
-  // dimerge sebagai ruang tanda tangan. Ambulance ditambah blok
-  // KADEPT EMERGENCY AND CRITICAL dengan keterangan Mengetahui.
   const isAmbulanceUnit = unit.category === 'Ambulance';
-  const signBlockWidth = Math.max(4, Math.floor(lastColIdx * (isAmbulanceUnit ? 0.145 : 0.17)));
+  // Area tanda tangan seperti contoh tarikan Excel: berbatas (border),
+  // Jakarta di kiri, Menyetujui di tengah, ruang tanda tangan kosong,
+  // lalu nama bergaris bawah dan jabatan. Mobil/Motor 2 blok sama lebar;
+  // Ambulance 4 blok (KANIT GA, KANIT IGD, KADEPT FMSGA,
+  // KADEPT EMERGENCY AND CRITICAL) dengan Menyetujui/Mengetahui.
+  const signAreaEnd = Math.max(12, Math.floor(lastColIdx * 0.58));
+  const signHalf = Math.floor(signAreaEnd / 2);
+  const signQuarter = Math.floor(signAreaEnd / 4);
   const wetSignBlocks = isAmbulanceUnit
     ? [
-        { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-        { startCol: signBlockWidth + 1, endCol: signBlockWidth * 2, name: '', role: 'KANIT IGD' },
-        { startCol: signBlockWidth * 2 + 1, endCol: signBlockWidth * 3, name: 'Suwari', role: 'KADEPT FMSGA' },
+        { startCol: 1, endCol: signQuarter, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+        { startCol: signQuarter + 1, endCol: signQuarter * 2, name: '', role: 'KANIT IGD' },
+        { startCol: signQuarter * 2 + 1, endCol: signQuarter * 3, name: 'Suwari', role: 'KADEPT FMSGA' },
         {
-          startCol: signBlockWidth * 3 + 1,
-          endCol: signBlockWidth * 4,
+          startCol: signQuarter * 3 + 1,
+          endCol: signAreaEnd,
           name: '',
           role: 'KADEPT EMERGENCY AND CRITICAL',
         },
       ]
     : [
-        { startCol: 1, endCol: signBlockWidth, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-        {
-          startCol: signBlockWidth + 1,
-          endCol: signBlockWidth * 2,
-          name: 'Suwari',
-          role: 'KADEPT FMSGA',
-        },
+        { startCol: 1, endCol: signHalf, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+        { startCol: signHalf + 1, endCol: signAreaEnd, name: 'Suwari', role: 'KADEPT FMSGA' },
       ];
-  if (isAmbulanceUnit) {
-    // Menyetujui di atas KANIT GA & KANIT IGD; Mengetahui di atas KADEPT.
-    ws.unMergeCells(signStartRow + 1, 1, signStartRow + 1, 6);
-    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signBlockWidth * 2);
-    const menyetujuiCell = ws.getCell(signStartRow + 1, 1);
-    menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    safeMergeCells(ws, signStartRow + 1, signBlockWidth * 2 + 1, signStartRow + 1, signBlockWidth * 4);
-    const mengetahuiCell = ws.getCell(signStartRow + 1, signBlockWidth * 2 + 1);
-    mengetahuiCell.value = 'Mengetahui.';
-    mengetahuiCell.font = { name: 'Calibri', size: 8.5, bold: true };
-    mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  }
-  for (const block of wetSignBlocks) {
-    safeMergeCells(ws, signStartRow + 2, block.startCol, signStartRow + 3, block.endCol);
-    safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
-    const nameCell = ws.getCell(signStartRow + 4, block.startCol);
-    nameCell.value = block.name;
-    nameCell.font = { name: 'Calibri', size: 8.5, bold: true, underline: true };
-    nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  const signBorder = {
+    top: { style: 'thin' as const },
+    left: { style: 'thin' as const },
+    bottom: { style: 'thin' as const },
+    right: { style: 'thin' as const },
+  };
+  const styleSignRange = (row: number, startCol: number, endCol: number) => {
+    for (let c = startCol; c <= endCol; c++) {
+      ws.getCell(row, c).border = signBorder;
+    }
+  };
 
-    safeMergeCells(ws, signStartRow + 5, block.startCol, signStartRow + 5, block.endCol);
-    const roleCell = ws.getCell(signStartRow + 5, block.startCol);
+  ws.getRow(signStartRow).height = 16;
+  ws.getRow(signStartRow + 1).height = 16;
+  ws.getRow(signStartRow + 2).height = 42;
+  ws.getRow(signStartRow + 3).height = 16;
+  ws.getRow(signStartRow + 4).height = 16;
+
+  // Baris tanggal: Jakarta di blok kiri, blok kanan kosong.
+  safeMergeCells(ws, signStartRow, 1, signStartRow, signHalf);
+  safeMergeCells(ws, signStartRow, signHalf + 1, signStartRow, signAreaEnd);
+  const jakartaCell = ws.getCell(signStartRow, 1);
+  jakartaCell.value = jakartaSignDate(monthIso);
+  jakartaCell.font = { name: 'Calibri', size: 9 };
+  jakartaCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  styleSignRange(signStartRow, 1, signAreaEnd);
+
+  // Baris Menyetujui (Mobil/Motor di tengah penuh; Ambulance separuh kiri)
+  // dan Mengetahui. (Ambulance separuh kanan).
+  if (isAmbulanceUnit) {
+    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signHalf);
+    safeMergeCells(ws, signStartRow + 1, signHalf + 1, signStartRow + 1, signAreaEnd);
+    const mengetahuiCell = ws.getCell(signStartRow + 1, signHalf + 1);
+    mengetahuiCell.value = 'Mengetahui.';
+    mengetahuiCell.font = { name: 'Calibri', size: 9, bold: true };
+    mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  } else {
+    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signAreaEnd);
+  }
+  const menyetujuiCell = ws.getCell(signStartRow + 1, 1);
+  menyetujuiCell.value = 'Menyetujui,';
+  menyetujuiCell.font = { name: 'Calibri', size: 9, bold: true };
+  menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  styleSignRange(signStartRow + 1, 1, signAreaEnd);
+
+  for (const block of wetSignBlocks) {
+    // Ruang tanda tangan kosong di atas nama.
+    safeMergeCells(ws, signStartRow + 2, block.startCol, signStartRow + 2, block.endCol);
+    styleSignRange(signStartRow + 2, block.startCol, block.endCol);
+
+    safeMergeCells(ws, signStartRow + 3, block.startCol, signStartRow + 3, block.endCol);
+    const nameCell = ws.getCell(signStartRow + 3, block.startCol);
+    nameCell.value = block.name;
+    nameCell.font = { name: 'Calibri', size: 9, bold: true, underline: true };
+    nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    styleSignRange(signStartRow + 3, block.startCol, block.endCol);
+
+    safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
+    const roleCell = ws.getCell(signStartRow + 4, block.startCol);
     roleCell.value = block.role;
-    roleCell.font = { name: 'Calibri', size: 8.5, bold: true };
-    roleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    roleCell.font = { name: 'Calibri', size: 9, bold: true };
+    roleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    styleSignRange(signStartRow + 4, block.startCol, block.endCol);
   }
 
   // Right bottom: KETERANGAN & FORM CODE
-  const noteStartCol = Math.max(signBlockWidth * (isAmbulanceUnit ? 4 : 3) + 2, Math.floor(lastColIdx * 0.61));
+  const noteStartCol = Math.max(signAreaEnd + 2, Math.floor(lastColIdx * 0.61));
   safeMergeCells(ws, signStartRow, noteStartCol, signStartRow, lastColIdx);
   const ketHdr = ws.getCell(signStartRow, noteStartCol);
   ketHdr.value = 'KETERANGAN :';
@@ -877,8 +894,8 @@ function populateUnitWorksheet(
   ket2.font = { name: 'Calibri', size: 8 };
   ket2.alignment = { vertical: 'middle', horizontal: 'left' };
 
-  safeMergeCells(ws, signStartRow + 5, noteStartCol, signStartRow + 5, lastColIdx);
-  const docCodeFoot = ws.getCell(signStartRow + 5, noteStartCol);
+  safeMergeCells(ws, signStartRow + 4, noteStartCol, signStartRow + 4, lastColIdx);
+  const docCodeFoot = ws.getCell(signStartRow + 4, noteStartCol);
   docCodeFoot.value = FORM_DOC_CODE;
   docCodeFoot.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF0F172A' } };
   docCodeFoot.alignment = { vertical: 'middle', horizontal: 'right' };
@@ -902,7 +919,7 @@ function populateUnitWorksheet(
       header: 0.15,
       footer: 0.15,
     },
-    printArea: `A1:${lastColLetter}${includeFooter ? signStartRow + 5 : curRow}`,
+    printArea: `A1:${lastColLetter}${includeFooter ? signStartRow + 4 : curRow}`,
   };
 }
 
@@ -1484,7 +1501,6 @@ export function exportOperationalDailyPortalPdf(
   const usableW = pageWidth - marginX * 2;
   const displayDate = formatDdMmYyyy(options.dateIso);
 
-  withMayapadaLogo((logoDataUrl) => {
   unitsToRender.forEach((unit, unitIdx) => {
     if (unitIdx > 0) doc.addPage('a4', 'landscape');
 
@@ -1506,38 +1522,23 @@ export function exportOperationalDailyPortalPdf(
     // 1. Top Portal Ocean Header Banner
     const bannerY = 12;
     const bannerH = 44;
-    doc.setFillColor(...MAYAPADA_NAVY_RGB); // #0A366C
+    doc.setFillColor(13, 59, 122); // #0D3B7A
     doc.roundedRect(marginX, bannerY, usableW, bannerH, 8, 8, 'F');
     // Emerald bottom accent bar
-    doc.setFillColor(...MAYAPADA_GREEN_RGB); // #00A859
+    doc.setFillColor(0, 168, 89); // #00A859
     doc.rect(marginX + 6, bannerY + bannerH - 3.5, usableW - 12, 3.5, 'F');
-
-    // Left rounded white badge with Mayapada Hospital logo
-    const logoBadgeX = marginX + 9;
-    const logoBadgeY = bannerY + 5.5;
-    const logoBadgeW = 94;
-    const logoBadgeH = 30;
-    drawMayapadaLogoBadge(doc, {
-      x: logoBadgeX,
-      y: logoBadgeY,
-      width: logoBadgeW,
-      height: logoBadgeH,
-      radius: 5,
-      dataUrl: logoDataUrl,
-    });
-    const titleStartX = logoBadgeX + logoBadgeW + 11;
 
     doc.setTextColor(186, 230, 253); // sky-200
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
-    doc.text('MAYAPADA HOSPITAL KUNINGAN', titleStartX, bannerY + 13);
+    doc.text('MAYAPADA HOSPITAL KUNINGAN', marginX + 14, bannerY + 13);
 
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.text(
       `Checklist Operasional GA — ${unit.category.toUpperCase()}`,
-      titleStartX,
+      marginX + 14,
       bannerY + 26.5,
     );
 
@@ -1546,7 +1547,7 @@ export function exportOperationalDailyPortalPdf(
     doc.setFontSize(6.5);
     doc.text(
       'Terintegrasi langsung dengan Kartu Pemeriksaan Armada & menu Driver & Transport',
-      titleStartX,
+      marginX + 14,
       bannerY + 37,
     );
 
@@ -1904,5 +1905,4 @@ export function exportOperationalDailyPortalPdf(
       ? options.category
       : formatFilenameSegment(unitsToRender[0]?.plateNumber ?? options.selectedPlate);
   doc.save(`Ceklis_Harian_Operasional_${platePart}_${options.dateIso}.pdf`);
-  });
 }
