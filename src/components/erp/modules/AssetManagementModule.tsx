@@ -603,21 +603,27 @@ export function AssetManagementModule({
       PIC: a.responsiblePerson,
     }));
   const transferExportColumns = [
+    'Kode Inventaris',
     'Tanggal',
-    'Kode Aset',
     'Nama Aset',
-    'Dari Lokasi / Unit',
-    'Ke Lokasi / Unit',
-    'Petugas',
+    'Dari Lokasi',
+    'Ke Lokasi',
+    'Dari Unit',
+    'Ke Unit',
+    'Pihak Serah',
+    'Pihak Terima',
     'Catatan',
   ];
   const transferExportRows = filteredTransfers.map((t) => ({
+    'Kode Inventaris': t.assetCode,
     Tanggal: t.transferDate,
-    'Kode Aset': t.assetCode,
     'Nama Aset': t.assetName,
-    'Dari Lokasi / Unit': `${t.fromLocation} (${t.fromDepartment || '-'})`,
-    'Ke Lokasi / Unit': `${t.toLocation} (${t.toDepartment || '-'})`,
-    Petugas: t.transferredBy,
+    'Dari Lokasi': t.fromLocation,
+    'Ke Lokasi': t.toLocation,
+    'Dari Unit': t.fromDepartment || '-',
+    'Ke Unit': t.toDepartment || '-',
+    'Pihak Serah': t.transferredBy || parseParty(t.notes || '', 'Menyerahkan'),
+    'Pihak Terima': parseParty(t.notes || '', 'Menerima'),
     Catatan: t.notes || '-',
   }));
   const maintenanceExportColumns = [
