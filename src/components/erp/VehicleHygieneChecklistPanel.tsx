@@ -315,9 +315,14 @@ export function VehicleHygieneChecklistPanel({
     () => getOperationalShiftStatus(selectedShift, logDate, nowTick),
     [selectedShift, logDate, nowTick],
   );
-  const isLocked = activeShiftStatus.locked || readOnlyMode;
-
   const isAmbulance = category === 'Ambulance';
+  // Ambulance semua shift P/S/M: TTD Kanit/PJ IGD tidak wajib saat Simpan.
+  // Jika sudah tersimpan tetapi TTD Kanit/PJ IGD kosong, edit hanya bagian
+  // TTD itu; kolom pemeriksaan A-C terlock.
+  const savedActiveLog = logByShift[selectedShift];
+  const isIgdEditOnly = Boolean(isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData);
+  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly;
+  const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
 
   const validation = useMemo(
     () =>
@@ -325,10 +330,10 @@ export function VehicleHygieneChecklistPanel({
         items,
         driverSignature,
         staffGaSignature,
-        isAmbulance,
+        isAmbulance && isIgdEditOnly,
         igdSignature,
       ),
-    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature],
+    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, isIgdEditOnly],
   );
 
   const itemByKey = useMemo(() => {
@@ -434,7 +439,7 @@ export function VehicleHygieneChecklistPanel({
   const currentShiftKey = `${selectedPlate}|${logDate}|${selectedShift}`;
 
   const handleSave = async () => {
-    if (isLocked) {
+    if (isIgdEditOnly ? isIgdLocked : isLocked) {
       setFeedback({
         type: 'err',
         text: activeShiftStatus.reason || `Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) terkunci otomatis.`,
@@ -825,6 +830,8 @@ export function VehicleHygieneChecklistPanel({
                 </span>
                 {igdSignature ? (
                   <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
+                ) : !isIgdEditOnly ? (
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib</span>
                 ) : (
                   <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
                 )}
@@ -835,7 +842,7 @@ export function VehicleHygieneChecklistPanel({
                 </label>
                 <input
                   type="text"
-                  disabled={isLocked}
+                  disabled={isIgdLocked}
                   value={igdName}
                   onChange={(e) => setIgdName(e.target.value)}
                   placeholder="Nama Kanit / PJ IGD"
@@ -846,7 +853,7 @@ export function VehicleHygieneChecklistPanel({
                 label="Tanda Tangan Digital"
                 value={igdSignature}
                 onChange={setIgdSignature}
-                disabled={isLocked}
+                disabled={isIgdLocked}
               />
             </div>
           )}
@@ -891,7 +898,7 @@ export function VehicleHygieneChecklistPanel({
 
             <button
               type="button"
-              disabled={saving || isLocked}
+              disabled={saving || (isIgdEditOnly ? isIgdLocked : isLocked)}
               onClick={handleSave}
               className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-bold shadow-lg transition-all disabled:opacity-50 ${
                 isButtonShowingSaved

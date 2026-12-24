@@ -2073,7 +2073,7 @@ export function buildDashboardSummaryFromLocalDb(
   // Kartu pemeriksaan Ambulance belum lengkap: TTD Kanit/PJ IGD belum terisi.
   // Selama shift belum terlewat -> notifikasi Dashboard Operasional Kendaraan;
   // jika waktu shift sudah terlewat -> masuk Temuan Daily.
-  for (const log of db.fleetOperationalLogs ?? []) {
+  for (const log of [...(db.fleetOperationalLogs ?? []), ...(db.vehicleHygieneLogs ?? [])]) {
     if (log.vehicleCategory !== 'Ambulance' || log.igdSignatureData) continue;
     const win = TRANSPORTATION_SHIFT_WINDOWS.find((w) => w.key === log.shift);
     const shiftPassed =
