@@ -1175,32 +1175,9 @@ export function VehicleMaintenanceModule({
       {/* ==================== SUB-SUB-MENU 1: SERVIS KENDARAAN ==================== */}
       {subTab === 'servis' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Total Jadwal Servis</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {monthlyServiceCount}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Bulan {currentMonthLabel}
-              </div>
-            </div>
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Pengingat Aktif</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-sky-600 mt-1">
-                {activeServiceReminderCount}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
-                Jadwal aktif &amp; odo (Mobil/Amb: 9.000 km · Motor: 1.000 km)
-              </div>
-            </div>
-          </div>
-
           {/* Filter Kategori Riwayat Servis */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="text-xs font-bold text-[#0B2C5F] dark:text-white">
-              Riwayat Servis Kendaraan ({filteredServiceRecords.length})
-            </div>
+            <div />
             <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70">
               {(['Jadwal', 'Dahis'] as const).map((opt) => (
                 <button
