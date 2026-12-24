@@ -1442,7 +1442,7 @@ export function VehicleMaintenanceModule({
                 Monitoring Pembersihan Kendaraan
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Terintegrasi langsung dengan jadwal pencucian M1/M2/M3/M4/R dan kartu realisasi
+                Terintegrasi langsung dengan jadwal pencucian M1/M2/M3/R dan kartu realisasi
                 pembersihan kendaraan.
               </p>
             </div>
