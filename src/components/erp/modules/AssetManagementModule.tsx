@@ -677,7 +677,7 @@ export function AssetManagementModule({
             onClick={() =>
               exportRowsToExcel(
                 'Daftar-Aset-GA',
-                'Laporan Inventaris Aset Divisi GA',
+                'Laporan Inventaris Aset Unit GA',
                 assetExportColumns,
                 assetExportRows(filtered),
                 { generatedBy: userName },
@@ -781,8 +781,8 @@ export function AssetManagementModule({
               {renderExportButtons(
                 tab === 'active' ? 'Daftar-Aset-Aktif-GA' : 'Daftar-Aset-Non-Aktif-GA',
                 tab === 'active'
-                  ? 'Daftar Aset Aktif Divisi GA'
-                  : 'Daftar Aset Non Aktif Divisi GA',
+                  ? 'Daftar Aset Aktif Unit GA'
+                  : 'Daftar Aset Non Aktif Unit GA',
                 assetExportColumns,
                 assetExportRows(filtered),
                 true,
@@ -965,7 +965,7 @@ export function AssetManagementModule({
             </h2>
             {renderExportButtons(
               'Riwayat-Mutasi-Aset-GA',
-              'Riwayat Mutasi Aset Divisi GA',
+              'Riwayat Mutasi Aset Unit GA',
               transferExportColumns,
               transferExportRows,
             )}
@@ -1017,7 +1017,7 @@ export function AssetManagementModule({
             </h2>
             {renderExportButtons(
               'Riwayat-Pemeliharaan-Aset-GA',
-              'Riwayat Pemeliharaan Aset Divisi GA',
+              'Riwayat Pemeliharaan Aset Unit GA',
               maintenanceExportColumns,
               maintenanceExportRows,
             )}
