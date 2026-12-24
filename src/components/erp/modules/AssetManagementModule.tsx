@@ -3,12 +3,10 @@ import {
   Camera,
   Download,
   Eye,
-  FileText,
   ImagePlus,
   Plus,
   Search,
   Trash2,
-  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -27,13 +25,7 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { formatIdr, hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
-import {
-  compressImageFileToJpeg,
-  compressServiceEvidenceFile,
-  resolveEvidenceBlobUrl,
-  type CompressedCameraPhoto,
-  type CompressedEvidenceFile,
-} from '../../../utils/imageCompress';
+import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
@@ -194,20 +186,6 @@ export function AssetManagementModule({
   const [maintVendor, setMaintVendor] = useState('');
   const [maintCost, setMaintCost] = useState('1000000');
   const [maintNotes, setMaintNotes] = useState('');
-
-  // Form Pemusnahan Aset (seluruh kolom isian dimulai kosong)
-  const [pemusnahanInspectionDate, setPemusnahanInspectionDate] = useState('');
-  const [pemusnahanDate, setPemusnahanDate] = useState('');
-  const [pemusnahanOwnerUnit, setPemusnahanOwnerUnit] = useState('');
-  const [pemusnahanLocation, setPemusnahanLocation] = useState('');
-  const [pemusnahanReason, setPemusnahanReason] = useState('');
-  const [pemusnahanReportNumber, setPemusnahanReportNumber] = useState('');
-  const [pemusnahanReportPdf, setPemusnahanReportPdf] = useState<CompressedEvidenceFile | null>(null);
-  const [compressingPemusnahanPdf, setCompressingPemusnahanPdf] = useState(false);
-  const [pemusnahanPic, setPemusnahanPic] = useState('');
-  const [pemusnahanSignature, setPemusnahanSignature] = useState('');
-  const [savingPemusnahan, setSavingPemusnahan] = useState(false);
-  const pemusnahanPdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const canCreate = hasModulePermission(roleCode, permissions, 'assets', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'assets', 'edit');
@@ -438,126 +416,6 @@ export function AssetManagementModule({
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapuskan aset.');
-    }
-  };
-
-  const openPemusnahanModal = (asset: AssetRecord) => {
-    setError(null);
-    setPemusnahanInspectionDate('');
-    setPemusnahanDate('');
-    setPemusnahanOwnerUnit('');
-    setPemusnahanLocation('');
-    setPemusnahanReason('');
-    setPemusnahanReportNumber('');
-    setPemusnahanReportPdf(null);
-    setPemusnahanPic('');
-    setPemusnahanSignature('');
-    if (pemusnahanPdfInputRef.current) pemusnahanPdfInputRef.current.value = '';
-    setPemusnahanTarget(asset);
-  };
-
-  const handlePemusnahanPdfChange = async (file: File | null | undefined) => {
-    if (!file) return;
-    const isPdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (!isPdf) {
-      setError('Dokumen Berita Acara wajib berformat PDF (.pdf).');
-      if (pemusnahanPdfInputRef.current) pemusnahanPdfInputRef.current.value = '';
-      return;
-    }
-    setCompressingPemusnahanPdf(true);
-    setError(null);
-    try {
-      const compressed = await compressServiceEvidenceFile(file, 'berita_acara_pemusnahan');
-      setPemusnahanReportPdf(compressed);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengompresi file PDF Berita Acara.');
-    } finally {
-      setCompressingPemusnahanPdf(false);
-      if (pemusnahanPdfInputRef.current) pemusnahanPdfInputRef.current.value = '';
-    }
-  };
-
-  const handleOpenPemusnahanPdfPreview = async () => {
-    if (!pemusnahanReportPdf) return;
-    try {
-      const resolved = await resolveEvidenceBlobUrl(
-        pemusnahanReportPdf.dataUrl,
-        pemusnahanReportPdf.compression,
-        pemusnahanReportPdf.mimeType || 'application/pdf',
-      );
-      const a = document.createElement('a');
-      a.href = resolved;
-      a.download = pemusnahanReportPdf.fileName || 'Berita_Acara_Pemusnahan.pdf';
-      a.click();
-      if (resolved.startsWith('blob:')) {
-        setTimeout(() => URL.revokeObjectURL(resolved), 1500);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal membuka file PDF.');
-    }
-  };
-
-  const isPemusnahanComplete = Boolean(
-    pemusnahanInspectionDate &&
-      pemusnahanDate &&
-      pemusnahanOwnerUnit.trim() &&
-      pemusnahanLocation.trim() &&
-      pemusnahanReason.trim() &&
-      pemusnahanReportNumber.trim() &&
-      pemusnahanReportPdf &&
-      pemusnahanPic.trim() &&
-      pemusnahanSignature,
-  );
-
-  const handleSavePemusnahan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pemusnahanTarget) return;
-    setError(null);
-    if (!isPemusnahanComplete || !pemusnahanReportPdf) {
-      setError('Lengkapi seluruh kolom pemusnahan, upload PDF Berita Acara, dan bubuhkan tanda tangan digital.');
-      return;
-    }
-    setSavingPemusnahan(true);
-    try {
-      const summaryNote = [
-        'Pemusnahan Aset',
-        `Tgl Pemeriksaan: ${pemusnahanInspectionDate}`,
-        `Tgl Pemusnahan: ${pemusnahanDate}`,
-        `Unit Pemilik: ${pemusnahanOwnerUnit.trim()}`,
-        `Lokasi Aset: ${pemusnahanLocation.trim()}`,
-        `Alasan: ${pemusnahanReason.trim()}`,
-        `No. Berita Acara: ${pemusnahanReportNumber.trim()}`,
-        `PJ: ${pemusnahanPic.trim()}`,
-      ].join(' · ');
-
-      await erpApi.updateAsset(token, pemusnahanTarget.id, {
-        status: 'Dihapuskan',
-        notes: summaryNote,
-        disposalData: {
-          inspectionDate: pemusnahanInspectionDate,
-          disposalDate: pemusnahanDate,
-          ownerUnit: pemusnahanOwnerUnit.trim(),
-          assetLocation: pemusnahanLocation.trim(),
-          reason: pemusnahanReason.trim(),
-          reportNumber: pemusnahanReportNumber.trim(),
-          reportPdfFileName: pemusnahanReportPdf.fileName,
-          reportPdfMimeType: pemusnahanReportPdf.mimeType,
-          reportPdfDataUrl: pemusnahanReportPdf.dataUrl,
-          reportPdfCompression: pemusnahanReportPdf.compression,
-          reportPdfOriginalBytes: pemusnahanReportPdf.originalBytes,
-          reportPdfCompressedBytes: pemusnahanReportPdf.compressedBytes,
-          responsiblePerson: pemusnahanPic.trim(),
-          signatureData: pemusnahanSignature,
-          submittedAt: new Date().toISOString(),
-        },
-      });
-      setPemusnahanTarget(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan data pemusnahan aset.');
-    } finally {
-      setSavingPemusnahan(false);
     }
   };
 
@@ -807,10 +665,10 @@ export function AssetManagementModule({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            Aset Non Medis Divisi GA
+            Aset Non Medis Unit GA
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Inventarisasi aset, mutasi antar unit, pemeliharaan, dan penghapusan aset.
+            Inventarisasi aset, mutasi antar unit, pemeliharaan, dan pemusnahan aset non medis.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1825,11 +1683,7 @@ export function AssetManagementModule({
             </button>
             <button
               type="button"
-              onClick={() => {
-                const target = wrenchChoiceTarget;
-                setWrenchChoiceTarget(null);
-                openPemusnahanModal(target);
-              }}
+              onClick={() => { setPemusnahanTarget(wrenchChoiceTarget); setWrenchChoiceTarget(null); }}
               className="w-full px-4 py-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
             >
               Pemusnahan
@@ -1845,218 +1699,20 @@ export function AssetManagementModule({
         </div>
       )}
 
-      {/* Form Pemusnahan Aset */}
+      {/* Form Pemusnahan (isian dikosongkan dulu) */}
       {pemusnahanTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
           <form
-            onSubmit={handleSavePemusnahan}
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-4 my-auto max-h-[92vh] overflow-y-auto"
+            onSubmit={(e) => { e.preventDefault(); setPemusnahanTarget(null); }}
+            className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Form Pemusnahan Aset
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {pemusnahanTarget.assetCode} — {pemusnahanTarget.name}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPemusnahanTarget(null)}
-                aria-label="Tutup form pemusnahan"
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemusnahan {pemusnahanTarget.assetCode}</h2>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              Format isian pemusnahan belum ditentukan.
             </div>
-
-            {/* Baris 1: Tanggal Pemeriksaan | Tanggal Pemusnahan */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Tanggal Pemeriksaan <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={pemusnahanInspectionDate}
-                  onChange={(e) => setPemusnahanInspectionDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Tanggal Pemusnahan <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={pemusnahanDate}
-                  onChange={(e) => setPemusnahanDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Baris 2: Unit Pemilik Aset | Lokasi Aset */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Unit Pemilik Aset <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pemusnahanOwnerUnit}
-                  onChange={(e) => setPemusnahanOwnerUnit(e.target.value)}
-                  placeholder="Masukkan unit pemilik aset"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Lokasi Aset <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pemusnahanLocation}
-                  onChange={(e) => setPemusnahanLocation(e.target.value)}
-                  placeholder="Masukkan lokasi aset"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Baris 3: Alasan Pemusnahan | Nomor Berita Acara + Upload PDF */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Alasan Pemusnahan <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pemusnahanReason}
-                  onChange={(e) => setPemusnahanReason(e.target.value)}
-                  placeholder="Masukkan alasan pemusnahan"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div className="space-y-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Nomor Berita Acara <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={pemusnahanReportNumber}
-                    onChange={(e) => setPemusnahanReportNumber(e.target.value)}
-                    placeholder="Masukkan nomor berita acara"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={compressingPemusnahanPdf}
-                      onClick={() => pemusnahanPdfInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[#0B2C5F] dark:text-slate-100 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      {compressingPemusnahanPdf
-                        ? 'Mengompresi PDF...'
-                        : 'Upload PDF Berita Acara (Auto-Compress)'}
-                    </button>
-                    <input
-                      ref={pemusnahanPdfInputRef}
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={(e) => handlePemusnahanPdfChange(e.target.files?.[0])}
-                      className="hidden"
-                    />
-                  </div>
-                  {pemusnahanReportPdf && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={handleOpenPemusnahanPdfPreview}
-                        className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold truncate hover:underline cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{pemusnahanReportPdf.fileName}</span>
-                      </button>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                          {Math.round(pemusnahanReportPdf.compressedBytes / 1024)} KB
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPemusnahanReportPdf(null)}
-                          title="Hapus PDF"
-                          className="p-0.5 rounded text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Penanggung Jawab & Tanda Tangan Digital */}
-            <div className="space-y-3 pt-1 border-t border-slate-100 dark:border-slate-800">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Penanggung Jawab <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pemusnahanPic}
-                  onChange={(e) => setPemusnahanPic(e.target.value)}
-                  placeholder="Masukkan nama penanggung jawab"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <SignaturePad
-                  label="Tanda Tangan Digital *"
-                  value={pemusnahanSignature}
-                  onChange={setPemusnahanSignature}
-                />
-              </div>
-            </div>
-
-            {!isPemusnahanComplete && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                Lengkapi seluruh kolom bertanda *, upload PDF Berita Acara, dan bubuhkan tanda tangan digital untuk menyimpan.
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setPemusnahanTarget(null)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={!isPemusnahanComplete || savingPemusnahan || compressingPemusnahanPdf}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-              >
-                {savingPemusnahan ? 'Menyimpan...' : 'Simpan Pemusnahan'}
-              </button>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPemusnahanTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold">Simpan</button>
             </div>
           </form>
         </div>
