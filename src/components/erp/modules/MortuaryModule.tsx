@@ -1119,7 +1119,7 @@ export function MortuaryModule({
                     Melengkapi Data Logbook &amp; Informasi Petugas
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-mono font-bold">
-                    {editingRecord.registrationId}
+                    No RM: {noRm || editingRecord.referenceNumber || '-'}
                   </span>
                   {currentFormMissingFields.length > 0 ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/95 text-slate-950 text-[11px] font-bold">
