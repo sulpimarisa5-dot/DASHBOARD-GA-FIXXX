@@ -694,22 +694,6 @@ export function AssetManagementModule({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportRowsToExcel(
-                'Daftar-Aset-GA',
-                'Laporan Inventaris Aset Unit GA',
-                assetExportColumns,
-                assetExportRows(filtered),
-                { generatedBy: userName },
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Excel
-          </button>
           {canCreate && (
             <button
               type="button"
