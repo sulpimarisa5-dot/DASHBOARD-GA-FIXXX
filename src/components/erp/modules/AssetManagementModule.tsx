@@ -270,6 +270,28 @@ export function AssetManagementModule({
 
   const pageSize = 8;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const assetByCode = useMemo(() => new Map(assets.map((a) => [a.assetCode, a])), [assets]);
+  const matchesAssetFilters = (assetCode: string, assetName: string) => {
+    const a = assetByCode.get(assetCode);
+    if (floorFilter !== 'ALL' && a?.locationName !== floorFilter) return false;
+    if (unitFilter !== 'ALL' && a?.departmentName !== unitFilter) return false;
+    const q = search.trim().toLowerCase();
+    return !q || assetCode.toLowerCase().includes(q) || assetName.toLowerCase().includes(q);
+  };
+  const filteredTransfers = transfers.filter((t) => matchesAssetFilters(t.assetCode, t.assetName));
+  const filteredMaintenance = maintenance.filter((m) => matchesAssetFilters(m.assetCode, m.assetName));
+  const parseParty = (notes: string, label: string) =>
+    notes.match(new RegExp(`${label}: ([^·(]+)`))?.[1]?.trim() || '-';
+  const renderSearchRow = () => (
+    <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
+      <div className="relative flex-1 min-w-[200px]">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Cari kode aset, nama, merk, lokasi, unit, atau PIC..." className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+      </div>
+      {renderFloorUnitDropdowns()}
+    </div>
+  );
+
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
 
@@ -589,7 +611,7 @@ export function AssetManagementModule({
     'Petugas',
     'Catatan',
   ];
-  const transferExportRows = transfers.map((t) => ({
+  const transferExportRows = filteredTransfers.map((t) => ({
     Tanggal: t.transferDate,
     'Kode Aset': t.assetCode,
     'Nama Aset': t.assetName,
@@ -608,7 +630,7 @@ export function AssetManagementModule({
     'Status',
     'Catatan',
   ];
-  const maintenanceExportRows = maintenance.map((m) => ({
+  const maintenanceExportRows = filteredMaintenance.map((m) => ({
     Tanggal: m.maintenanceDate,
     'Kode Aset': m.assetCode,
     'Nama Aset': m.assetName,
@@ -963,30 +985,38 @@ export function AssetManagementModule({
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Mutasi Aset ({transfers.length})
             </h2>
-            {renderExportButtons(
-              'Riwayat-Mutasi-Aset-GA',
-              'Riwayat Mutasi Aset Unit GA',
-              transferExportColumns,
-              transferExportRows,
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {renderFloorUnitDropdowns()}
+              {renderExportButtons(
+                'Riwayat-Mutasi-Aset-GA',
+                'Riwayat Mutasi Aset Unit GA',
+                transferExportColumns,
+                transferExportRows,
+                true,
+              )}
+            </div>
           </div>
+          {renderSearchRow()}
         <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="px-4 py-3 font-semibold">Kode</th>
+                <th className="px-4 py-3 font-semibold">Kode Inventaris</th>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
-                <th className="px-4 py-3 font-semibold">Aset</th>
-                <th className="px-4 py-3 font-semibold">Dari Lokasi / Unit</th>
-                <th className="px-4 py-3 font-semibold">Ke Lokasi / Unit</th>
-                <th className="px-4 py-3 font-semibold">Petugas</th>
+                <th className="px-4 py-3 font-semibold">Nama Aset</th>
+                <th className="px-4 py-3 font-semibold">Dari Lokasi</th>
+                <th className="px-4 py-3 font-semibold">Ke Lokasi</th>
+                <th className="px-4 py-3 font-semibold">Dari Unit</th>
+                <th className="px-4 py-3 font-semibold">Ke Unit</th>
+                <th className="px-4 py-3 font-semibold">Pihak Serah</th>
+                <th className="px-4 py-3 font-semibold">Pihak Terima</th>
                 <th className="px-4 py-3 font-semibold">Catatan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {transfers.length === 0 ? (
+              {filteredTransfers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat mutasi aset.
                   </td>
                 </tr>
@@ -996,9 +1026,12 @@ export function AssetManagementModule({
                     <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{t.transferDate}</td>
                     <td className="px-4 py-3 font-semibold">{t.assetName}</td>
-                    <td className="px-4 py-3">{t.fromLocation} ({t.fromDepartment})</td>
-                    <td className="px-4 py-3 font-medium text-blue-600">{t.toLocation} ({t.toDepartment})</td>
-                    <td className="px-4 py-3">{t.transferredBy}</td>
+                    <td className="px-4 py-3">{t.fromLocation}</td>
+                    <td className="px-4 py-3 font-medium text-blue-600">{t.toLocation}</td>
+                    <td className="px-4 py-3">{t.fromDepartment}</td>
+                    <td className="px-4 py-3 font-medium text-blue-600">{t.toDepartment}</td>
+                    <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
+                    <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
                     <td className="px-4 py-3 text-slate-500">{t.notes || '-'}</td>
                   </tr>
                 ))
@@ -1015,13 +1048,18 @@ export function AssetManagementModule({
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Pemeliharaan Aset ({maintenance.length})
             </h2>
-            {renderExportButtons(
-              'Riwayat-Pemeliharaan-Aset-GA',
-              'Riwayat Pemeliharaan Aset Unit GA',
-              maintenanceExportColumns,
-              maintenanceExportRows,
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {renderFloorUnitDropdowns()}
+              {renderExportButtons(
+                'Riwayat-Pemeliharaan-Aset-GA',
+                'Riwayat Pemeliharaan Aset Unit GA',
+                maintenanceExportColumns,
+                maintenanceExportRows,
+                true,
+              )}
+            </div>
           </div>
+          {renderSearchRow()}
         <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
@@ -1037,7 +1075,7 @@ export function AssetManagementModule({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {maintenance.length === 0 ? (
+              {filteredMaintenance.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat pemeliharaan aset.
