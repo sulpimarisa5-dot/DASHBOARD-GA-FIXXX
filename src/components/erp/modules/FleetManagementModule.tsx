@@ -240,7 +240,7 @@ export function FleetManagementModule({
   const [fltDateTo, setFltDateTo] = useState('');
   const [costPeriodMode, setCostPeriodMode] = useState<
     'Perkendaraan' | 'Perhari' | 'Perminggu' | 'Perbulan' | 'Pertahun'
-  >('Perkendaraan');
+  >('Perhari');
 
   // Periode Export Excel Rekap Pemakaian Kartu (RFID & Elektronik)
   const [usageExportFrom, setUsageExportFrom] = useState('');
@@ -1550,20 +1550,22 @@ export function FleetManagementModule({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(['Perkendaraan', 'Perhari', 'Perminggu', 'Perbulan', 'Pertahun'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setCostPeriodMode(mode)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold border cursor-pointer transition ${
-                        costPeriodMode === mode
-                          ? 'bg-[#0D3B7A] text-white border-[#0D3B7A]'
-                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-[#1D63B8]'
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
+                  <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 shadow-inner">
+                    {(['Perhari', 'Perminggu', 'Perbulan', 'Pertahun'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setCostPeriodMode(mode)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition ${
+                          costPeriodMode === mode
+                            ? 'bg-white dark:bg-slate-900 text-[#0D3B7A] dark:text-white shadow-sm'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-[#0D3B7A] dark:hover:text-white'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     onClick={async () => {
