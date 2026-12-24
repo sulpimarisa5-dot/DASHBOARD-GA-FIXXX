@@ -892,67 +892,37 @@ export function FleetManagementModule({
       }
     >();
 
+    const todayIso = getTodayIso();
     for (const r of filteredAnalyticsRecords) {
       const spend = getUsageSpendAmount(r);
-      const iso = (r.usageDate || getTodayIso()).slice(0, 10);
-
-      let sortKey = '';
-      let label = '';
-      let fullLabel = '';
-
-      // Diagram perkendaraan (teks sumbu nomor plat) atau per periode.
-      if (costPeriodMode === 'Perkendaraan') {
-        sortKey = r.plateNumber || r.vehicleName || r.vehicleId;
-        label = r.plateNumber || '-';
-        fullLabel = `${r.plateNumber} — ${r.vehicleName}`;
-      } else if (costPeriodMode === 'Perhari') {
-        sortKey = iso;
-        label = formatShortDayLabel(iso);
-        fullLabel = iso;
-      } else if (costPeriodMode === 'Perminggu') {
-        const wk = getWeekBucket(iso);
-        sortKey = wk.key;
-        label = wk.label;
-        fullLabel = `Minggu ${wk.key}`;
-      } else if (costPeriodMode === 'Perbulan') {
-        const ym = iso.slice(0, 7);
-        sortKey = ym;
-        label = formatMonthShortLabel(ym);
-        fullLabel = formatMonthShortLabel(ym);
-      } else {
-        const yr = iso.slice(0, 4);
-        sortKey = yr;
-        label = yr;
-        fullLabel = `Tahun ${yr}`;
-      }
-
+      const iso = (r.usageDate || todayIso).slice(0, 10);
+      // Periode memilih rentang berjalan; diagram batang selalu per plat kendaraan.
+      const inPeriod =
+        costPeriodMode === 'Perhari'
+          ? iso === todayIso
+          : costPeriodMode === 'Perminggu'
+            ? getWeekBucket(iso).key === getWeekBucket(todayIso).key
+            : costPeriodMode === 'Perbulan'
+              ? iso.slice(0, 7) === todayIso.slice(0, 7)
+              : costPeriodMode === 'Pertahun'
+                ? iso.slice(0, 4) === todayIso.slice(0, 4)
+                : true;
+      if (!inPeriod) continue;
+      const sortKey = r.plateNumber || r.vehicleName || r.vehicleId;
+      const label = r.plateNumber || '-';
+      const fullLabel = `${r.plateNumber} — ${r.vehicleName} · ${costPeriodMode}`;
       const isRfid = r.cardType === 'RFID';
       const prev = map.get(sortKey);
       if (prev) {
-        if (isRfid) {
-          prev.rfid += spend;
-        } else {
-          prev.elektronik += spend;
-        }
+        if (isRfid) prev.rfid += spend; else prev.elektronik += spend;
         prev.txCount += 1;
       } else {
-        map.set(sortKey, {
-          sortKey,
-          label,
-          fullLabel,
-          elektronik: isRfid ? 0 : spend,
-          rfid: isRfid ? spend : 0,
-          txCount: 1,
-        });
+        map.set(sortKey, { sortKey, label, fullLabel, elektronik: isRfid ? 0 : spend, rfid: isRfid ? spend : 0, txCount: 1 });
       }
     }
 
     const list = Array.from(map.values());
-    if (costPeriodMode === 'Perkendaraan') {
-      list.sort((a, b) => b.elektronik + b.rfid - (a.elektronik + a.rfid));
-    } else {
-      list.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-    }
+    list.sort((a, b) => b.elektronik + b.rfid - (a.elektronik + a.rfid));
     return list;
   }, [filteredAnalyticsRecords, costPeriodMode]);
 
