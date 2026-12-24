@@ -1743,10 +1743,11 @@ export function VehicleMaintenanceModule({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Kendaraan</th>
                   <th className="px-4 py-3 font-semibold">Tanggal</th>
-                  <th className="px-4 py-3 font-semibold">Jenis Pencucian &amp; Lokasi</th>
-                  <th className="px-4 py-3 font-semibold">PIC / Driver</th>
+                  <th className="px-4 py-3 font-semibold">Kendaraan</th>
+                  <th className="px-4 py-3 font-semibold">Jenis Pencucian</th>
+                  <th className="px-4 py-3 font-semibold">Lokasi</th>
+                  <th className="px-4 py-3 font-semibold">Driver</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
@@ -1754,7 +1755,7 @@ export function VehicleMaintenanceModule({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredWashRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       {`Belum ada riwayat pencucian ${cleaningUnit.plateNumber} pada ${currentMonthLabel}.`}
                     </td>
                   </tr>
@@ -1777,11 +1778,11 @@ export function VehicleMaintenanceModule({
                       : 0;
                     return (
                       <tr key={w.id} className="hover:bg-sky-50/70 dark:hover:bg-slate-800/60 transition-colors">
+                        <td className="px-4 py-3 font-mono">{`${w.washDate.slice(8, 10)}/${w.washDate.slice(5, 7)}/${w.washDate.slice(2, 4)}`}</td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{w.plateNumber}</div>
                           <div className="text-[11px] text-slate-500">{w.vehicleName}</div>
                         </td>
-                        <td className="px-4 py-3 font-mono">{w.washDate}</td>
                         <td className="px-4 py-3 max-w-xs">
                           <div className="text-slate-800 dark:text-slate-100 font-medium">
                             {formatWashTypeDisplay(w.washType)}
@@ -1791,7 +1792,6 @@ export function VehicleMaintenanceModule({
                               </span>
                             )}
                           </div>
-                          {w.location && <div className="text-[11px] text-slate-500">{w.location}</div>}
                           {w.realization && (
                             <div className="text-[11px] text-slate-400 mt-0.5">
                               {uploadedCount}/{totalSlots} foto tersimpan
@@ -1799,6 +1799,7 @@ export function VehicleMaintenanceModule({
                           )}
                           {w.notes && <div className="text-[11px] text-slate-400 mt-0.5">Catatan: {w.notes}</div>}
                         </td>
+                        <td className="px-4 py-3">{w.location || '-'}</td>
                         <td className="px-4 py-3">{w.realization?.driverName || w.pic || '-'}</td>
                         <td className="px-4 py-3">
                           <span
