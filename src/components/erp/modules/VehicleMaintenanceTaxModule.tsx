@@ -1908,7 +1908,7 @@ export function VehicleMaintenanceModule({
                               {formatWashTypeDisplay(w.washType)}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                              {w.washDate}
+                              {formatDdMmYy(w.washDate)}
                               {w.location ? ` · ${w.location}` : ''}
                             </div>
                             <div
@@ -2552,7 +2552,7 @@ export function VehicleMaintenanceModule({
                 <p className="text-[11px] text-white/85 mt-0.5">
                   {formatWashTypeDisplay(activeWashRealization.washType)}{' '}
                   · Kolom {getCleaningSlotKeyForRecord(activeWashRealization) ?? '-'} · Jadwal{' '}
-                  {activeWashRealization.washDate}
+                  {formatDdMmYy(activeWashRealization.washDate)}
                   {activeWashRealization.location ? ` · ${activeWashRealization.location}` : ''}
                 </p>
               </div>
@@ -2588,7 +2588,7 @@ export function VehicleMaintenanceModule({
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Jadwal Pembersihan</span>
                   <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                    {activeWashRealization.washDate} · {getCleaningSlotKeyForRecord(activeWashRealization) ?? '-'}
+                    {formatDdMmYy(activeWashRealization.washDate)} · {getCleaningSlotKeyForRecord(activeWashRealization) ?? '-'}
                   </span>
                 </div>
               </div>
