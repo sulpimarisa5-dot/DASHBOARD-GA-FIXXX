@@ -768,6 +768,9 @@ export function AssetManagementModule({
             }`}
           >
             <div className="text-xs text-slate-500 dark:text-slate-400">{h.label}</div>
+            <div className={`text-3xl font-bold font-mono tabular-nums mt-1 ${h.color}`}>
+              {h.value}
+            </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{h.sub}</div>
           </button>
         ))}
