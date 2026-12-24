@@ -811,19 +811,21 @@ export function AssetManagementModule({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Kode</th>
+                    <th className="px-4 py-3 font-semibold">Kode Inventaris</th>
                     <th className="px-4 py-3 font-semibold">Nama Aset</th>
                     <th className="px-4 py-3 font-semibold">Merk</th>
-                    <th className="px-4 py-3 font-semibold">Lokasi &amp; Unit</th>
-                    <th className="px-4 py-3 font-semibold">Kondisi / Status</th>
+                    <th className="px-4 py-3 font-semibold">Tipe</th>
+                    <th className="px-4 py-3 font-semibold">Lokasi</th>
+                    <th className="px-4 py-3 font-semibold">Unit</th>
+                    <th className="px-4 py-3 font-semibold">Kondisi</th>
                     <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
-                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
                   ) : paged.length === 0 ? (
-                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
                   ) : (
                     paged.map((a) => {
                       const photos = getAssetPhotoList(a);
@@ -841,13 +843,14 @@ export function AssetManagementModule({
                             </div>
                           </td>
                           <td className="px-4 py-3">{a.categoryName || '-'}</td>
+                          <td className="px-4 py-3">{a.assetType || '-'}</td>
                           <td className="px-4 py-3">
                             <div className="font-medium text-slate-800 dark:text-slate-100">
                               {a.locationName}
                               {a.locationNote ? ` — ${a.locationNote}` : ''}
                             </div>
-                            <div className="text-[11px] text-slate-500">{a.departmentName || '-'}</div>
                           </td>
+                          <td className="px-4 py-3">{a.departmentName || '-'}</td>
                           <td className="px-4 py-3">
                             <span className="font-semibold text-slate-800 dark:text-slate-200">{a.condition}</span>
                             <span className="text-slate-400"> · </span>
