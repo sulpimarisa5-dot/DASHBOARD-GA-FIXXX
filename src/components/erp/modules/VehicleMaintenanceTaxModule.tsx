@@ -596,6 +596,28 @@ export function VehicleMaintenanceModule({
         notes: notes.trim(),
       });
       setOpenServisModal(false);
+      setCategoryFilter('Jadwal');
+      // Data langsung masuk riwayat tanpa refresh.
+      const veh = vehicles.find((v) => v.id === vehicleId);
+      setRecords((prev) => [
+        {
+          id: `tmp-${Date.now()}`,
+          serviceCategory: 'Jadwal',
+          vehicleId,
+          plateNumber: veh?.plateNumber ?? '',
+          vehicleName: veh?.name ?? '',
+          serviceType: 'Service Rutin',
+          serviceDate,
+          odometer: Number(odometer) || 0,
+          workshop: '',
+          serviceCost: 0,
+          nextServiceDate,
+          nextServiceOdometer: Number(nextServiceOdometer) || 0,
+          status: 'Planned',
+          notes: notes.trim(),
+        } as VehicleMaintenanceRecord,
+        ...prev,
+      ]);
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -1257,14 +1279,14 @@ export function VehicleMaintenanceModule({
                         </td>
                         <td className="px-4 py-3 font-mono tabular-nums">
                           <div className="text-slate-800 dark:text-slate-100 font-semibold">
-                            {r.serviceDate ? r.serviceDate.replace('T', ' ') : '-'}
+                            {r.serviceDate ? formatDdMmYy(r.serviceDate.slice(0, 10)) : '-'}
                           </div>
                           <div className="text-[11px] font-semibold text-[#0D3B7A] dark:text-sky-300">
                             {r.odometer > 0 ? `KM Saat Ini: ${r.odometer.toLocaleString('id-ID')} km` : '-'}
                           </div>
                           {r.lastChecklistDate && (
                             <div className="text-[10px] text-slate-500">
-                              Ceklist terakhir: {r.lastChecklistDate}
+                              Ceklist terakhir: {formatDdMmYy(r.lastChecklistDate.slice(0, 10))}
                             </div>
                           )}
                         </td>
@@ -1291,7 +1313,7 @@ export function VehicleMaintenanceModule({
                           )}
                         </td>
                         <td className="px-4 py-3 font-mono tabular-nums">
-                          <div>{r.nextServiceDate ? r.nextServiceDate.replace('T', ' ') : '-'}</div>
+                          <div>{r.nextServiceDate ? formatDdMmYy(r.nextServiceDate.slice(0, 10)) : '-'}</div>
                           {r.nextServiceOdometer > 0 && (
                             <div className="text-[11px] text-slate-500">
                               Target {r.nextServiceOdometer.toLocaleString('id-ID')} km
