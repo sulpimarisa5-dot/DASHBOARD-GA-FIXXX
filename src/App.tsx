@@ -1465,7 +1465,7 @@ export default function App() {
                     const isActive = tab.activeFor.includes(activeMenu);
                     return (
                       <button
-                        key={tab.id}
+                        key={`${tab.id}-${tab.label}`}
                         type="button"
                         onClick={() => handleSelectMenu(tab.id)}
                         className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 rounded-full text-[11px] sm:text-[11.5px] lg:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
