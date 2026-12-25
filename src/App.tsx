@@ -152,7 +152,9 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-hygiene-b3': 'Hygiene · Limbah B3 & Medis',
   'div-hygiene-pest': 'Hygiene · Pest Control & Uji Lab',
   'div-hygiene-audit': 'Hygiene · Audit Hygiene RS',
-  'benefit-pasien': 'Benefit Pasien',
+  'benefit-pasien': 'Benefit Pasien · Parkir · Form Pasien RWI',
+  'benefit-pasien-parkir-rwi': 'Benefit Pasien · Parkir · Form Pasien RWI',
+  'benefit-pasien-parkir-pulang': 'Benefit Pasien · Parkir · Form Pasien Pulang',
   reports: 'Report Center',
   'google-drive': 'Google Drive',
   settings: 'Settings · Pengaturan & Audit Log',
@@ -1144,7 +1146,9 @@ export default function App() {
       case 'google-drive':
         return <GoogleDriveModule />;
       case 'benefit-pasien':
-        return <BenefitPasienModule />;
+      case 'benefit-pasien-parkir-rwi':
+      case 'benefit-pasien-parkir-pulang':
+        return <BenefitPasienModule section={activeMenu === 'benefit-pasien-parkir-pulang' ? 'pulang' : 'rwi'} />;
       case 'div-hygiene-kendaraan':
       case 'div-hygiene-periodik':
       case 'div-hygiene-coating':
@@ -1432,6 +1436,11 @@ export default function App() {
                 activeFor: ['div-perizinan-alarm'],
               },
             ];
+            const benefitTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[]; row?: number }> = [
+              { id: 'benefit-pasien-parkir-rwi', label: 'Parkir', visible: true, activeFor: ['benefit-pasien', 'benefit-pasien-parkir-rwi', 'benefit-pasien-parkir-pulang'] },
+              { id: 'benefit-pasien-parkir-rwi', label: 'Form Pasien RWI', visible: true, row: 2, activeFor: ['benefit-pasien', 'benefit-pasien-parkir-rwi'] },
+              { id: 'benefit-pasien-parkir-pulang', label: 'Form Pasien Pulang', visible: true, row: 2, activeFor: ['benefit-pasien-parkir-pulang'] },
+            ];
             const settingsTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               { id: 'users', label: 'User Management', visible: checkAccess('users'), activeFor: ['users'] },
               {
@@ -1442,7 +1451,9 @@ export default function App() {
               },
             ];
 
-            const activeHubTabs = mortuaryTabs.some((t) => t.activeFor.includes(activeMenu))
+            const activeHubTabs = benefitTabs.some((t) => t.activeFor.includes(activeMenu))
+              ? benefitTabs.filter((t) => t.visible)
+              : mortuaryTabs.some((t) => t.activeFor.includes(activeMenu))
               ? mortuaryTabs.filter((t) => t.visible)
               : securityAccessTabs.some((t) => t.activeFor.includes(activeMenu))
               ? securityAccessTabs.filter((t) => t.visible)

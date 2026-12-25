@@ -247,6 +247,8 @@ export type ErpMenuId =
   | 'div-hygiene-pest'
   | 'div-hygiene-audit'
   | 'benefit-pasien'
+  | 'benefit-pasien-parkir-rwi'
+  | 'benefit-pasien-parkir-pulang'
   | 'div-perizinan-track'
   | 'div-perizinan-alarm'
   | 'div-perizinan-sla'

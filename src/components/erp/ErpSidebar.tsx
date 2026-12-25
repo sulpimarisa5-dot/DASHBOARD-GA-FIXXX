@@ -393,7 +393,7 @@ export function ErpSidebar({
       id: 'benefit-pasien',
       label: 'Benefit Pasien',
       icon: <HeartHandshake className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-      matches: ['benefit-pasien'],
+      matches: ['benefit-pasien', 'benefit-pasien-parkir-rwi', 'benefit-pasien-parkir-pulang'],
     });
 
     if (canView('reports')) {
