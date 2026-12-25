@@ -2438,10 +2438,12 @@ function FleetFindingsSection({
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const nowForFindings = new Date();
-  const [findingMonth, setFindingMonth] = useState(
-    String(nowForFindings.getMonth() + 1).padStart(2, '0'),
+  const [findingStart, setFindingStart] = useState(
+    `${nowForFindings.getFullYear()}-${String(nowForFindings.getMonth() + 1).padStart(2, '0')}-01`,
   );
-  const [findingYear, setFindingYear] = useState(String(nowForFindings.getFullYear()));
+  const [findingEnd, setFindingEnd] = useState(
+    `${nowForFindings.getFullYear()}-${String(nowForFindings.getMonth() + 1).padStart(2, '0')}-${String(new Date(nowForFindings.getFullYear(), nowForFindings.getMonth() + 1, 0).getDate()).padStart(2, '0')}`,
+  );
 
   const visibleDaily = useMemo(
     () => dailyFindings.filter((item) => !dismissedIds.has(item.id)),
@@ -2455,26 +2457,15 @@ function FleetFindingsSection({
     () => periodikFindings.filter((item) => !dismissedIds.has(item.id)),
     [periodikFindings, dismissedIds],
   );
-  const findingYears = useMemo(() => {
-    const years = new Set<string>([String(new Date().getFullYear())]);
-    for (const item of [...dailyFindings, ...weeklyFindings, ...periodikFindings]) {
-      const y = (item.date || '').slice(0, 4);
-      if (y) years.add(y);
-    }
-    return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [dailyFindings, weeklyFindings, periodikFindings]);
   const activeListAll = tab === 'daily' ? visibleDaily : tab === 'weekly' ? visibleWeekly : visiblePeriodik;
-  const activeList = activeListAll.filter(
-    (item) => (item.date || '').slice(0, 7) === `${findingYear}-${findingMonth}`,
-  );
-  const FINDING_MONTH_LABELS = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
-  ];
+  const activeList = activeListAll.filter((item) => {
+    const d = (item.date || '').slice(0, 10);
+    return d >= findingStart && d <= findingEnd;
+  });
   const handleExportFindingsPdf = () => {
-    const periodLabel = `${FINDING_MONTH_LABELS[Number(findingMonth) - 1]} ${findingYear}`;
+    const periodLabel = `${formatDdMmYy(findingStart)}-${formatDdMmYy(findingEnd)}`;
     exportRowsToPdf(
-      `Riwayat_Temuan_${tab === 'daily' ? 'Daily' : tab === 'weekly' ? 'Weekly' : 'Periodik'}_${findingYear}-${findingMonth}`,
+      `Riwayat_Temuan_${tab === 'daily' ? 'Daily' : tab === 'weekly' ? 'Weekly' : 'Periodik'}_${findingStart}_${findingEnd}`,
       `Riwayat Temuan ${tab === 'daily' ? 'Daily — Checklist Monitoring Kendaraan' : tab === 'weekly' ? 'Weekly — Pencucian Kendaraan' : 'Periodik — Temuan Monthly Driver & Transport'}`,
       ['Tanggal', 'Kendaraan & Plat', 'Kategori', 'Keterangan'],
       activeList.map((item) => ({
@@ -2620,30 +2611,12 @@ function FleetFindingsSection({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Pilih bulan temuan"
-              value={findingMonth}
-              onChange={(e) => setFindingMonth(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
-            >
-              {FINDING_MONTH_LABELS.map((label, idx) => (
-                <option key={label} value={String(idx + 1).padStart(2, '0')}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Pilih tahun temuan"
-              value={findingYear}
-              onChange={(e) => setFindingYear(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100"
-            >
-              {findingYears.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
+              <input type="date" aria-label="Tanggal awal temuan" value={findingStart} onChange={(e) => setFindingStart(e.target.value)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" />
+              <span className="text-xs font-bold text-slate-400">-</span>
+              <input type="date" aria-label="Tanggal akhir temuan" value={findingEnd} onChange={(e) => setFindingEnd(e.target.value)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" />
+              <span className="text-[11px] font-mono font-bold text-[#0D3B7A] dark:text-sky-300">{formatDdMmYy(findingStart)}-{formatDdMmYy(findingEnd)}</span>
+            </div>
             <button
               type="button"
               onClick={handleExportFindingsPdf}
