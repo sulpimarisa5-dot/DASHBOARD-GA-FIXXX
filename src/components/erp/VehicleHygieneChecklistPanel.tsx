@@ -321,7 +321,7 @@ export function VehicleHygieneChecklistPanel({
   // TTD itu; kolom pemeriksaan A-C terlock.
   const savedActiveLog = logByShift[selectedShift];
   const isIgdEditOnly = Boolean(isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData);
-  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly;
+  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly || Boolean(savedActiveLog);
   const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
 
   const validation = useMemo(

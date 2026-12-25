@@ -394,7 +394,7 @@ export function FleetOperationalChecklistPanel({
   const isIgdEditOnly = Boolean(
     isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData,
   );
-  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly;
+  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly || Boolean(savedActiveLog);
   const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
   // Aturan TTD Dokumentasi & Validasi Pemeriksaan:
   // Senin-Sabtu: Driver (Pagi/Siang/Malam) + HK/Staff GA (Pagi saja);

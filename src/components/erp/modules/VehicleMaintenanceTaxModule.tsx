@@ -1438,36 +1438,25 @@ export function VehicleMaintenanceModule({
               </span>
             </div>
             <div className="space-y-1">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
-                Monitoring Pembersihan Kendaraan
-              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
+                  Monitoring Pembersihan Kendaraan
+                </h2>
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={handleOpenWashModal}
+                    className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Jadwal General Pembersihan
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Terintegrasi langsung dengan jadwal pencucian M1/M2/M3/R dan kartu realisasi
                 pembersihan kendaraan.
               </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportWashExcel}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer hover:brightness-110"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={handleOpenWashModal}
-                  className="btn-fresh inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Jadwal General Pembersihan
-                </button>
-              )}
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Klik plat kendaraan yang sudah terjadwal M1/M2/M3/M4/R untuk Melihat / Mengisi.
-              </span>
             </div>
           </div>
 
@@ -3189,14 +3178,6 @@ export function VehicleTaxModule({
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        void load();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
 
   const handleDeleteTax = async (id: string) => {
