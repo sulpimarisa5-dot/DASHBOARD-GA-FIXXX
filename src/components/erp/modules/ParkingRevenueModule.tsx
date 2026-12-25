@@ -17,6 +17,7 @@ import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { DonutStatusChart, HorizontalBarBreakdown, RevenueBarChart } from '../ErpCharts';
 
 interface ParkingRevenueModuleProps {
+  section?: 'member' | 'bulanan';
   token: string;
   roleCode: ErpRoleCode;
   permissions: RolePermissionEntry[];
@@ -26,6 +27,7 @@ interface ParkingRevenueModuleProps {
 }
 
 export function ParkingRevenueModule({
+  section = 'bulanan',
   token,
   roleCode,
   permissions,
@@ -38,7 +40,7 @@ export function ParkingRevenueModule({
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [periodMode, setPeriodMode] = useState<'Harian' | 'Mingguan' | 'Bulanan' | 'Tahunan'>('Harian');
+  const [periodMode, setPeriodMode] = useState<'Harian' | 'Mingguan' | 'Bulanan' | 'Tahunan'>('Bulanan');
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -161,6 +163,20 @@ export function ParkingRevenueModule({
       setError(err instanceof Error ? err.message : 'Gagal melakukan settlement.');
     }
   };
+
+  if (section === 'member') {
+    return (
+      <div className="space-y-5">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
+        </div>
+        <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">
+          Belum ada data member karyawan tercatat.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

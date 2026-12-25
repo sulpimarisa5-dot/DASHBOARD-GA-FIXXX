@@ -30,6 +30,7 @@ function formatExpirationDisplay(value: string): string {
 
 interface CardsModuleProps {
   kind: 'parking' | 'access';
+  section?: 'registrasi' | 'realisasi' | 'audit';
   token: string;
   roleCode: ErpRoleCode;
   permissions: RolePermissionEntry[];
@@ -41,6 +42,7 @@ interface CardsModuleProps {
 
 export function CardsModule({
   kind,
+  section = 'registrasi',
   token,
   roleCode,
   permissions,
@@ -56,7 +58,7 @@ export function CardsModule({
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [showHistory, setShowHistory] = useState(false);
+  const [showHistory, setShowHistory] = useState(section !== 'registrasi');
   const [createOpen, setCreateOpen] = useState(false);
   const [actionCard, setActionCard] = useState<(ParkingCardRecord | AccessCardRecord) | null>(null);
   const [actionType, setActionType] = useState<'activate' | 'deactivate' | 'block' | 'lost' | 'return' | 'replace' | 'update_level'>('activate');
@@ -265,7 +267,7 @@ export function CardsModule({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            {kind === 'parking' ? 'Parking Card Management' : 'Access Card Management'}
+            {section === 'realisasi' ? 'Realisasi Kartu Parkir' : section === 'audit' ? (kind === 'parking' ? 'Audit Kartu Parkir' : 'Audit Kartu Akses') : kind === 'parking' ? 'Registrasi Kartu Parkir' : 'Registrasi Kartu Akses'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {kind === 'parking'

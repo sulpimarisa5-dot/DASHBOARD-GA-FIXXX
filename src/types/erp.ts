@@ -52,9 +52,23 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
     id: 'group-parking',
     label: 'Pengelolaan Parkir',
     children: [
-      { key: 'parking-cards', label: 'Kartu Parkir' },
-      { key: 'access-cards', label: 'Kartu Akses' },
-      { key: 'parking-revenue', label: 'Rekap Data Parkir' },
+      {
+        key: 'parking-cards',
+        label: 'Kartu Parkir',
+        subItems: [
+          { key: 'parking-cards-registrasi', label: 'Registrasi Kartu' },
+          { key: 'parking-cards-realisasi', label: 'Realisasi Kartu' },
+          { key: 'parking-cards-audit', label: 'Audit Kartu' },
+        ],
+      },
+      {
+        key: 'parking-revenue',
+        label: 'Rekap Data Parkir',
+        subItems: [
+          { key: 'parking-revenue-member', label: 'Daftar Member Karyawan' },
+          { key: 'parking-revenue-bulanan', label: 'Rekap Bulanan' },
+        ],
+      },
       { key: 'audits', label: 'Audit' },
     ],
   },
@@ -174,7 +188,12 @@ export type ErpMenuId =
   | 'mortuary-history'
   | 'assets'
   | 'parking-cards'
+  | 'parking-cards-registrasi'
+  | 'parking-cards-realisasi'
+  | 'parking-cards-audit'
   | 'access-cards'
+  | 'access-cards-registrasi'
+  | 'access-cards-audit'
   | 'fleet'
   | 'fleet-usage'
   | 'fleet-log'
@@ -182,6 +201,8 @@ export type ErpMenuId =
   | 'fleet-manpower'
   | 'driver-sim'
   | 'parking-revenue'
+  | 'parking-revenue-member'
+  | 'parking-revenue-bulanan'
   | 'vehicle-maintenance'
   | 'vehicle-tax'
   | 'audit-parking'

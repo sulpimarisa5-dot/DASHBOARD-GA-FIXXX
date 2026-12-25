@@ -95,8 +95,15 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'mortuary-history': 'Pengelolaan Jenazah (Mortuary) · Riwayat Pencatatan Mortuary',
   assets: 'Aset Non Medis',
   'parking-cards': 'Pengelolaan Parkir · Kartu Parkir',
-  'access-cards': 'Pengelolaan Parkir · Kartu Akses',
+  'parking-cards-registrasi': 'Pengelolaan Parkir · Kartu Parkir · Registrasi Kartu',
+  'parking-cards-realisasi': 'Pengelolaan Parkir · Kartu Parkir · Realisasi Kartu',
+  'parking-cards-audit': 'Pengelolaan Parkir · Kartu Parkir · Audit Kartu',
+  'access-cards': 'Security · Kartu Akses',
+  'access-cards-registrasi': 'Security · Kartu Akses · Registrasi Kartu',
+  'access-cards-audit': 'Security · Kartu Akses · Audit Kartu',
   'parking-revenue': 'Pengelolaan Parkir · Rekap Data Parkir',
+  'parking-revenue-member': 'Pengelolaan Parkir · Rekap Data Parkir · Daftar Member Karyawan',
+  'parking-revenue-bulanan': 'Pengelolaan Parkir · Rekap Data Parkir · Rekap Bulanan',
   'audit-parking': 'Pengelolaan Parkir · Audit Parkir',
   'audit-registration': 'Pengelolaan Parkir · Audit Registrasi',
   'audit-cashier': 'Pengelolaan Parkir · Audit Kasir',
@@ -875,9 +882,13 @@ export default function App() {
           <AccessDenied />
         );
       case 'parking-cards':
+      case 'parking-cards-registrasi':
+      case 'parking-cards-realisasi':
+      case 'parking-cards-audit':
         return checkAccess('parking-cards') ? (
           <CardsModule
             kind="parking"
+            section={activeMenu === 'parking-cards-realisasi' ? 'realisasi' : activeMenu === 'parking-cards-audit' ? 'audit' : 'registrasi'}
             token={token}
             roleCode={user.roleCode}
             permissions={permissions}
@@ -890,9 +901,12 @@ export default function App() {
           <AccessDenied />
         );
       case 'access-cards':
+      case 'access-cards-registrasi':
+      case 'access-cards-audit':
         return checkAccess('access-cards') ? (
           <CardsModule
             kind="access"
+            section={activeMenu === 'access-cards-audit' ? 'audit' : 'registrasi'}
             token={token}
             roleCode={user.roleCode}
             permissions={permissions}
@@ -944,8 +958,11 @@ export default function App() {
           <AccessDenied />
         );
       case 'parking-revenue':
+      case 'parking-revenue-member':
+      case 'parking-revenue-bulanan':
         return checkAccess('parking-revenue') ? (
           <ParkingRevenueModule
+            section={activeMenu === 'parking-revenue-member' ? 'member' : 'bulanan'}
             token={token}
             roleCode={user.roleCode}
             permissions={permissions}
@@ -1329,9 +1346,25 @@ export default function App() {
           )}
           {(() => {
             const parkingTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
-              { id: 'parking-cards', label: 'Kartu Parkir', visible: checkAccess('parking-cards'), activeFor: ['parking-cards'] },
-              { id: 'access-cards', label: 'Kartu Akses', visible: checkAccess('access-cards'), activeFor: ['access-cards'] },
-              { id: 'parking-revenue', label: 'Rekap Data Parkir', visible: checkAccess('parking-revenue'), activeFor: ['parking-revenue'] },
+              { id: 'parking-cards-registrasi', label: 'Kartu Parkir', visible: checkAccess('parking-cards'), activeFor: ['parking-cards', 'parking-cards-registrasi', 'parking-cards-realisasi', 'parking-cards-audit'] },
+              { id: 'parking-revenue-member', label: 'Rekap Data Parkir', visible: checkAccess('parking-revenue'), activeFor: ['parking-revenue', 'parking-revenue-member', 'parking-revenue-bulanan'] },
+              ...(activeMenu.startsWith('parking-cards')
+                ? [
+                    { id: 'parking-cards-registrasi' as ErpMenuId, label: 'Registrasi Kartu', visible: true, activeFor: ['parking-cards', 'parking-cards-registrasi'] as ErpMenuId[] },
+                    { id: 'parking-cards-realisasi' as ErpMenuId, label: 'Realisasi Kartu', visible: true, activeFor: ['parking-cards-realisasi'] as ErpMenuId[] },
+                    { id: 'parking-cards-audit' as ErpMenuId, label: 'Audit Kartu', visible: true, activeFor: ['parking-cards-audit'] as ErpMenuId[] },
+                  ]
+                : activeMenu.startsWith('parking-revenue')
+                  ? [
+                      { id: 'parking-revenue-member' as ErpMenuId, label: 'Daftar Member Karyawan', visible: true, activeFor: ['parking-revenue-member'] as ErpMenuId[] },
+                      { id: 'parking-revenue-bulanan' as ErpMenuId, label: 'Rekap Bulanan', visible: true, activeFor: ['parking-revenue', 'parking-revenue-bulanan'] as ErpMenuId[] },
+                    ]
+                  : []),
+            ];
+            const securityAccessTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
+              { id: 'access-cards-registrasi', label: 'Kartu Akses', visible: checkAccess('access-cards'), activeFor: ['access-cards', 'access-cards-registrasi', 'access-cards-audit'] },
+              { id: 'access-cards-registrasi', label: 'Registrasi Kartu', visible: checkAccess('access-cards'), activeFor: ['access-cards', 'access-cards-registrasi'] },
+              { id: 'access-cards-audit', label: 'Audit Kartu', visible: checkAccess('access-cards'), activeFor: ['access-cards-audit'] },
             ];
             const mortuaryTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               {
@@ -1411,6 +1444,8 @@ export default function App() {
 
             const activeHubTabs = mortuaryTabs.some((t) => t.activeFor.includes(activeMenu))
               ? mortuaryTabs.filter((t) => t.visible)
+              : securityAccessTabs.some((t) => t.activeFor.includes(activeMenu))
+              ? securityAccessTabs.filter((t) => t.visible)
               : parkingTabs.some((t) => t.activeFor.includes(activeMenu))
               ? parkingTabs.filter((t) => t.visible)
               : perizinanTabs.some((t) => t.activeFor.includes(activeMenu))

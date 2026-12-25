@@ -168,6 +168,12 @@ export function ErpSidebar({
           matches: ['inspection-daily', 'inspection-weekly', 'inspection-monthly'],
         },
         {
+          id: 'access-cards-registrasi',
+          label: 'Kartu Akses',
+          icon: <UserCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
+          matches: ['access-cards', 'access-cards-registrasi', 'access-cards-audit'],
+        },
+        {
           id: 'div-security-sla',
           label: 'SLA',
           icon: <ClipboardCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
@@ -283,7 +289,7 @@ export function ErpSidebar({
         id: 'parking-cards',
         label: 'Pengelolaan Parkir',
         icon: <ParkingSquare className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['parking-cards', 'access-cards', 'parking-revenue'],
+        matches: ['parking-cards', 'parking-cards-registrasi', 'parking-cards-realisasi', 'parking-cards-audit', 'parking-revenue', 'parking-revenue-member', 'parking-revenue-bulanan'],
       });
     }
 
@@ -319,7 +325,7 @@ export function ErpSidebar({
         id: 'div-security-patrol',
         label: 'Security',
         icon: <ShieldAlert className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: ['div-security-patrol', 'div-security-visitor', 'div-security-pos', 'div-security-cctv', 'div-security-sla'],
+        matches: ['div-security-patrol', 'div-security-visitor', 'div-security-pos', 'div-security-cctv', 'div-security-sla', 'access-cards', 'access-cards-registrasi', 'access-cards-audit'],
       });
     }
 
