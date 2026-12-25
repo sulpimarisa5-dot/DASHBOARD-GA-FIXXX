@@ -294,6 +294,12 @@ export function FleetOperationalChecklistPanel({
     return fleetVehicles.find((v) => v.plateNumber.trim().toUpperCase() === norm) ?? null;
   }, [fleetVehicles, selectedPlate]);
 
+  const previousOdometer = useMemo(() => {
+    const fromLogs = logs
+      .filter((l) => l.plateNumber === selectedPlate && typeof l.odometer === 'number')
+      .reduce((max, l) => Math.max(max, l.odometer || 0), 0);
+    return Math.max(matchedFleetVehicle?.currentOdometer || 0, fromLogs);
+  }, [logs, selectedPlate, matchedFleetVehicle]);
   const odometerCycleInfo = useMemo(() => {
     const intervalKm = getServiceOdometerIntervalKm(
       matchedFleetVehicle?.vehicleType || category,
@@ -557,6 +563,10 @@ export function FleetOperationalChecklistPanel({
         .slice(0, 500);
 
       const parsedOdo = Number(odometerTerbaru);
+      if (parsedOdo > 0 && previousOdometer > 0 && parsedOdo < previousOdometer) {
+        setFeedback({ type: 'err', text: `Odometer KM tidak boleh kurang dari odometer KM sebelumnya (${previousOdometer.toLocaleString('id-ID')} km).` });
+        return;
+      }
       const saveRes = await erpApi.saveFleetOperationalLog(token, {
         logDate,
         vehicleCategory: category,
@@ -925,6 +935,7 @@ export function FleetOperationalChecklistPanel({
                                   setFeedback(null);
                                 }}
                                 placeholder="Masukkan KM terbaru"
+                                min={previousOdometer || 0}
                                 className="w-40 sm:w-44 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/85 dark:border-slate-600 text-right font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 disabled:opacity-60"
                               />
                               <span className="text-xs font-bold text-slate-500 dark:text-slate-400">KM</span>

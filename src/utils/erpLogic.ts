@@ -82,7 +82,7 @@ export function getServiceOdometerAlertThresholdKm(vehicleCategoryOrType: string
 }
 
 export function getServiceDateAlertWindowDays(vehicleCategoryOrType: string): number {
-  return /motor/i.test(vehicleCategoryOrType || '') ? 30 : 90;
+  return /motor/i.test(vehicleCategoryOrType || '') ? 14 : 90;
 }
 
 export interface ServiceReminderEvaluation {
@@ -330,10 +330,22 @@ export function applyChecklistOdometerServiceAutomation(params: {
       invoiceRef: '',
       notes: `Terdeteksi otomatis dari ceklist odometer ${cleanOdo.toLocaleString('id-ID')} km (Target: ${targetOdo.toLocaleString('id-ID')} km).`,
     };
+    // Jadwal servis manual yang tanggalnya belum tercapai otomatis
+    // tergantikan jadwal odometer yang telah mencapai target.
+    const replaced = maintenanceRecords.filter(
+      (r) =>
+        !(
+          (r.serviceCategory ?? 'Jadwal') === 'Jadwal' &&
+          !isMaintenanceCompletedStatus(r.status) &&
+          (r.vehicleId === vehicle.id ||
+            (normalizedPlate && r.plateNumber.trim().toUpperCase() === normalizedPlate)) &&
+          (r.serviceDate || '').slice(0, 10) > checklistDate
+        ),
+    );
     return {
       action: 'created',
       updatedVehicle,
-      updatedRecords: [newRow, ...maintenanceRecords],
+      updatedRecords: [newRow, ...replaced],
       activeRecord: newRow,
       intervalKm,
       targetOdo: nextTargetOdo,
