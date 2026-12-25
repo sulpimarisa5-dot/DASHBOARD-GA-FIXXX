@@ -1345,26 +1345,26 @@ export default function App() {
             </div>
           )}
           {(() => {
-            const parkingTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
+            const parkingTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[]; row?: number }> = [
               { id: 'parking-cards-registrasi', label: 'Kartu Parkir', visible: checkAccess('parking-cards'), activeFor: ['parking-cards', 'parking-cards-registrasi', 'parking-cards-realisasi', 'parking-cards-audit'] },
               { id: 'parking-revenue-member', label: 'Rekap Data Parkir', visible: checkAccess('parking-revenue'), activeFor: ['parking-revenue', 'parking-revenue-member', 'parking-revenue-bulanan'] },
               ...(activeMenu.startsWith('parking-cards')
                 ? [
-                    { id: 'parking-cards-registrasi' as ErpMenuId, label: 'Registrasi Kartu', visible: true, activeFor: ['parking-cards', 'parking-cards-registrasi'] as ErpMenuId[] },
-                    { id: 'parking-cards-realisasi' as ErpMenuId, label: 'Realisasi Kartu', visible: true, activeFor: ['parking-cards-realisasi'] as ErpMenuId[] },
-                    { id: 'parking-cards-audit' as ErpMenuId, label: 'Audit Kartu', visible: true, activeFor: ['parking-cards-audit'] as ErpMenuId[] },
+                    { id: 'parking-cards-registrasi' as ErpMenuId, label: 'Registrasi Kartu', visible: true, row: 2, activeFor: ['parking-cards', 'parking-cards-registrasi'] as ErpMenuId[] },
+                    { id: 'parking-cards-realisasi' as ErpMenuId, label: 'Realisasi Kartu', visible: true, row: 2, activeFor: ['parking-cards-realisasi'] as ErpMenuId[] },
+                    { id: 'parking-cards-audit' as ErpMenuId, label: 'Audit Kartu', visible: true, row: 2, activeFor: ['parking-cards-audit'] as ErpMenuId[] },
                   ]
                 : activeMenu.startsWith('parking-revenue')
                   ? [
-                      { id: 'parking-revenue-member' as ErpMenuId, label: 'Daftar Member Karyawan', visible: true, activeFor: ['parking-revenue-member'] as ErpMenuId[] },
-                      { id: 'parking-revenue-bulanan' as ErpMenuId, label: 'Rekap Bulanan', visible: true, activeFor: ['parking-revenue', 'parking-revenue-bulanan'] as ErpMenuId[] },
+                      { id: 'parking-revenue-member' as ErpMenuId, label: 'Daftar Member Karyawan', visible: true, row: 2, activeFor: ['parking-revenue-member'] as ErpMenuId[] },
+                      { id: 'parking-revenue-bulanan' as ErpMenuId, label: 'Rekap Bulanan', visible: true, row: 2, activeFor: ['parking-revenue', 'parking-revenue-bulanan'] as ErpMenuId[] },
                     ]
                   : []),
             ];
-            const securityAccessTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
+            const securityAccessTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[]; row?: number }> = [
               { id: 'access-cards-registrasi', label: 'Kartu Akses', visible: checkAccess('access-cards'), activeFor: ['access-cards', 'access-cards-registrasi', 'access-cards-audit'] },
-              { id: 'access-cards-registrasi', label: 'Registrasi Kartu', visible: checkAccess('access-cards'), activeFor: ['access-cards', 'access-cards-registrasi'] },
-              { id: 'access-cards-audit', label: 'Audit Kartu', visible: checkAccess('access-cards'), activeFor: ['access-cards-audit'] },
+              { id: 'access-cards-registrasi', label: 'Registrasi Kartu', visible: checkAccess('access-cards'), row: 2, activeFor: ['access-cards', 'access-cards-registrasi'] },
+              { id: 'access-cards-audit', label: 'Audit Kartu', visible: checkAccess('access-cards'), row: 2, activeFor: ['access-cards-audit'] },
             ];
             const mortuaryTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               {
@@ -1458,10 +1458,15 @@ export default function App() {
 
             if (!activeHubTabs || activeHubTabs.length === 0) return null;
 
+            const hubRows = [1, 2]
+              .map((row) => activeHubTabs.filter((t) => ((t as { row?: number }).row ?? 1) === row))
+              .filter((rowTabs) => rowTabs.length > 0);
             return (
-              <div className="max-w-full overflow-x-auto no-scrollbar pb-0.5">
+              <div className="space-y-2">
+                {hubRows.map((rowTabs, rowIdx) => (
+              <div key={rowIdx} className="max-w-full overflow-x-auto no-scrollbar pb-0.5">
                 <div className="inline-flex flex-nowrap items-center gap-1 glass-sunken p-1 sm:p-1.5 rounded-full w-fit min-w-max">
-                  {activeHubTabs.map((tab) => {
+                  {rowTabs.map((tab) => {
                     const isActive = tab.activeFor.includes(activeMenu);
                     return (
                       <button
@@ -1479,6 +1484,8 @@ export default function App() {
                     );
                   })}
                 </div>
+              </div>
+                ))}
               </div>
             );
           })()}
