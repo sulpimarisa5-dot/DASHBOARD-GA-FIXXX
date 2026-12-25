@@ -1,0 +1,166 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidEpochMs(val) {
+      return (val is int || val is float) && val >= 0 && val <= 9999999999999;
+    }
+
+    function isValidServerUpdatedAt(data) {
+      return data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSyncMeta(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['updatedAt', 'updatedAtMs', 'deviceId', 'lastSlice', 'lastSource']) &&
+        isValidServerUpdatedAt(data) &&
+        isValidEpochMs(data.updatedAtMs) &&
+        isValidId(data.deviceId) &&
+        (!('lastSlice' in data) || isValidId(data.lastSlice)) &&
+        (!('lastSource' in data) || isValidShortString(data.lastSource, 128));
+    }
+
+    function isValidSyncSlice(data, sliceKey) {
+      return data.keys().hasAll(['sliceKey', 'kind', 'value', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['sliceKey', 'kind', 'value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']) &&
+        data.sliceKey == sliceKey &&
+        isValidId(data.sliceKey) &&
+        data.kind == 'value' &&
+        data.value is map &&
+        isValidServerUpdatedAt(data) &&
+        isValidEpochMs(data.updatedAtMs) &&
+        isValidId(data.deviceId) &&
+        (!('source' in data) || isValidShortString(data.source, 128));
+    }
+
+    function isValidSyncRecord(data) {
+      return data.keys().hasAll(['sliceKey', 'recordId', 'deleted', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['sliceKey', 'recordId', 'data', 'deleted', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']) &&
+        isValidId(data.sliceKey) &&
+        isValidShortString(data.recordId, 128) &&
+        data.recordId.size() >= 1 &&
+        data.deleted is bool &&
+        (!('data' in data) || data.data is map) &&
+        isValidServerUpdatedAt(data) &&
+        isValidEpochMs(data.updatedAtMs) &&
+        isValidId(data.deviceId) &&
+        (!('source' in data) || isValidShortString(data.source, 128));
+    }
+
+    function isValidSyncBlob(data) {
+      return data.keys().hasAll(['blobId', 'index', 'total', 'sliceKey', 'chunk', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['blobId', 'index', 'total', 'sliceKey', 'chunk', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        isValidId(data.blobId) &&
+        data.index is int && data.index >= 0 && data.index <= 200 &&
+        data.total is int && data.total >= 1 && data.total <= 200 &&
+        data.index < data.total &&
+        isValidId(data.sliceKey) &&
+        isValidShortString(data.chunk, 200000) &&
+        isValidServerUpdatedAt(data) &&
+        isValidEpochMs(data.updatedAtMs) &&
+        isValidId(data.deviceId);
+    }
+
+    function isValidKvDoc(data) {
+      return data.keys().hasAll(['key', 'value', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['key', 'value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']) &&
+        isValidShortString(data.key, 180) &&
+        data.key.size() >= 1 &&
+        data.value is map &&
+        isValidServerUpdatedAt(data) &&
+        isValidEpochMs(data.updatedAtMs) &&
+        isValidId(data.deviceId) &&
+        (!('source' in data) || isValidShortString(data.source, 128));
+    }
+
+    // Connectivity probe used on app startup (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    // NOTE: Portal operates with local 4-digit PIN roles across HP/tablet/desktop
+    // without requiring Google/Firebase Auth sign-in. Rules enforce strict ID regexes,
+    // allowlisted keys, field types, size bounds, immutability, and server timestamp integrity.
+    // Review and tighten with Firebase Auth before broad public exposure.
+
+    match /ga_sync_meta/{metaId} {
+      allow get: if isValidId(metaId);
+      allow list: if true;
+      allow create: if isValidId(metaId) && isValidSyncMeta(incoming());
+      allow update: if isValidId(metaId) &&
+        isValidSyncMeta(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'updatedAtMs', 'deviceId', 'lastSlice', 'lastSource']);
+      allow delete: if false;
+    }
+
+    match /ga_sync_slices/{sliceKey} {
+      allow get: if isValidId(sliceKey);
+      allow list: if true;
+      allow create: if isValidId(sliceKey) && isValidSyncSlice(incoming(), sliceKey);
+      allow update: if isValidId(sliceKey) &&
+        isValidSyncSlice(incoming(), sliceKey) &&
+        incoming().sliceKey == existing().sliceKey &&
+        incoming().kind == existing().kind &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']);
+      allow delete: if false;
+    }
+
+    match /ga_sync_records/{recordKey} {
+      allow get: if isValidId(recordKey);
+      allow list: if true;
+      allow create: if isValidId(recordKey) && isValidSyncRecord(incoming());
+      allow update: if isValidId(recordKey) &&
+        isValidSyncRecord(incoming()) &&
+        incoming().sliceKey == existing().sliceKey &&
+        incoming().recordId == existing().recordId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['data', 'deleted', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']);
+      allow delete: if isValidId(recordKey);
+    }
+
+    match /ga_sync_blobs/{blobKey} {
+      allow get: if isValidId(blobKey);
+      allow list: if true;
+      allow create: if isValidId(blobKey) && isValidSyncBlob(incoming());
+      allow update: if isValidId(blobKey) &&
+        isValidSyncBlob(incoming()) &&
+        incoming().blobId == existing().blobId &&
+        incoming().index == existing().index &&
+        incoming().sliceKey == existing().sliceKey &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['total', 'chunk', 'updatedAt', 'updatedAtMs', 'deviceId']);
+      allow delete: if isValidId(blobKey);
+    }
+
+    match /ga_kv_docs/{docKey} {
+      allow get: if isValidId(docKey);
+      allow list: if true;
+      allow create: if isValidId(docKey) && isValidKvDoc(incoming());
+      allow update: if isValidId(docKey) &&
+        isValidKvDoc(incoming()) &&
+        incoming().key == existing().key &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']);
+      allow delete: if isValidId(docKey);
+    }
+  }
+}

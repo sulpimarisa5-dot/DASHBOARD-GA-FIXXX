@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "SyncMeta": {
+      "title": "SyncMeta",
+      "description": "Metadata koordinasi sinkronisasi lintas perangkat GA Operations Center",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp server Firestore" },
+        "updatedAtMs": { "type": "number", "description": "Epoch milidetik perubahan terakhir" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastSlice": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastSource": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["updatedAt", "updatedAtMs", "deviceId"]
+    },
+    "SyncSlice": {
+      "title": "SyncSlice",
+      "description": "Dokumen konfigurasi/singleton modul yang disinkronkan secara parsial",
+      "type": "object",
+      "properties": {
+        "sliceKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["value"] },
+        "value": { "type": "object", "description": "Payload native map/list/scalar yang terbungkus dalam field val" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["sliceKey", "kind", "value", "updatedAt", "updatedAtMs", "deviceId"]
+    },
+    "SyncRecord": {
+      "title": "SyncRecord",
+      "description": "Dokumen record individual per koleksi agar pengeditan lintas perangkat aman dari konflik",
+      "type": "object",
+      "properties": {
+        "sliceKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128 },
+        "data": { "type": "object" },
+        "deleted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["sliceKey", "recordId", "deleted", "updatedAt", "updatedAtMs", "deviceId"]
+    },
+    "SyncBlob": {
+      "title": "SyncBlob",
+      "description": "Potongan (chunk) data base64 foto/PDF besar agar tetap di bawah batas 1 MB per dokumen Firestore",
+      "type": "object",
+      "properties": {
+        "blobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "total": { "type": "number" },
+        "sliceKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunk": { "type": "string", "maxLength": 200000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["blobId", "index", "total", "sliceKey", "chunk", "updatedAt", "updatedAtMs", "deviceId"]
+    },
+    "KvDoc": {
+      "title": "KvDoc",
+      "description": "Dokumen panel mandiri (Log Kendaraan, Man Power Driver, Kartu Kulkas, Checklist Divisi, Pengaturan TTD PDF)",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 180 },
+        "value": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["key", "value", "updatedAt", "updatedAtMs", "deviceId"]
+    }
+  },
+  "firestore": {
+    "/ga_sync_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SyncMeta" },
+      "description": "Metadata sinkronisasi workspace GA Operations Center"
+    },
+    "/ga_sync_slices/{sliceKey}": {
+      "schema": { "$ref": "#/entities/SyncSlice" },
+      "description": "Data konfigurasi & singleton modul tersinkronisasi parsial"
+    },
+    "/ga_sync_records/{recordKey}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Record individual per koleksi ERP (delta merge + tombstone delete)"
+    },
+    "/ga_sync_blobs/{blobKey}": {
+      "schema": { "$ref": "#/entities/SyncBlob" },
+      "description": "Chunk lampiran foto/PDF terkompresi untuk melewati batas 1 MB"
+    },
+    "/ga_kv_docs/{docKey}": {
+      "schema": { "$ref": "#/entities/KvDoc" },
+      "description": "Data panel standalone yang tersimpan per key"
+    }
+  }
+}

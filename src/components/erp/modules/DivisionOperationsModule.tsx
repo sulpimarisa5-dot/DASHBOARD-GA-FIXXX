@@ -405,6 +405,17 @@ export function DivisionOperationsModule({
     loadData();
   }, [loadData, menuId, cfg.checklistDivision]);
 
+  useEffect(() => {
+    const onRemote = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        void loadData();
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onRemote);
+    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
+  }, [loadData]);
+
   const filteredOps = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return opsRecords;

@@ -21,6 +21,7 @@ import {
   CHECKLIST_SHIFTS,
   computeChecklistStats,
   DIVISION_CHECKLIST_TEMPLATES,
+  getDivisionChecklistStorageKey,
   loadDivisionChecklistState,
   saveDivisionChecklistState,
   type ChecklistComplianceStatus,
@@ -35,6 +36,7 @@ import {
   loadPdfSignatureConfig,
   type DivisionChecklistPdfRow,
 } from '../../utils/pdfSignatureSettings';
+import { KV_UPDATED_EVENT } from '../../utils/realtimeSync';
 import { AnimatedMayapadaLogo } from './AnimatedMayapadaLogo';
 
 interface DivisionChecklistWorkspaceProps {
@@ -123,6 +125,18 @@ export function DivisionChecklistWorkspace({
   useEffect(() => {
     const loaded = loadDivisionChecklistState(divisionId, dateIso, userName);
     setState(loaded);
+  }, [divisionId, dateIso, userName]);
+
+  useEffect(() => {
+    const targetKey = getDivisionChecklistStorageKey(divisionId, dateIso);
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (keys.includes(targetKey)) {
+        setState(loadDivisionChecklistState(divisionId, dateIso, userName));
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
   }, [divisionId, dateIso, userName]);
 
   const showToast = (msg: string) => {

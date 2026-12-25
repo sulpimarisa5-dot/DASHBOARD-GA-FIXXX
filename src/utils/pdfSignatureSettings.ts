@@ -7,6 +7,7 @@ import {
   MAYAPADA_GREEN_RGB,
   MAYAPADA_NAVY_RGB,
 } from './pdfBrandLogo';
+import { syncKvValueToCloud } from './realtimeSync';
 
 export type PdfPaperSize = 'a4' | 'f4';
 export type PdfOrientation = 'portrait' | 'landscape';
@@ -109,6 +110,7 @@ export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
   if (emitSyncEvent) {
+    syncKvValueToCloud(STORAGE_KEY, config, 'pdf-signature-settings');
     window.dispatchEvent(
       new CustomEvent('mhkn-ga-data-mutated', {
         detail: { source: 'pdf-signature-settings', at: Date.now() },
@@ -121,6 +123,7 @@ export function resetPdfSignatureConfig(): PdfSignatureConfig {
   const defaults = getDefaultPdfSignatureConfig();
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+    syncKvValueToCloud(STORAGE_KEY, defaults, 'pdf-signature-reset');
     window.dispatchEvent(
       new CustomEvent('mhkn-ga-data-mutated', {
         detail: { source: 'pdf-signature-reset', at: Date.now() },

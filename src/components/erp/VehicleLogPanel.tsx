@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { SignaturePad } from './SignaturePad';
 
@@ -116,6 +117,7 @@ function persistLogs(logs: VehicleInOutLogRecord[]): void {
   } catch {
     // Handle storage quota silently
   }
+  syncKvValueToCloud(STORAGE_KEY, logs, 'vehicle-in-out-log');
 }
 
 export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
@@ -174,6 +176,17 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setVehicleId(vehicles[0].id);
     }
   }, [vehicleId, vehicles]);
+
+  useEffect(() => {
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (keys.includes(STORAGE_KEY)) {
+        setLogs(loadLogs());
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+  }, []);
 
   const filteredLogs = useMemo(() => {
     return logs.filter((item) => {

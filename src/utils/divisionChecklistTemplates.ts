@@ -1,3 +1,5 @@
+import { syncKvValueToCloud } from './realtimeSync';
+
 export type ChecklistDivisionId = 'security' | 'linen' | 'cleaning';
 export type ChecklistShiftKey = 'pagi' | 'siang' | 'malam';
 export type ChecklistComplianceStatus = 'sesuai' | 'temuan' | 'na' | '';
@@ -360,12 +362,11 @@ export function saveDivisionChecklistState(
   emitSyncEvent = true,
 ): void {
   if (typeof window === 'undefined') return;
+  const key = getDivisionChecklistStorageKey(state.divisionId, state.dateIso);
   const payload = { ...state, updatedAt: new Date().toISOString() };
-  window.localStorage.setItem(
-    getDivisionChecklistStorageKey(state.divisionId, state.dateIso),
-    JSON.stringify(payload),
-  );
+  window.localStorage.setItem(key, JSON.stringify(payload));
   if (emitSyncEvent) {
+    syncKvValueToCloud(key, payload, `checklist-${state.divisionId}`);
     window.dispatchEvent(
       new CustomEvent('mhkn-ga-data-mutated', {
         detail: { source: `checklist-${state.divisionId}`, at: Date.now() },

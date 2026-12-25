@@ -53,6 +53,7 @@ import {
   GA_DIVISION_CATALOG,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../../utils/realtimeSync';
 import {
   canAccessDashboardSubMenu,
   canMutateDashboardSubMenu,
@@ -262,9 +263,28 @@ export function DashboardModule({
       } catch {
         // Ignore storage quota errors
       }
+      syncKvValueToCloud('mhkn_dismissed_mortuary_apd_findings_v1', next, 'mortuary-apd-dismiss');
       return next;
     });
   };
+
+  useEffect(() => {
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (!keys.includes('mhkn_dismissed_mortuary_apd_findings_v1')) return;
+      try {
+        const raw = localStorage.getItem('mhkn_dismissed_mortuary_apd_findings_v1');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          setDismissedMortuaryFindingIds(parsed.filter((x): x is string => typeof x === 'string'));
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+  }, []);
 
   useEffect(() => {
     if (!selectedChecklistVehicle) return;

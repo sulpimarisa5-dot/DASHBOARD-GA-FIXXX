@@ -133,6 +133,14 @@ export function HygieneModule({
       return;
     }
     void loadHygieneTodayLogs();
+    const onRemote = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        void loadHygieneTodayLogs();
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onRemote);
+    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [menuId, loadHygieneTodayLogs]);
 
   const hygieneDailySummary = useMemo<DashboardFleetDailyChecklistSummary>(() => {
@@ -302,6 +310,18 @@ export function HygieneModule({
       loadMonitoring();
     }
   }, [menuId, isDispenserView, loadMonitoring]);
+
+  useEffect(() => {
+    if (!isDispenserView) return;
+    const onRemote = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        void loadMonitoring();
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onRemote);
+    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
+  }, [isDispenserView, loadMonitoring]);
 
   const vendorOptions = useMemo(() => {
     const set = new Set<string>(items.map((i) => i.vendor).filter(Boolean));

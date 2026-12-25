@@ -96,6 +96,14 @@ export function AuditCenterModule({
 
   useEffect(() => {
     load();
+    const onRemote = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        void load();
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onRemote);
+    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
 
   const allFindings = useMemo(() => audits.flatMap((a) => a.findings), [audits]);

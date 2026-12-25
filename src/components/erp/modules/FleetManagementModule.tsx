@@ -48,6 +48,7 @@ import {
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../../utils/realtimeSync';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -2414,11 +2415,13 @@ function loadDismissedFindingIds(): Set<string> {
 
 function saveDismissedFindingIds(ids: Set<string>) {
   if (typeof window === 'undefined') return;
+  const arr = Array.from(ids);
   try {
-    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(arr));
   } catch {
     // ignore storage quota errors
   }
+  syncKvValueToCloud(DISMISSED_FINDINGS_STORAGE_KEY, arr, 'fleet-findings-dismiss');
 }
 
 function FleetFindingsSection({
@@ -2437,6 +2440,16 @@ function FleetFindingsSection({
   const [tab, setTab] = useState<'daily' | 'weekly' | 'periodik'>('daily');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  useEffect(() => {
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (keys.includes(DISMISSED_FINDINGS_STORAGE_KEY)) {
+        setDismissedIds(loadDismissedFindingIds());
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+  }, []);
   const nowForFindings = new Date();
   const [findingStart, setFindingStart] = useState(
     `${nowForFindings.getFullYear()}-${String(nowForFindings.getMonth() + 1).padStart(2, '0')}-01`,

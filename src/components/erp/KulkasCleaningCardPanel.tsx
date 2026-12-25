@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getLocalIsoDate } from '../../utils/erpLogic';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
 import { SignaturePad } from './SignaturePad';
 
 interface KulkasCleaningCardPanelProps {
@@ -95,11 +96,13 @@ function loadYearEntries(year: number): Record<string, KulkasSavedEntry> {
 }
 
 function saveYearEntries(year: number, entries: Record<string, KulkasSavedEntry>): void {
+  const key = `${STORAGE_PREFIX}${year}`;
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${year}`, JSON.stringify(entries));
+    window.localStorage.setItem(key, JSON.stringify(entries));
   } catch {
     // Handle storage quota silently
   }
+  syncKvValueToCloud(key, entries, 'kulkas-cleaning-card');
 }
 
 export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelProps) {
@@ -158,6 +161,18 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
       setHkSignature('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYear]);
+
+  useEffect(() => {
+    const targetKey = `${STORAGE_PREFIX}${selectedYear}`;
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (keys.includes(targetKey)) {
+        setEntries(loadYearEntries(selectedYear));
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
   }, [selectedYear]);
 
   // Close location dropdown on outside click
