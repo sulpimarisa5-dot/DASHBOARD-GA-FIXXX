@@ -1959,9 +1959,9 @@ export function FleetManagementModule({
                 <input
                   type="date"
                   required
-                  value={cDate}
-                  onChange={(e) => setCDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  readOnly
+                  value={getTodayIso()}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed"
                 />
               </div>
               <div>
