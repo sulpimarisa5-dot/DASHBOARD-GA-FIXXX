@@ -312,6 +312,7 @@ export function CardsModule({
       )}
 
       {/* Status summary */}
+      {section === 'registrasi' && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
           { label: 'Aktif', count: rows.filter((r) => r.status === 'Active').length },
@@ -329,6 +330,7 @@ export function CardsModule({
           </div>
         ))}
       </div>
+      )}
 
       {!showHistory ? (
         <>
