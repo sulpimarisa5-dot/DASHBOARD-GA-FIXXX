@@ -809,7 +809,7 @@ export async function exportVehicleCardUsageExcel({
       row.getCell(7).value = nominal;
       row.getCell(8).value = balAfter;
       row.getCell(9).value = isFirstEntry ? r.driver || '-' : '';
-      row.getCell(10).value = isFirstEntry ? r.user || '-' : '';
+      row.getCell(10).value = r.user || '-';
       row.getCell(11).value = isFirstEntry ? r.portal || '-' : '';
 
       for (let c = 1; c <= 11; c++) {

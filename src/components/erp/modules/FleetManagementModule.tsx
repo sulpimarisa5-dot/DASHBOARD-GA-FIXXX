@@ -1281,7 +1281,7 @@ export function FleetManagementModule({
                           'Pemakaian (Rp)': formatIdr(nominal),
                           'Saldo Akhir': formatIdr(running),
                           Driver: idx === 0 ? r.driver || '-' : '',
-                          User: idx === 0 ? r.user || '-' : '',
+                          User: r.user || '-',
                           Portal: idx === 0 ? r.portal || '-' : '',
                         });
                       });

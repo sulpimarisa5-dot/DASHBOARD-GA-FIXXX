@@ -924,6 +924,7 @@ export default function App() {
       case 'fleet-usage':
       case 'fleet-log':
       case 'fleet-findings':
+      case 'fleet-manpower':
         return (
           activeMenu === 'fleet-usage'
             ? checkGranularAccess('fleet-usage', 'fleet')
@@ -950,7 +951,9 @@ export default function App() {
                   ? 'log'
                   : activeMenu === 'fleet-findings'
                     ? 'findings'
-                    : 'checklist'
+                    : activeMenu === 'fleet-manpower'
+                      ? 'manpower'
+                      : 'checklist'
             }
             onSelectVehicle={handleOpenVehicleChecklist}
             onNavigate={handleSelectMenu}
@@ -1414,6 +1417,12 @@ export default function App() {
                 label: 'Temuan',
                 visible: checkGranularAccess('fleet-findings', 'fleet'),
                 activeFor: ['fleet-findings'],
+              },
+              {
+                id: 'fleet-manpower',
+                label: 'Manpower',
+                visible: checkGranularAccess('fleet-manpower', 'fleet'),
+                activeFor: ['fleet-manpower'],
               },
             ];
             const perizinanTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
