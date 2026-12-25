@@ -1011,7 +1011,7 @@ export function AssetManagementModule({
                   </td>
                 </tr>
               ) : (
-                transfers.map((t) => (
+                filteredTransfers.map((t) => (
                   <tr key={t.id}>
                     <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{t.transferDate}</td>
@@ -1072,7 +1072,7 @@ export function AssetManagementModule({
                   </td>
                 </tr>
               ) : (
-                maintenance.map((m) => (
+                filteredMaintenance.map((m) => (
                   <tr key={m.id}>
                     <td className="px-4 py-3 font-mono font-semibold">{m.assetCode}</td>
                     <td className="px-4 py-3 font-mono">{m.maintenanceDate}</td>
