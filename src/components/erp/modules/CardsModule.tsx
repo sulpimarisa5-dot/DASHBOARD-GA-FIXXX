@@ -12,8 +12,61 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
+import { loadLocalCollection } from '../../../utils/localErpStore';
 
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
+
+const REALISASI_COLUMNS = [
+  'Nomor Pendaftaran',
+  'Nama Pasien',
+  'Nomor RM',
+  'Jenis Kartu',
+  'Deposit',
+  'Tanggal Penyerahan',
+  'Jenis Kendaraan',
+  'Nopol Kendaraan',
+  'Nomor Kartu',
+  'No. Ruangan',
+  'Keterangan',
+  'Nama Petugas Regist',
+] as const;
+
+function formatDateDdMmYyyy(iso?: string): string {
+  if (!iso) return '-';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function formatDepositRp(raw?: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return '-';
+  return `Rp ${Number(digits).toLocaleString('id-ID')}`;
+}
+
+function formatNopolSummary(r: Record<string, string>): string {
+  if (r.jenisKendaraan === 'Mobil' || r.nopolGanjil || r.nopolGenap) {
+    const parts = [
+      r.nopolGanjil ? `Ganjil: ${r.nopolGanjil}` : '',
+      r.nopolGenap ? `Genap: ${r.nopolGenap}` : '',
+      r.nopol ? r.nopol : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' | ') : '-';
+  }
+  return r.nopol || '-';
+}
+
+function formatNomorKartuParkir(r: Record<string, string>): string {
+  if (r.jenisKendaraan === 'Mobil' || (r.nomorKartu && r.nomorKartu2)) {
+    const parts = [
+      r.nomorKartu ? `Ganjil: ${r.nomorKartu}` : '',
+      r.nomorKartu2 ? `Genap: ${r.nomorKartu2}` : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' | ') : '-';
+  }
+  const parts = [r.nomorKartu, r.nomorKartu2].filter(Boolean);
+  return parts.length > 0 ? parts.join(' | ') : '-';
+}
 
 function getDefaultParkingDateTime(): string {
   const now = new Date();
@@ -55,10 +108,13 @@ export function CardsModule({
   const [parkingCards, setParkingCards] = useState<ParkingCardRecord[]>([]);
   const [accessCards, setAccessCards] = useState<AccessCardRecord[]>([]);
   const [history, setHistory] = useState<CardHistoryRecord[]>([]);
+  const [benefitRecords, setBenefitRecords] = useState<Array<Record<string, string>>>(() =>
+    loadLocalCollection<Record<string, string>>('benefitParkirForms'),
+  );
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [showHistory, setShowHistory] = useState(section !== 'registrasi');
+  const [showHistory, setShowHistory] = useState(section === 'audit');
   const [createOpen, setCreateOpen] = useState(false);
   const [actionCard, setActionCard] = useState<(ParkingCardRecord | AccessCardRecord) | null>(null);
   const [actionType, setActionType] = useState<'activate' | 'deactivate' | 'block' | 'lost' | 'return' | 'replace' | 'update_level'>('activate');
@@ -91,6 +147,7 @@ export function CardsModule({
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
       if (kind === 'parking') {
         const res = await erpApi.getParkingCards(token);
         setParkingCards(res.cards);
@@ -109,14 +166,33 @@ export function CardsModule({
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
+    const syncBenefitRecords = () => {
+      setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
+    };
+    const onMutated = (e: Event) => {
       const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'benefitParkirForms') {
+        syncBenefitRecords();
+        return;
+      }
       if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        syncBenefitRecords();
         void load();
       }
     };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncBenefitRecords();
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onMutated);
+    window.addEventListener('focus', syncBenefitRecords);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('mhkn-ga-data-mutated', onMutated);
+      window.removeEventListener('focus', syncBenefitRecords);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [load]);
 
   useEffect(() => {
@@ -141,6 +217,34 @@ export function CardsModule({
       return true;
     });
   }, [rows, search, statusFilter]);
+
+  const realisasiParkirRecords = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return benefitRecords
+      .filter(
+        (r) =>
+          r.section === 'pulang' &&
+          (r.jenisKartu === 'Kartu Parkir' ||
+            r.jenisKartu === 'Kartu Parkir dan Kartu Akses'),
+      )
+      .filter((r) => {
+        if (!q) return true;
+        return [
+          r.noPendaftaran,
+          r.nama,
+          r.noRm,
+          r.jenisKendaraan,
+          r.nopol,
+          r.nopolGanjil,
+          r.nopolGenap,
+          r.nomorKartu,
+          r.nomorKartu2,
+          r.noRuangan || r.noKamar,
+          r.petugas,
+          r.keterangan,
+        ].some((val) => (val || '').toLowerCase().includes(q));
+      });
+  }, [benefitRecords, search]);
 
   const openCreateModal = () => {
     setError(null);
@@ -232,7 +336,29 @@ export function CardsModule({
   };
 
   const handleExport = () => {
-    if (kind === 'parking') {
+    if (kind === 'parking' && section === 'realisasi') {
+      exportRowsToExcel(
+        'Realisasi-Kartu-Parkir-Pasien-Pulang',
+        'Realisasi Kartu Parkir (Data Pasien Pulang)',
+        [...REALISASI_COLUMNS],
+        realisasiParkirRecords.map((r) => ({
+          'Nomor Pendaftaran': r.noPendaftaran || '',
+          'Nama Pasien': r.nama || '',
+          'Nomor RM': r.noRm || '',
+          'Jenis Kartu': 'Kartu Parkir',
+          Deposit: r.deposit ? formatDepositRp(r.deposit) : '',
+          'Tanggal Penyerahan': formatDateDdMmYyyy(r.tanggal),
+          'Jenis Kendaraan': r.jenisKendaraan || '',
+          'Nopol Kendaraan': formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
+          'Nomor Kartu':
+            formatNomorKartuParkir(r) === '-' ? '' : formatNomorKartuParkir(r),
+          'No. Ruangan': r.noRuangan || r.noKamar || '',
+          Keterangan: r.keterangan || '',
+          'Nama Petugas Regist': r.petugas || '',
+        })),
+        { generatedBy: userName },
+      );
+    } else if (kind === 'parking') {
       exportRowsToExcel(
         'Laporan-Parking-Card',
         'Laporan Manajemen Kartu Parkir (Parking Card)',
@@ -272,26 +398,42 @@ export function CardsModule({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            {section === 'realisasi' ? 'Realisasi Kartu Parkir' : section === 'audit' ? (kind === 'parking' ? 'Audit Kartu Parkir' : 'Audit Kartu Akses') : kind === 'parking' ? 'Registrasi Kartu Parkir' : 'Registrasi Kartu Akses'}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {kind === 'parking'
-              ? 'Registrasi, aktivasi, blokir, pelaporan kartu hilang, dan penggantian kartu parkir.'
-              : 'Pengelolaan kartu akses pintu ruangan, level otorisasi area, pengembalian, dan audit riwayat.'}
-          </p>
-        </div>
+      <div
+        className={`flex flex-wrap items-center gap-3 ${
+          kind === 'parking' && section === 'realisasi' ? 'justify-end' : 'justify-between'
+        }`}
+      >
+        {!(kind === 'parking' && section === 'realisasi') && (
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+              {section === 'realisasi'
+                ? 'Realisasi Kartu Parkir'
+                : section === 'audit'
+                  ? kind === 'parking'
+                    ? 'Audit Kartu Parkir'
+                    : 'Audit Kartu Akses'
+                  : kind === 'parking'
+                    ? 'Registrasi Kartu Parkir'
+                    : 'Registrasi Kartu Akses'}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {kind === 'parking'
+                ? 'Registrasi, aktivasi, blokir, pelaporan kartu hilang, dan penggantian kartu parkir.'
+                : 'Pengelolaan kartu akses pintu ruangan, level otorisasi area, pengembalian, dan audit riwayat.'}
+            </p>
+          </div>
+        )}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowHistory((s) => !s)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
-          >
-            <History className="w-3.5 h-3.5" />
-            {showHistory ? 'Lihat Daftar Kartu' : `Riwayat (${history.length})`}
-          </button>
+          {section !== 'realisasi' && (
+            <button
+              type="button"
+              onClick={() => setShowHistory((s) => !s)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium"
+            >
+              <History className="w-3.5 h-3.5" />
+              {showHistory ? 'Lihat Daftar Kartu' : `Riwayat (${history.length})`}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExport}
@@ -340,7 +482,88 @@ export function CardsModule({
       </div>
       )}
 
-      {!showHistory ? (
+      {kind === 'parking' && section === 'realisasi' ? (
+        <div className="space-y-3">
+          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3 items-center justify-between">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nomor pendaftaran, nama pasien, no. RM, nopol, atau nomor kartu..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+              />
+            </div>
+            <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Total Realisasi Kartu Parkir:{' '}
+              <span className="font-mono font-bold text-[#0D3B7A] dark:text-sky-300">
+                {realisasiParkirRecords.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  {REALISASI_COLUMNS.map((col) => (
+                    <th key={col} className="px-4 py-3 font-semibold whitespace-nowrap">
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {realisasiParkirRecords.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={REALISASI_COLUMNS.length}
+                      className="px-4 py-8 text-center text-slate-400"
+                    >
+                      Belum ada data Kartu Parkir dari menu Pasien Pulang.
+                    </td>
+                  </tr>
+                ) : (
+                  realisasiParkirRecords.map((r, i) => (
+                    <tr
+                      key={r.id || `${r.noPendaftaran || ''}-${r.noRm || ''}-${i}`}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                    >
+                      <td className="px-4 py-3 whitespace-nowrap font-mono">
+                        {r.noPendaftaran || '-'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 dark:text-white">
+                        {r.nama || '-'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap font-mono">{r.noRm || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">Kartu Parkir</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                        {formatDepositRp(r.deposit)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                        {formatDateDdMmYyyy(r.tanggal)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">{r.jenisKendaraan || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap font-mono">
+                        {formatNopolSummary(r)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {formatNomorKartuParkir(r)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {r.noRuangan || r.noKamar || '-'}
+                      </td>
+                      <td className="px-4 py-3">{r.keterangan || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{r.petugas || '-'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : !showHistory ? (
         <>
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
             <div className="relative flex-1 min-w-[200px]">

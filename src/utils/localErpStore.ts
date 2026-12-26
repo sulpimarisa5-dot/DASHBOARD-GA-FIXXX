@@ -908,6 +908,19 @@ export function loadLocalErpDb(): LocalErpDatabase {
       linenVendorChecklists: Array.isArray(parsed.linenVendorChecklists) ? parsed.linenVendorChecklists : [],
       linenFindings: Array.isArray(parsed.linenFindings) ? parsed.linenFindings : [],
       linenSlaEvaluations: Array.isArray(parsed.linenSlaEvaluations) ? parsed.linenSlaEvaluations : [],
+      benefitParkirForms: Array.isArray(parsed.benefitParkirForms)
+        ? parsed.benefitParkirForms.map((item, idx) =>
+            item && typeof item.id === 'string' && item.id
+              ? item
+              : {
+                  ...(item ?? {}),
+                  id: `bp-leg-${idx}-${String(item?.noPendaftaran || item?.noRm || 'row').replace(/[^a-zA-Z0-9]/g, '')}`,
+                },
+          )
+        : [],
+      manpowerSchedules: Array.isArray(parsed.manpowerSchedules) ? parsed.manpowerSchedules : [],
+      manpowerCerts: Array.isArray(parsed.manpowerCerts) ? parsed.manpowerCerts : [],
+      parkingMembers: Array.isArray(parsed.parkingMembers) ? parsed.parkingMembers : [],
       attachments: parsed.attachments ?? {},
     };
 

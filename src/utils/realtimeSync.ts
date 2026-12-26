@@ -115,6 +115,10 @@ export const RECORD_SLICE_KEYS = [
   'reportHistory',
   'activityLogs',
   'googleRequests',
+  'benefitParkirForms',
+  'manpowerSchedules',
+  'manpowerCerts',
+  'parkingMembers',
 ] as const;
 
 export type ValueSliceKey = (typeof VALUE_SLICE_KEYS)[number];
