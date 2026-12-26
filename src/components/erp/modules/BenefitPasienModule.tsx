@@ -90,6 +90,11 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [searchQuery, setSearchQuery] = useState('');
   const [searched, setSearched] = useState(false);
   const [searchNote, setSearchNote] = useState('');
+  const [showNext, setShowNext] = useState(false);
+  const [penyerahanDate, setPenyerahanDate] = useState('');
+  const [tglKembali, setTglKembali] = useState(todayIso());
+  const [ketPulang, setKetPulang] = useState('');
+  const [petugasKasir, setPetugasKasir] = useState('');
   const [exportFrom, setExportFrom] = useState(todayIso());
   const [exportTo, setExportTo] = useState(todayIso());
   const [saved, setSaved] = useState<Array<Record<string, string>>>(() =>
@@ -207,7 +212,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       setKeterangan(found.keterangan || '');
       setPetugas(found.petugas || '');
       setDeposit(found.deposit || '');
-      setRealTimeDate(todayIso());
+      setRealTimeDate(found.tanggal || todayIso()); setPenyerahanDate(found.tanggal || todayIso()); setShowNext(false);
     } else {
       setSearchNote('Data pasien RWI tidak ditemukan. Anda tetap dapat mengisi formulir secara manual.');
     }
@@ -266,10 +271,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               </h2>
             </div>
           </div>
-          <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={submit}>
+          <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={isRwi ? submit : (e) => { e.preventDefault(); setShowNext(true); }}>
             <div>
               <label className="block text-xs font-semibold mb-1">Nomor Pendaftaran</label>
-              <input
+              <input disabled={!isRwi}
                 type="text"
                 required
                 value={noPendaftaran}
@@ -279,7 +284,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Nama Pasien</label>
-              <input
+              <input disabled={!isRwi}
                 type="text"
                 required
                 value={nama}
@@ -289,7 +294,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Nomor RM</label>
-              <input
+              <input disabled={!isRwi}
                 type="text"
                 required
                 inputMode="numeric"
@@ -300,7 +305,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
-              <select
+              <select disabled={!isRwi}
                 required
                 value={jenisKartu}
                 onChange={(e) => setJenisKartu(e.target.value)}
@@ -314,7 +319,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">No. Ruangan</label>
-              <input
+              <input disabled={!isRwi}
                 type="text"
                 required
                 value={noRuangan}
@@ -327,7 +332,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Deposit</label>
-                  <input
+                  <input disabled={!isRwi}
                     type="text"
                     required
                     inputMode="numeric"
@@ -338,7 +343,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
-                  <input
+                  <input disabled={!isRwi}
                     readOnly
                     value={realTimeDate}
                     type="date"
@@ -352,7 +357,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
-                  <select
+                  <select disabled={!isRwi}
                     required
                     value={jenisKendaraan}
                     onChange={(e) => {
@@ -374,7 +379,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   <>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Nopol Kendaraan</label>
-                      <input
+                      <input disabled={!isRwi}
                         type="text"
                         required
                         value={nopol}
@@ -384,7 +389,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
-                      <select
+                      <select disabled={!isRwi}
                         required
                         value={nomorKartu}
                         onChange={(e) => setNomorKartu(e.target.value)}
@@ -403,7 +408,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       <label className="block text-xs font-semibold mb-1">
                         Nopol Ganjil Kendaraan
                       </label>
-                      <input
+                      <input disabled={!isRwi}
                         type="text"
                         required
                         value={nopolGanjil}
@@ -415,7 +420,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       <label className="block text-xs font-semibold mb-1">
                         Nopol Genap Kendaraan
                       </label>
-                      <input
+                      <input disabled={!isRwi}
                         type="text"
                         required
                         value={nopolGenap}
@@ -425,7 +430,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Nomor Kartu Ganjil</label>
-                      <select
+                      <select disabled={!isRwi}
                         required
                         value={nomorKartu}
                         onChange={(e) => setNomorKartu(e.target.value)}
@@ -438,7 +443,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Nomor Kartu Genap</label>
-                      <select
+                      <select disabled={!isRwi}
                         required
                         value={nomorKartu2}
                         onChange={(e) => setNomorKartu2(e.target.value)}
@@ -457,7 +462,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             {jenisKartu === 'Kartu Akses' && (
               <div>
                 <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
-                <input
+                <input disabled={!isRwi}
                   type="text"
                   required
                   value={nomorKartu}
@@ -471,7 +476,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
-                  <input
+                  <input disabled={!isRwi}
                     type="text"
                     value={keterangan}
                     onChange={(e) => setKeterangan(e.target.value)}
@@ -480,7 +485,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                  <input
+                  <input disabled={!isRwi}
                     type="text"
                     required
                     value={petugas}
@@ -499,11 +504,26 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
               >
-                Simpan
+                {isRwi ? 'Simpan' : 'Next'}
               </button>
             </div>
           </form>
 
+
+          {!isRwi && showNext && (
+            <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 p-4" onSubmit={ (e) => {
+              e.preventDefault();
+              const totalHari = String((() => { const a = new Date(`${penyerahanDate || todayIso()}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`); const d = Math.round((b.getTime() - a.getTime()) / 86400000); return Number.isNaN(d) ? 0 : d + 1; })());
+              const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: penyerahanDate || todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
+              const next = [record, ...saved]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
+            } } >
+              <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><input required type="date" value={tglKembali} onChange={(e) => setTglKembali(e.target.value)} className={inputCls} /></div>
+              <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={(() => { const a = new Date(`${penyerahanDate || todayIso()}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`); const d = Math.round((b.getTime() - a.getTime()) / 86400000); return Number.isNaN(d) ? 0 : d + 1; })()} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>
+              <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input value={ketPulang} onChange={(e) => setKetPulang(e.target.value)} className={inputCls} /></div>
+              <div><label className="block text-xs font-semibold mb-1">Nama Petugas Kasir</label><input required value={petugasKasir} onChange={(e) => setPetugasKasir(e.target.value)} className={inputCls} /></div>
+              <div className="sm:col-span-3 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan</button></div>
+            </form>
+          )}
           <div className="mt-5 space-y-3">
             <div className="flex flex-wrap items-end gap-2">
               <div>
