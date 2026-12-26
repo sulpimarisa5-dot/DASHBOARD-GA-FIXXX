@@ -91,6 +91,7 @@ import {
   syncDerivedModulePermissions,
   TRANSPORTATION_SHIFT_WINDOWS,
 } from './erpLogic';
+import { notifyLocalDbSaved, registerLocalDbAdapter } from './realtimeSync';
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
@@ -1097,6 +1098,40 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
   if (emitEvent) {
     notifyLocalDataMutated(source);
   }
+  if (source !== 'firestore-remote' && source !== 'broadcast-remote') {
+    notifyLocalDbSaved(db, source);
+  }
+}
+
+export function applyRemoteDbPatch(
+  mutator: (db: LocalErpDatabase) => boolean,
+  source = 'firestore-remote',
+): void {
+  const current = inMemoryDbCache ?? loadLocalErpDb();
+  const changed = mutator(current);
+  if (!changed) return;
+  current.updatedAt = new Date().toISOString();
+  inMemoryDbCache = current;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(current));
+    } catch {
+      // Keep updated state in memory if localStorage quota is temporarily full
+    }
+  }
+  notifyLocalDataMutated(source);
+}
+
+let realtimeAdapterRegistered = false;
+
+export function ensureRealtimeSyncAdapter(): void {
+  if (realtimeAdapterRegistered || typeof window === 'undefined') return;
+  realtimeAdapterRegistered = true;
+  registerLocalDbAdapter({
+    getDb: loadLocalErpDb,
+    applyRemoteDbPatch,
+    notifyLocalMutated: notifyLocalDataMutated,
+  });
 }
 
 export function appendActivityLog(

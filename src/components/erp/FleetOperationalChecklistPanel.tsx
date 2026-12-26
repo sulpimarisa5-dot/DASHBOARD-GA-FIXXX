@@ -926,7 +926,6 @@ export function FleetOperationalChecklistPanel({
                               <input
                                 id="checklist-odometer-terbaru"
                                 type="number"
-                                min={0}
                                 disabled={isLocked}
                                 value={odometerTerbaru}
                                 onChange={(e) => {
