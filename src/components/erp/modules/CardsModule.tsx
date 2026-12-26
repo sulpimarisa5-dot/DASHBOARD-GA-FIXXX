@@ -13,6 +13,7 @@ import { erpApi } from '../../../utils/erpApi';
 import { hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { loadLocalCollection } from '../../../utils/localErpStore';
+import { SignaturePad } from '../SignaturePad';
 
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
 
@@ -127,6 +128,14 @@ export function CardsModule({
   const [showHistory, setShowHistory] = useState(section === 'audit');
   const [createOpen, setCreateOpen] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
+  const [registrasiMode, setRegistrasiMode] = useState<'penambahan' | 'kehilangan'>('penambahan');
+  const [jenisKendaraan, setJenisKendaraan] = useState('');
+  const [tanggalSerahTerima, setTanggalSerahTerima] = useState('');
+  const [kehilanganList, setKehilanganList] = useState<string[]>(['']);
+  const [namaSerah, setNamaSerah] = useState('');
+  const [ttdSerah, setTtdSerah] = useState('');
+  const [namaTerima, setNamaTerima] = useState('');
+  const [ttdTerima, setTtdTerima] = useState('');
   const [actionCard, setActionCard] = useState<(ParkingCardRecord | AccessCardRecord) | null>(null);
   const [actionType, setActionType] = useState<'activate' | 'deactivate' | 'block' | 'lost' | 'return' | 'replace' | 'update_level'>('activate');
   const [actionNotes, setActionNotes] = useState('');
@@ -267,7 +276,7 @@ export function CardsModule({
     setVehiclePlate('');
     setCardType(PARKING_CARD_TYPE_OPTIONS[0]);
     setExpirationDate(kind === 'parking' ? getDefaultParkingDateTime() : '2027-11-30');
-    setNotes('');
+    setNotes(''); setJenisKendaraan(''); setTanggalSerahTerima(''); setKehilanganList(['']); setNamaSerah(''); setTtdSerah(''); setNamaTerima(''); setTtdTerima('');
     setCreateOpen(true);
   };
 
@@ -278,14 +287,21 @@ export function CardsModule({
       if (kind === 'parking') {
         await erpApi.createParkingCard(token, {
           cardNumber,
-          holderName,
-          employeeId,
+          holderName: namaTerima || holderName,
+          employeeId: '-',
           departmentId: '',
-          departmentName: unitName,
-          vehiclePlate,
-          cardType,
-          expirationDate,
-          notes,
+          departmentName: jenisKendaraan,
+          vehiclePlate: '-',
+          cardType: registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
+          expirationDate: tanggalSerahTerima ? `${tanggalSerahTerima}T23:59` : expirationDate,
+          notes: [
+            registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
+            `Jenis Kendaraan: ${jenisKendaraan}`,
+            `Tanggal Serah Terima: ${tanggalSerahTerima}`,
+            ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []),
+            `Pihak Serah: ${namaSerah}`,
+            `Penerima: ${namaTerima}`,
+          ].join(' | '),
         });
       } else {
         await erpApi.createAccessCard(token, {
@@ -506,8 +522,8 @@ export function CardsModule({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setChoiceOpen(false)}>
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-sm font-bold">Registrasi Kartu</h2>
-            <button type="button" onClick={() => { setChoiceOpen(false); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl bg-blue-600 text-white text-xs font-bold">Penambahan</button>
-            <button type="button" onClick={() => { setChoiceOpen(false); openCreateModal(); setNotes('Kehilangan'); }} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Kehilangan</button>
+            <button type="button" onClick={() => { setChoiceOpen(false); setRegistrasiMode('penambahan'); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl bg-blue-600 text-white text-xs font-bold">Penambahan</button>
+            <button type="button" onClick={() => { setChoiceOpen(false); setRegistrasiMode('kehilangan'); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Kehilangan</button>
             <button type="button" onClick={() => setChoiceOpen(false)} className="w-full px-4 py-2 rounded-xl text-xs font-semibold">Batal</button>
           </div>
         </div>
@@ -715,107 +731,49 @@ export function CardsModule({
       {/* Create Card Modal */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleCreate} className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <form onSubmit={handleCreate} className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Registrasi {kind === 'parking' ? 'Parking Card' : 'Access Card'} Baru
+              {kind === 'parking' ? 'Registrasi Kartu Baru Parkir' : 'Registrasi Access Card Baru'}
             </h2>
             {kind === 'parking' ? (
               <>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
-                    <input
-                      type="text"
-                      required
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                      placeholder="Masukkan nomor kartu"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">ID Pegawai / Ruangan</label>
-                    <input
-                      type="text"
-                      required
-                      value={employeeId}
-                      onChange={(e) => setEmployeeId(e.target.value)}
-                      placeholder="Contoh: EMP-2099 / Kamar 502"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Nama Pemegang Kartu</label>
-                    <input
-                      type="text"
-                      required
-                      value={holderName}
-                      onChange={(e) => setHolderName(e.target.value)}
-                      placeholder="Nama lengkap pemegang kartu"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Unit</label>
-                    <input
-                      type="text"
-                      required
-                      value={unitName}
-                      onChange={(e) => setUnitName(e.target.value)}
-                      placeholder="Contoh: IGD / Rawat Inap / GA"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Plat Nomor Kendaraan</label>
-                    <input
-                      type="text"
-                      required
-                      value={vehiclePlate}
-                      onChange={(e) => setVehiclePlate(e.target.value)}
-                      placeholder="B 1234 ABC"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Tipe Kartu</label>
-                    <select
-                      value={cardType}
-                      onChange={(e) => setCardType(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    >
-                      {PARKING_CARD_TYPE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
+                    <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
+                    <select required value={jenisKendaraan} onChange={(e) => setJenisKendaraan(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+                      <option value="">-- Pilih --</option><option>Motor</option><option>Mobil</option>
                     </select>
                   </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Berlaku Sampai</label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={expirationDate}
-                      onChange={(e) => setExpirationDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
+                    <label className="block text-xs font-semibold mb-1">No. Kartu</label>
+                    <input type="text" required value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Catatan</label>
-                    <input
-                      type="text"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Catatan tambahan"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
+                    <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
+                    <input type="date" required value={tanggalSerahTerima} onChange={(e) => setTanggalSerahTerima(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                  </div>
+                </div>
+                {registrasiMode === 'kehilangan' && (
+                  <div className="space-y-2">
+                    {kehilanganList.map((v, i) => (
+                      <div key={i}>
+                        <label className="block text-xs font-semibold mb-1">Kehilangan {i + 1}</label>
+                        <input type="text" required value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama dan Tanda Tangan Digital Pihak Serah</label>
+                    <input type="text" required value={namaSerah} onChange={(e) => setNamaSerah(e.target.value)} placeholder="Nama Pihak Serah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                    <SignaturePad value={ttdSerah} onChange={setTtdSerah} label="Tanda Tangan Digital Pihak Serah" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama dan Tanda Tangan Penerima</label>
+                    <input type="text" required value={namaTerima} onChange={(e) => setNamaTerima(e.target.value)} placeholder="Nama Penerima" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                    <SignaturePad value={ttdTerima} onChange={setTtdTerima} label="Tanda Tangan Penerima" />
                   </div>
                 </div>
               </>
