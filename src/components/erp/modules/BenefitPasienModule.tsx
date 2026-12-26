@@ -1,5 +1,6 @@
 import { HeartHandshake } from 'lucide-react';
 import { useState } from 'react';
+import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 
 export function BenefitPasienModule({
   section = 'rwi',
@@ -11,7 +12,7 @@ export function BenefitPasienModule({
   const [noRm, setNoRm] = useState('');
   const [tanggal, setTanggal] = useState('');
   const [keterangan, setKeterangan] = useState('');
-  const [saved, setSaved] = useState<Array<{ nama: string; noRm: string; tanggal: string; keterangan: string }>>([]);
+  const [saved, setSaved] = useState<Array<{ nama: string; noRm: string; tanggal: string; keterangan: string; section: string }>>(() => loadLocalCollection('benefitParkirForms'));
 
   return (
     <div className="space-y-4">
@@ -31,7 +32,7 @@ export function BenefitPasienModule({
           className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            setSaved((prev) => [{ nama, noRm, tanggal, keterangan }, ...prev]);
+            const next = [{ nama, noRm, tanggal, keterangan, section }, ...saved]; setSaved(next); saveLocalCollection('benefitParkirForms', next);
             setNama(''); setNoRm(''); setTanggal(''); setKeterangan('');
           }}
         >
@@ -57,7 +58,7 @@ export function BenefitPasienModule({
         </form>
         {saved.length > 0 && (
           <div className="mt-4 space-y-2">
-            {saved.map((r, i) => (
+            {saved.filter((r) => r.section === section).map((r, i) => (
               <div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">
                 {r.nama} · No. RM {r.noRm} · {r.tanggal}{r.keterangan ? ` · ${r.keterangan}` : ''}
               </div>

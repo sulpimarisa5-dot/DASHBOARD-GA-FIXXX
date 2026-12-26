@@ -14,6 +14,7 @@ import {
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
+import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { DonutStatusChart, HorizontalBarBreakdown, RevenueBarChart } from '../ErpCharts';
 
 interface ParkingRevenueModuleProps {
@@ -76,14 +77,6 @@ export function ParkingRevenueModule({
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        void load();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
 
   const filtered = useMemo(() => {
@@ -172,6 +165,8 @@ export function ParkingRevenueModule({
     }
   };
 
+  const [members, setMembers] = useState<Array<{ nama: string; nik: string; unit: string; plat: string }>>(() => loadLocalCollection('parkingMembers'));
+  const [memberForm, setMemberForm] = useState({ nama: '', nik: '', unit: '', plat: '' });
   if (section === 'member') {
     return (
       <div className="space-y-5">
@@ -179,9 +174,20 @@ export function ParkingRevenueModule({
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
         </div>
-        <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">
-          Belum ada data member karyawan tercatat.
-        </div>
+        <form className="grid grid-cols-1 sm:grid-cols-4 gap-3" onSubmit={(e) => { e.preventDefault(); const next = [memberForm, ...members]; setMembers(next); saveLocalCollection('parkingMembers', next); setMemberForm({ nama: '', nik: '', unit: '', plat: '' }); }}>
+          {(['nama','nik','unit','plat'] as const).map((k) => (
+            <div key={k}>
+              <label className="block text-xs font-semibold mb-1">{k === 'nama' ? 'Nama Karyawan' : k === 'nik' ? 'NIK' : k === 'unit' ? 'Unit' : 'Plat Nomor'}</label>
+              <input required value={memberForm[k]} onChange={(e) => setMemberForm({ ...memberForm, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            </div>
+          ))}
+          <div className="sm:col-span-4 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button></div>
+        </form>
+        {members.length === 0 ? (
+          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">Belum ada data member karyawan tercatat.</div>
+        ) : (
+          <div className="space-y-2">{members.map((m, i) => (<div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">{m.nama} · NIK {m.nik} · {m.unit} · {m.plat}</div>))}</div>
+        )}
       </div>
     );
   }

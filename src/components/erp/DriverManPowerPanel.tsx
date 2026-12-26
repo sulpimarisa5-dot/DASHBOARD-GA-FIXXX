@@ -8,9 +8,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
+import { loadLocalCollection, saveLocalCollection } from '../../utils/localErpStore';
 
 type ManPowerSubTab = 'jadwal-dinas' | 'sertifikasi-wajib';
 
@@ -104,6 +104,8 @@ function getCertStatus(expiryDate: string): 'Aktif' | 'Segera Habis' | 'Kedaluwa
 }
 
 function loadList<T>(key: string): T[] {
+  const coll = key === SCHEDULES_KEY ? loadLocalCollection<T>('manpowerSchedules') : loadLocalCollection<T>('manpowerCerts');
+  if (coll.length) return coll;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return [];
@@ -115,12 +117,8 @@ function loadList<T>(key: string): T[] {
 }
 
 function saveList<T>(key: string, items: T[]): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(items));
-  } catch {
-    // Handle storage quota silently
-  }
-  syncKvValueToCloud(key, items, 'driver-manpower');
+  saveLocalCollection(key === SCHEDULES_KEY ? 'manpowerSchedules' : 'manpowerCerts', items);
+  try { window.localStorage.setItem(key, JSON.stringify(items)); } catch { /* ignore */ }
 }
 
 export function DriverManPowerPanel({
@@ -164,20 +162,6 @@ export function DriverManPowerPanel({
   const [cExpiryDate, setCExpiryDate] = useState('');
   const [cNotes, setCNotes] = useState('');
   const [certError, setCertError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onKvUpdated = (e: Event) => {
-      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
-      if (keys.includes(SCHEDULES_KEY)) {
-        setSchedules(loadList<DriverScheduleRecord>(SCHEDULES_KEY));
-      }
-      if (keys.includes(CERTS_KEY)) {
-        setCerts(loadList<DriverCertificationRecord>(CERTS_KEY));
-      }
-    };
-    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
-  }, []);
 
   const filteredSchedules = useMemo(() => {
     const q = scheduleSearch.trim().toLowerCase();

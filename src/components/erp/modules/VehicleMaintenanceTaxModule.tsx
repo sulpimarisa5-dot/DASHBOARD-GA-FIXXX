@@ -1465,7 +1465,7 @@ export function VehicleMaintenanceModule({
             <button
               type="button"
               onClick={() => {
-                setUpcomingWashMonth(getTodayIso().slice(5, 7));
+                setUpcomingWashMonth(getTodayIso().slice(0, 7));
                 setShowUpcomingWash((v) => !v);
               }}
               title="Klik untuk melihat seluruh jadwal pencucian dalam 1 bulan"
