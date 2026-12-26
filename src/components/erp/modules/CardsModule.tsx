@@ -121,6 +121,8 @@ export function CardsModule({
   );
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [rangeStart, setRangeStart] = useState('');
+  const [rangeEnd, setRangeEnd] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showHistory, setShowHistory] = useState(section === 'audit');
   const [createOpen, setCreateOpen] = useState(false);
@@ -235,6 +237,7 @@ export function CardsModule({
           (r.jenisKartu === 'Kartu Parkir' ||
             r.jenisKartu === 'Kartu Parkir dan Kartu Akses'),
       )
+      .filter((r) => (!rangeStart || (r.tanggal || '') >= rangeStart) && (!rangeEnd || (r.tanggal || '') <= rangeEnd))
       .filter((r) => {
         if (!q) return true;
         return [
@@ -252,7 +255,7 @@ export function CardsModule({
           r.keterangan,
         ].some((val) => (val || '').toLowerCase().includes(q));
       });
-  }, [benefitRecords, search]);
+  }, [benefitRecords, search, rangeStart, rangeEnd]);
 
   const openCreateModal = () => {
     setError(null);
@@ -442,6 +445,7 @@ export function CardsModule({
               {showHistory ? 'Lihat Daftar Kartu' : `Riwayat (${history.length})`}
             </button>
           )}
+          {!(kind === 'parking' && section === 'realisasi') && (
           <button
             type="button"
             onClick={handleExport}
@@ -450,7 +454,8 @@ export function CardsModule({
             <Download className="w-3.5 h-3.5" />
             Export Excel
           </button>
-          {canCreate && (
+          )}
+          {canCreate && !(kind === 'parking' && section === 'realisasi') && (
             <button
               type="button"
               onClick={openCreateModal}
@@ -502,6 +507,15 @@ export function CardsModule({
                 placeholder="Cari nomor pendaftaran, nama pasien, no. RM, nopol, atau nomor kartu..."
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
               />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500">dd/mm/yy-dd/mm/yy</span>
+              <input type="date" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} className="px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+              <span className="text-xs">-</span>
+              <input type="date" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} className="px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+              <button type="button" onClick={handleExport} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium">
+                <Download className="w-3.5 h-3.5" /> Export Excel
+              </button>
             </div>
             <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Total Realisasi Kartu Parkir:{' '}
