@@ -1131,7 +1131,7 @@ export function VehicleMaintenanceModule({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {subTab === 'servis' ? (
             <>
@@ -1191,8 +1191,7 @@ export function VehicleMaintenanceModule({
       {subTab === 'servis' && (
         <div className="space-y-4">
           {/* Filter Kategori Riwayat Servis */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div />
+          <div className="flex flex-wrap items-center justify-start gap-2 px-1">
             <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70">
               {(['Jadwal', 'Dahis'] as const).map((opt) => (
                 <button
