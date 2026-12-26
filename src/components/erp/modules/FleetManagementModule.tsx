@@ -48,7 +48,6 @@ import {
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../../utils/realtimeSync';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -572,7 +571,6 @@ export function FleetManagementModule({
     ) {
       missing.push('Lokasi Gerbang Tol/Parkir dan Terpakai (Rp)');
     }
-    if (!cNotes.trim()) missing.push('Catatan/Bukti Dokumentasi');
     if (cEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
     if (cardTab === 'Elektronik' && cEvidencePhotos.length < filledTollEntryCount)
       missing.push(`Foto Bukti Dokumentasi (${filledTollEntryCount} foto sesuai jumlah Gerbang Tol/Parkir)`);
@@ -592,7 +590,7 @@ export function FleetManagementModule({
   };
   // Kolom belum lengkap berwarna merah setelah klik Simpan.
   const invalidFormClass =
-    '[&_input:placeholder-shown]:!border-rose-500 [&_input:placeholder-shown]:ring-2 [&_input:placeholder-shown]:ring-rose-300 [&_textarea:placeholder-shown]:!border-rose-500 [&_textarea:placeholder-shown]:ring-2 [&_textarea:placeholder-shown]:ring-rose-300 [&_select:invalid]:!border-rose-500 [&_select:invalid]:ring-2 [&_select:invalid]:ring-rose-300';
+    '[&_input:placeholder-shown]:!border-rose-500 [&_input:placeholder-shown]:ring-2 [&_input:placeholder-shown]:ring-rose-300 [&_textarea:placeholder-shown:not([data-optional])]:!border-rose-500 [&_textarea:placeholder-shown:not([data-optional])]:ring-2 [&_textarea:placeholder-shown:not([data-optional])]:ring-rose-300 [&_select:invalid]:!border-rose-500 [&_select:invalid]:ring-2 [&_select:invalid]:ring-rose-300';
 
   const handleSaveCardUsage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2256,7 +2254,7 @@ export function FleetManagementModule({
                       rows={2}
                       value={cNotes}
                       onChange={(e) => setCNotes(e.target.value)}
-                      placeholder="Catatan Tambahan"
+                      placeholder="Catatan Tambahan" data-optional="true"
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
                     />
                 </div>
@@ -2269,7 +2267,7 @@ export function FleetManagementModule({
                     rows={2}
                     value={cNotes}
                     onChange={(e) => setCNotes(e.target.value)}
-                    placeholder="Catatan Tambahan"
+                    placeholder="Catatan Tambahan" data-optional="true"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
                   />
                 </>
@@ -2415,13 +2413,11 @@ function loadDismissedFindingIds(): Set<string> {
 
 function saveDismissedFindingIds(ids: Set<string>) {
   if (typeof window === 'undefined') return;
-  const arr = Array.from(ids);
   try {
-    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(arr));
+    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
   } catch {
     // ignore storage quota errors
   }
-  syncKvValueToCloud(DISMISSED_FINDINGS_STORAGE_KEY, arr, 'fleet-findings-dismiss');
 }
 
 function FleetFindingsSection({
@@ -2440,16 +2436,6 @@ function FleetFindingsSection({
   const [tab, setTab] = useState<'daily' | 'weekly' | 'periodik'>('daily');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  useEffect(() => {
-    const onKvUpdated = (e: Event) => {
-      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
-      if (keys.includes(DISMISSED_FINDINGS_STORAGE_KEY)) {
-        setDismissedIds(loadDismissedFindingIds());
-      }
-    };
-    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
-  }, []);
   const nowForFindings = new Date();
   const [findingStart, setFindingStart] = useState(
     `${nowForFindings.getFullYear()}-${String(nowForFindings.getMonth() + 1).padStart(2, '0')}-01`,
