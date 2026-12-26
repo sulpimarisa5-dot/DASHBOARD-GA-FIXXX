@@ -1454,7 +1454,7 @@ export function VehicleMaintenanceModule({
           </div>
 
           {/* Highlight di atas */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() => {
@@ -1475,17 +1475,6 @@ export function VehicleMaintenanceModule({
                 Klik untuk seluruh jadwal 1 bulan
               </div>
             </button>
-            <div className="glass-raised rounded-2xl p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Total Jadwal Pencucian
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {washWeeklyTotalCount}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {formatDdMmYy(currentWeekRange.startIso)}-{formatDdMmYy(currentWeekRange.endIso)}
-              </div>
-            </div>
             <div className="glass-raised rounded-2xl p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
