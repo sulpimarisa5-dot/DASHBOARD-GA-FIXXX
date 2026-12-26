@@ -397,14 +397,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   </div>
                 </div>
               )}
-              {jenisKartu && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                    <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
-                  </div>
-                </>
-              )}
             </div>
 
             {hasParkingCard && (
@@ -536,6 +528,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 <div>
                   <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
                   <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
+                  <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
                 </div>
               </div>
             )}
