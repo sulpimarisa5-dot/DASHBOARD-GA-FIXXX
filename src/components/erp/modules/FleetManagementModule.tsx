@@ -2287,11 +2287,7 @@ export function FleetManagementModule({
                   Ambil Foto Kamera
                 </button>
                 <span className="text-[11px] text-slate-500">
-                  {cEvidencePhotos.length} foto terlampir
-                  {cardTab === 'Elektronik'
-                    ? ` dari maksimal ${maxEvidencePhotos} foto (sesuai jumlah Gerbang Tol/Parkir)`
-                    : ''}{' '}
-                  · Hanya dari kamera · Auto-compress
+                  Lampirkan foto sesuai dengan jumlah inputan terpakai (wajib)
                 </span>
               </div>
 
