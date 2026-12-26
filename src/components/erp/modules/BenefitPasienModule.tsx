@@ -26,6 +26,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [nomorKartu2, setNomorKartu2] = useState('');
   const [keterangan, setKeterangan] = useState('');
   const [petugas, setPetugas] = useState('');
+  const [deposit, setDeposit] = useState('');
   const [tanggal, setTanggal] = useState('');
   const [error, setError] = useState('');
   const [searchRm, setSearchRm] = useState('');
@@ -37,15 +38,15 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (jenisKartu === 'Kartu Parkir' && jenisKendaraan === 'Mobil') {
+    if ((jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && jenisKendaraan === 'Mobil') {
       if (plateParity(nopolGanjil) !== 1) return setError('Nopol Ganjil Kendaraan harus berangka terakhir ganjil.');
       if (plateParity(nopolGenap) !== 0) return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
     }
-    const record: Record<string, string> = { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, section };
+    const record: Record<string, string> = { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, deposit, section };
     const next = [record, ...saved];
     setSaved(next);
     saveLocalCollection('benefitParkirForms', next);
-    setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setNomorKartu2(''); setKeterangan(''); setPetugas(''); setTanggal('');
+    setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setNomorKartu2(''); setKeterangan(''); setPetugas(''); setDeposit(''); setTanggal('');
   };
 
   const doSearch = () => {
@@ -55,7 +56,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       setJenisKendaraan(found.jenisKendaraan || ''); setNopol(found.nopol || '');
       setNopolGanjil(found.nopolGanjil || ''); setNopolGenap(found.nopolGenap || '');
       setNomorKartu(found.nomorKartu || ''); setNomorKartu2(found.nomorKartu2 || '');
-      setKeterangan(found.keterangan || ''); setPetugas(found.petugas || '');
+      setKeterangan(found.keterangan || ''); setPetugas(found.petugas || ''); setDeposit(found.deposit || '');
     }
     setSearched(true);
   };
@@ -98,10 +99,17 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <option value="">-- Pilih --</option>
               <option>Kartu Parkir</option>
               <option>Kartu Akses</option>
+              <option>Kartu Parkir dan Kartu Akses</option>
             </select>
           </div>
 
-          {jenisKartu === 'Kartu Parkir' && (
+          {jenisKartu && (
+            <div>
+              <label className="block text-xs font-semibold mb-1">Deposit</label>
+              <input required inputMode="numeric" value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))} className={inputCls} />
+            </div>
+          )}
+          {(jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
             <>
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
@@ -176,8 +184,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <button type="button" onClick={() => {
               const rows = saved.filter((r) => r.section === section && (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo);
-              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist'],
-                rows.map((r) => ({ 'Nama Pasien': r.nama || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'Tanggal Penyerahan': r.tanggal || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || '', 'Nopol Ganjil Kendaraan': r.nopolGanjil || '', 'Nopol Genap Kendaraan': r.nopolGenap || '', 'Nomor Kartu Ganjil': r.nomorKartu || '', 'Nomor Kartu Genap': r.nomorKartu2 || '', Keterangan: r.keterangan || '', 'Nama Petugas Regist': r.petugas || '' })),
+              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist','Deposit'],
+                rows.map((r) => ({ 'Nama Pasien': r.nama || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'Tanggal Penyerahan': r.tanggal || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || '', 'Nopol Ganjil Kendaraan': r.nopolGanjil || '', 'Nopol Genap Kendaraan': r.nopolGenap || '', 'Nomor Kartu Ganjil': r.nomorKartu || '', 'Nomor Kartu Genap': r.nomorKartu2 || '', Keterangan: r.keterangan || '', 'Nama Petugas Regist': r.petugas || '', Deposit: r.deposit || '' })),
                 { periodLabel: `${exportFrom} - ${exportTo}` });
             }} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Export to Excel</button>
           </div>
@@ -187,7 +195,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <tbody>
                 {saved.filter((r) => r.section === section).map((r, i) => (
                   <tr key={i} className="border-t border-slate-200 dark:border-slate-700">
-                    <td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol}</td><td className="px-3 py-2">{r.nopolGanjil}</td><td className="px-3 py-2">{r.nopolGenap}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.keterangan}</td><td className="px-3 py-2">{r.petugas}</td>
+                    <td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol}</td><td className="px-3 py-2">{r.nopolGanjil}</td><td className="px-3 py-2">{r.nopolGenap}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.keterangan}</td><td className="px-3 py-2">{r.petugas}</td><td className="px-3 py-2">{r.deposit}</td>
                   </tr>
                 ))}
               </tbody>
