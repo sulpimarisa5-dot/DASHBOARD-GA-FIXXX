@@ -249,6 +249,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   };
 
   const sectionRecords = saved.filter((r) => r.section === section);
+  const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Nama Petugas Kasir'];
 
   return (
     <div className="space-y-4">
@@ -616,7 +617,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   isRwi
                     ? 'Riwayat Formulir Benefit Pasien Rawat Inap'
                     : 'Riwayat Formulir Pasien Pulang',
-                  [...HISTORY_COLUMNS],
+                  historyColumns,
                   rows.map((r) => ({
                     'Nomor Pendaftaran': r.noPendaftaran || '',
                     'Nama Pasien': r.nama || '',
@@ -631,6 +632,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     'No. Kamar': r.noRuangan || r.noKamar || '',
                     Keterangan: r.keterangan || '',
                     'Nama Petugas Regist': r.petugas || '',
+                      'Nama Petugas Kasir': r.namaPetugasKasir || '',
                   })),
                   { periodLabel: `${exportFrom} - ${exportTo}` },
                 );
@@ -645,7 +647,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
           <table className="w-full text-left text-xs">
             <thead>
               <tr>
-                {HISTORY_COLUMNS.map((c) => (
+                {historyColumns.map((c) => (
                   <th key={c} className="px-3 py-2 font-semibold whitespace-nowrap">
                     {c}
                   </th>
@@ -656,7 +658,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               {sectionRecords.length === 0 ? (
                 <tr className="border-t border-slate-200 dark:border-slate-700">
                   <td
-                    colSpan={HISTORY_COLUMNS.length}
+                    colSpan={historyColumns.length}
                     className="px-3 py-4 text-center text-slate-500 dark:text-slate-400"
                   >
                     Belum ada riwayat tersimpan.
@@ -688,6 +690,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     </td>
                     <td className="px-3 py-2">{r.keterangan || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
+                    {!isRwi && <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>}
                   </tr>
                 ))
               )}
