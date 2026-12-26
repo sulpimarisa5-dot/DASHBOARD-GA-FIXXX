@@ -1132,13 +1132,6 @@ export function VehicleMaintenanceModule({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">Perawatan Kendaraan</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Pengelolaan jadwal servis kendaraan berkala dan jadwal pencucian armada operasional Mayapada Hospital Kuningan.
-          </p>
-        </div>
-
         <div className="flex flex-wrap items-center gap-2">
           {subTab === 'servis' ? (
             <>
