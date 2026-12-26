@@ -175,7 +175,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
         <div className="mt-5 space-y-3">
           <div className="flex flex-wrap items-end gap-2">
             <div>
-              <label className="block text-xs font-semibold mb-1">dd/mm/yyyy-dd/mm/yy</label>
               <div className="flex items-center gap-1">
                 <input type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} className={inputCls} />
                 <span className="text-xs">-</span>
@@ -184,8 +183,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
             <button type="button" onClick={() => {
               const rows = saved.filter((r) => r.section === section && (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo);
-              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist','Deposit'],
-                rows.map((r) => ({ 'Nama Pasien': r.nama || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'Tanggal Penyerahan': r.tanggal || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || '', 'Nopol Ganjil Kendaraan': r.nopolGanjil || '', 'Nopol Genap Kendaraan': r.nopolGenap || '', 'Nomor Kartu Ganjil': r.nomorKartu || '', 'Nomor Kartu Genap': r.nomorKartu2 || '', Keterangan: r.keterangan || '', 'Nama Petugas Regist': r.petugas || '', Deposit: r.deposit || '' })),
+              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Petugas Regist','Nama Pasien','Nomor Pendaftaran','Nama Pasien','Nomor RM','Jenis Kartu','No. Kamar','No. Kartu Parkir Motor/Mobil Ganjil','No. Kartu Parkir Mobil Genap','Jenis Kendaraan','Nopol Kendaraan','Tanggal Penyerahan','Keterangan'],
+                rows.map((r) => ({ 'Nama Petugas Regist': r.petugas || '', 'Nama Pasien': r.nama || '', 'Nomor Pendaftaran': r.noPendaftaran || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'No. Kamar': r.noKamar || '', 'No. Kartu Parkir Motor/Mobil Ganjil': r.nomorKartu || '', 'No. Kartu Parkir Mobil Genap': r.nomorKartu2 || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || [r.nopolGanjil, r.nopolGenap].filter(Boolean).join(' / '), 'Tanggal Penyerahan': r.tanggal || '', Keterangan: r.keterangan || '' })),
                 { periodLabel: `${exportFrom} - ${exportTo}` });
             }} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Export to Excel</button>
           </div>
@@ -195,7 +194,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <tbody>
                 {saved.filter((r) => r.section === section).map((r, i) => (
                   <tr key={i} className="border-t border-slate-200 dark:border-slate-700">
-                    <td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol}</td><td className="px-3 py-2">{r.nopolGanjil}</td><td className="px-3 py-2">{r.nopolGenap}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.keterangan}</td><td className="px-3 py-2">{r.petugas}</td><td className="px-3 py-2">{r.deposit}</td>
+                    <td className="px-3 py-2">{r.petugas}</td><td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noPendaftaran}</td><td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.noKamar}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol || [r.nopolGanjil, r.nopolGenap].filter(Boolean).join(' / ')}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.keterangan}</td>
                   </tr>
                 ))}
               </tbody>
