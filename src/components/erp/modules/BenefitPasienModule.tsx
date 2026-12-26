@@ -71,7 +71,7 @@ const HISTORY_COLUMNS = [
   'Jenis Kendaraan',
   'Nopol Kendaraan',
   'Nomor Kartu',
-  'No. Ruangan',
+  'No. Kamar',
   'Keterangan',
   'Nama Petugas Regist',
 ] as const;
@@ -378,18 +378,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   />
                 </div>
               )}
-              {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
-              <div>
-                <label className="block text-xs font-semibold mb-1">No. Ruangan</label>
-                <input disabled={!isRwi}
-                  type="text"
-                  required
-                  value={noRuangan}
-                  onChange={(e) => setNoRuangan(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              )}
               {jenisKartu && (
                 <div>
                   <label className="block text-xs font-semibold mb-1">Deposit</label>
@@ -425,11 +413,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
 
             {hasParkingCard && (
               <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/50 dark:bg-slate-900/40 p-4 space-y-3">
-                {isBothCards && (
-                  <h3 className="text-xs font-bold text-[#0D3B7A] dark:text-sky-300">
-                    Isian Benefit Kartu Parkir
-                  </h3>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
@@ -451,6 +434,18 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       <option>Mobil</option>
                     </select>
                   </div>
+                  {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">No. Kamar</label>
+                    <input disabled={!isRwi}
+                      type="text" inputMode="numeric"
+                      required
+                      value={noRuangan}
+                      onChange={(e) => setNoRuangan(e.target.value.replace(/\D/g, ''))}
+                      className={inputCls}
+                    />
+                  </div>
+                  )}
                   {jenisKendaraan === 'Motor' && (
                     <>
                       <div>
@@ -618,7 +613,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     'Nopol Kendaraan': formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
                     'Nomor Kartu':
                       formatNomorKartuSummary(r) === '-' ? '' : formatNomorKartuSummary(r),
-                    'No. Ruangan': r.noRuangan || r.noKamar || '',
+                    'No. Kamar': r.noRuangan || r.noKamar || '',
                     Keterangan: r.keterangan || '',
                     'Nama Petugas Regist': r.petugas || '',
                   })),
