@@ -27,26 +27,48 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [petugas, setPetugas] = useState('');
   const [tanggal, setTanggal] = useState('');
   const [error, setError] = useState('');
+  const [searchRm, setSearchRm] = useState('');
+  const [searched, setSearched] = useState(false);
   const [saved, setSaved] = useState<Array<Record<string, string>>>(() => loadLocalCollection('benefitParkirForms'));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (isRwi && jenisKartu === 'Kartu Parkir' && jenisKendaraan === 'Mobil') {
+    if (jenisKartu === 'Kartu Parkir' && jenisKendaraan === 'Mobil') {
       if (plateParity(nopolGanjil) !== 1) return setError('Nopol Ganjil Kendaraan harus berangka terakhir ganjil.');
       if (plateParity(nopolGenap) !== 0) return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
     }
-    const record: Record<string, string> = isRwi
-      ? { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, section }
-      : { nama, noRm, tanggal, keterangan, section };
+    const record: Record<string, string> = { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, section };
     const next = [record, ...saved];
     setSaved(next);
     saveLocalCollection('benefitParkirForms', next);
     setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setNomorKartu2(''); setKeterangan(''); setPetugas(''); setTanggal('');
   };
 
+  const doSearch = () => {
+    const found = saved.find((r) => r.section === 'rwi' && r.noRm === searchRm.trim());
+    if (found) {
+      setNama(found.nama || ''); setNoRm(found.noRm || ''); setJenisKartu(found.jenisKartu || '');
+      setJenisKendaraan(found.jenisKendaraan || ''); setNopol(found.nopol || '');
+      setNopolGanjil(found.nopolGanjil || ''); setNopolGenap(found.nopolGenap || '');
+      setNomorKartu(found.nomorKartu || ''); setNomorKartu2(found.nomorKartu2 || '');
+      setKeterangan(found.keterangan || ''); setPetugas(found.petugas || '');
+    }
+    setSearched(true);
+  };
+
   return (
     <div className="space-y-4">
+      {!isRwi && (
+        <div className="flex gap-2 items-end">
+          <div className="flex-1">
+            <label className="block text-xs font-semibold mb-1">Search No Pendaftaran/No RM Pasien</label>
+            <input inputMode="numeric" value={searchRm} onChange={(e) => setSearchRm(e.target.value.replace(/\D/g, ''))} className={inputCls} />
+          </div>
+          <button type="button" onClick={doSearch} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Search</button>
+        </div>
+      )}
+      {(isRwi || searched) && (
       <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 sm:p-6">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl glass-ocean-header flex items-center justify-center text-white shadow-sm shrink-0">
@@ -54,9 +76,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
           </div>
           <div>
             <h2 className="text-sm sm:text-base font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
-              {isRwi ? 'Formulir Benefit Pasien Rawat Inap' : 'Benefit Pasien · Parkir · Form Pasien Pulang'}
+              {isRwi ? 'Formulir Benefit Pasien Rawat Inap' : 'Formulir Pasien Pulang'}
             </h2>
-            {!isRwi && <p className="text-[11px] text-slate-500 dark:text-slate-400">Form Pasien Pulang benefit parkir pasien.</p>}
           </div>
         </div>
         <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={submit}>
@@ -68,29 +89,16 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             <label className="block text-xs font-semibold mb-1">Nomor RM</label>
             <input required inputMode="numeric" value={noRm} onChange={(e) => setNoRm(e.target.value.replace(/\D/g, ''))} className={inputCls} />
           </div>
-          {isRwi ? (
-            <div>
-              <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
-              <select required value={jenisKartu} onChange={(e) => setJenisKartu(e.target.value)} className={inputCls}>
-                <option value="">-- Pilih --</option>
-                <option>Kartu Parkir</option>
-                <option>Kartu Akses</option>
-              </select>
-            </div>
-          ) : (
-            <>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Tanggal</label>
-                <input required type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className={inputCls} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Keterangan</label>
-                <input value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
-              </div>
-            </>
-          )}
+          <div>
+            <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
+            <select required value={jenisKartu} onChange={(e) => setJenisKartu(e.target.value)} className={inputCls}>
+              <option value="">-- Pilih --</option>
+              <option>Kartu Parkir</option>
+              <option>Kartu Akses</option>
+            </select>
+          </div>
 
-          {isRwi && jenisKartu === 'Kartu Parkir' && (
+          {jenisKartu === 'Kartu Parkir' && (
             <>
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
@@ -163,6 +171,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

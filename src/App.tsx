@@ -76,16 +76,10 @@ import {
 import {
   clearActiveSession,
   DATA_MUTATED_EVENT,
-  ensureRealtimeSyncAdapter,
   invalidateLocalErpDbCache,
   loadActiveSession,
   saveActiveSession,
 } from './utils/localErpStore';
-import {
-  KV_UPDATED_EVENT,
-  startRealtimeSync,
-  stopRealtimeSync,
-} from './utils/realtimeSync';
 
 const BREADCRUMBS: Record<ErpMenuId, string> = {
   dashboard: 'Dashboard',
@@ -380,18 +374,10 @@ export default function App() {
     [],
   );
 
-  // Aktifkan sinkronisasi lintas device (HP, tablet, desktop) via Firestore onSnapshot,
-  // BroadcastChannel antar-tab, Optimistic UI, dan antrean offline lokal.
-  useEffect(() => {
-    ensureRealtimeSyncAdapter();
-    startRealtimeSync();
-    return () => {
-      stopRealtimeSync();
-    };
-  }, []);
-
-  // Seluruh database portal tersinkronisasi otomatis saat penginputan & saat ada
-  // update lintas device/tab tanpa remount form yang sedang diisi pengguna.
+  // Seluruh database portal tersinkronisasi otomatis saat penginputan,
+  // pengguna tidak perlu refresh: setiap perubahan data langsung dibaca
+  // ulang, perubahan dari tab lain langsung dimuat, dan ada refresh
+  // berkala diam-diam sebagai pengaman.
   useEffect(() => {
     if (!token || !user) return;
     let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -399,46 +385,28 @@ export default function App() {
       void loadDashboard(token, dateFrom, dateTo, meetingDate, true);
       loadMasterData(token);
     };
-    const onMutated = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'broadcast-remote') {
-        invalidateLocalErpDbCache();
-      }
+    const onMutated = () => {
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(refreshSilent, 250);
+      debounce = setTimeout(refreshSilent, 300);
     };
     const onStorage = (e: StorageEvent) => {
-      // Perubahan database/KV dari tab atau jendela lain tanpa remount paksa.
-      if (!e.key) return;
-      if (!e.key.includes('erp') && !e.key.includes('mhkn')) return;
-      if (e.key === 'mhkn_ga_active_session_v1') return;
-      if (e.key.startsWith('mhkn_ga_offline_sync_queue_')) return;
-      if (e.key === 'mhkn_ga_device_id_v1') return;
+      // Perubahan database dari tab/jendela lain.
+      if (e.key && !e.key.includes('erp') && !e.key.includes('mhkn')) return;
       invalidateLocalErpDbCache();
-      if (e.key === 'mhkn_ga_standalone_db_v1') {
-        window.dispatchEvent(
-          new CustomEvent(DATA_MUTATED_EVENT, {
-            detail: { source: 'broadcast-remote', at: Date.now() },
-          }),
-        );
-      } else {
-        window.dispatchEvent(
-          new CustomEvent(KV_UPDATED_EVENT, {
-            detail: { keys: [e.key], source: 'broadcast-remote', at: Date.now() },
-          }),
-        );
-      }
       refreshSilent();
+      setSyncRefreshKey((k) => k + 1);
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshSilent();
     };
+    const timer = window.setInterval(refreshSilent, 15_000);
     window.addEventListener(DATA_MUTATED_EVENT, onMutated);
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', refreshSilent);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       if (debounce) clearTimeout(debounce);
+      window.clearInterval(timer);
       window.removeEventListener(DATA_MUTATED_EVENT, onMutated);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', refreshSilent);
@@ -483,10 +451,7 @@ export default function App() {
     if (!token || !user) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const handleDataMutated = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      // Avoid echo loops when applying updates received from Firestore or another tab
-      if (source === 'firestore-remote' || source === 'broadcast-remote') return;
+    const handleDataMutated = () => {
       const cfg = loadGoogleSheetsConfig();
       if (!cfg.autoSync || !isValidAppsScriptUrl(cfg.scriptUrl)) return;
       if (timer) clearTimeout(timer);
@@ -1481,9 +1446,8 @@ export default function App() {
               },
             ];
             const benefitTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[]; row?: number }> = [
-              { id: 'benefit-pasien-parkir-rwi', label: 'Parkir', visible: true, activeFor: ['benefit-pasien', 'benefit-pasien-parkir-rwi', 'benefit-pasien-parkir-pulang'] },
-              { id: 'benefit-pasien-parkir-rwi', label: 'Form Pasien RWI', visible: true, row: 2, activeFor: ['benefit-pasien', 'benefit-pasien-parkir-rwi'] },
-              { id: 'benefit-pasien-parkir-pulang', label: 'Form Pasien Pulang', visible: true, row: 2, activeFor: ['benefit-pasien-parkir-pulang'] },
+              { id: 'benefit-pasien-parkir-rwi', label: 'Form Pasien RWI', visible: true, activeFor: ['benefit-pasien', 'benefit-pasien-parkir-rwi'] },
+              { id: 'benefit-pasien-parkir-pulang', label: 'Form Pasien Pulang', visible: true, activeFor: ['benefit-pasien-parkir-pulang'] },
             ];
             const settingsTabs: Array<{ id: ErpMenuId; label: string; visible: boolean; activeFor: ErpMenuId[] }> = [
               { id: 'users', label: 'User Management', visible: checkAccess('users'), activeFor: ['users'] },
