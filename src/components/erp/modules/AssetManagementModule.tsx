@@ -443,13 +443,13 @@ export function AssetManagementModule({
 
   const openMutasiModal = () => {
     setError(null);
-    setSenderParty({ name: '', nik: '', jabatan: '', unit: 'GA' });
+    setSenderParty({ name: '', nik: '', jabatan: '', unit: '' });
     setReceiverParty(emptyParty());
     setSerahTerimaItem(emptySerahTerimaItem());
     setMutasiPhotos([]);
     setSerahTerimaNotes([{ no: '', text: '' }]);
     setSenderSignature('');
-    setSenderSignName(userName);
+    setSenderSignName('');
     setReceiverSignature('');
     setReceiverSignName('');
     setApproverName('');
