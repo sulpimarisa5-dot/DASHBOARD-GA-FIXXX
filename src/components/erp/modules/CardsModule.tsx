@@ -363,7 +363,7 @@ export function CardsModule({
           Keterangan: r.keterangan || '',
           'Nama Petugas Kasir': r.namaPetugasKasir || '',
           'Grand Total': `Rp ${grandTotalParkir(r).toLocaleString('id-ID')}`,
-        })),)),
+        })),
         { generatedBy: userName },
       );
     } else if (kind === 'parking') {
