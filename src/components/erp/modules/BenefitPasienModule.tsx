@@ -22,6 +22,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [nopolGanjil, setNopolGanjil] = useState('');
   const [nopolGenap, setNopolGenap] = useState('');
   const [nomorKartu, setNomorKartu] = useState('');
+  const [nomorKartu2, setNomorKartu2] = useState('');
   const [keterangan, setKeterangan] = useState('');
   const [petugas, setPetugas] = useState('');
   const [tanggal, setTanggal] = useState('');
@@ -36,12 +37,12 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       if (plateParity(nopolGenap) !== 0) return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
     }
     const record: Record<string, string> = isRwi
-      ? { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, keterangan, petugas, section }
+      ? { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, section }
       : { nama, noRm, tanggal, keterangan, section };
     const next = [record, ...saved];
     setSaved(next);
     saveLocalCollection('benefitParkirForms', next);
-    setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setKeterangan(''); setPetugas(''); setTanggal('');
+    setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setNomorKartu2(''); setKeterangan(''); setPetugas(''); setTanggal('');
   };
 
   return (
@@ -124,6 +125,14 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <div>
                 <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
                 <select required value={nomorKartu} onChange={(e) => setNomorKartu(e.target.value)} className={inputCls}>
+                  <option value="">-- Pilih --</option>
+                  <option>Kartu Parkir RWI 1</option>
+                  <option>Kartu Parkir RWI 2</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
+                <select required value={nomorKartu2} onChange={(e) => setNomorKartu2(e.target.value)} className={inputCls}>
                   <option value="">-- Pilih --</option>
                   <option>Kartu Parkir RWI 1</option>
                   <option>Kartu Parkir RWI 2</option>
