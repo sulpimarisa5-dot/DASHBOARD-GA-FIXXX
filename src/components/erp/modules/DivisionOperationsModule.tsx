@@ -58,7 +58,7 @@ interface DivisionConfig {
 
 const SECURITY_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
-  { id: 'div-security-visitor', label: 'Visitor & Akses Tamu' },
+  { id: 'div-security-visitor', label: 'Kartu Akses & Visitor' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
   { id: 'div-security-sla', label: 'SLA' },
 ];
@@ -80,7 +80,7 @@ const MENU_CONFIG: Record<string, DivisionConfig> = {
     checklistDivision: 'security',
     checklistGroupId: 'sec-visitor',
     subModule: 'Visitor',
-    title: 'Security — Pengelolaan Visitor & Akses Tamu',
+    title: 'Security — Pengelolaan Kartu Akses & Visitor',
     subtitle: 'Verifikasi identitas tamu/vendor, buku tamu digital, Work Permit, jam besuk, dan check-out kartu akses.',
     tabs: SECURITY_TABS,
   },

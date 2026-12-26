@@ -32,7 +32,7 @@ interface SecuritySlaModuleProps {
 
 const SECURITY_SUB_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
-  { id: 'div-security-visitor', label: 'Visitor & Akses Tamu' },
+  { id: 'div-security-visitor', label: 'Kartu Akses & Visitor' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
   { id: 'div-security-sla', label: 'SLA' },
 ];

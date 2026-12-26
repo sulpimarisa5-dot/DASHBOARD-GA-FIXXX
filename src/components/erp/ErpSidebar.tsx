@@ -145,7 +145,7 @@ export function ErpSidebar({
         },
         {
           id: 'div-security-visitor',
-          label: 'Visitor & Akses Tamu',
+          label: 'Kartu Akses & Visitor',
           icon: <UserCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
           matches: ['div-security-visitor'],
         },

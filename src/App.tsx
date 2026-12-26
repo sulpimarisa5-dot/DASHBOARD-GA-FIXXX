@@ -118,7 +118,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-budget-rab': 'Budget · Pengajuan RAB Perbaikan',
   'div-budget-verif': 'Budget · Verifikasi Mingguan/Bulan',
   'div-security-patrol': 'Security · Patroli Keamanan',
-  'div-security-visitor': 'Security · Visitor & Akses Tamu',
+  'div-security-visitor': 'Security · Kartu Akses & Visitor',
   'div-security-pos': 'Security · Monitoring Pos & Akses (Non-CCTV)',
   'div-security-cctv': 'Security · Monitoring CCTV',
   'div-security-sla': 'Security · Service Level Agreement (SLA)',
