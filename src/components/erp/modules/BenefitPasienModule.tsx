@@ -519,19 +519,29 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       </div>
                     </>
                   )}
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
+                    <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
+                    <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
+                  </div>
                 </div>
               </div>
             )}
 
-            {jenisKartu && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
-                  <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                  <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
+            {jenisKartu === 'Kartu Akses' && (
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/50 dark:bg-slate-900/40 p-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
+                    <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
+                    <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
+                  </div>
                 </div>
               </div>
             )}
