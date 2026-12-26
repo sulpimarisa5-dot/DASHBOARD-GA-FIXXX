@@ -13,7 +13,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { SignaturePad } from './SignaturePad';
 
@@ -117,7 +116,6 @@ function persistLogs(logs: VehicleInOutLogRecord[]): void {
   } catch {
     // Handle storage quota silently
   }
-  syncKvValueToCloud(STORAGE_KEY, logs, 'vehicle-in-out-log');
 }
 
 export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
@@ -177,17 +175,6 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     }
   }, [vehicleId, vehicles]);
 
-  useEffect(() => {
-    const onKvUpdated = (e: Event) => {
-      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
-      if (keys.includes(STORAGE_KEY)) {
-        setLogs(loadLogs());
-      }
-    };
-    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
-  }, []);
-
   const filteredLogs = useMemo(() => {
     return logs.filter((item) => {
       if (filterVehicleId !== 'ALL') {
@@ -210,10 +197,9 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     const match = vehicles.find((v) => v.id === nextId);
     const locked = match ? getLatestKmEndByPlate(match.plateNumber, logs) : null;
     setKmStart(locked ?? '');
-    if (match?.driver && !driverName.trim()) {
-      setDriverName(match.driver);
-      setSignerName(match.driver);
-    }
+    setDriverName('');
+    setSignerName('');
+    setSignatureData('');
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
