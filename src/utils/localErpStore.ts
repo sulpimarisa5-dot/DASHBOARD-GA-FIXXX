@@ -91,7 +91,6 @@ import {
   syncDerivedModulePermissions,
   TRANSPORTATION_SHIFT_WINDOWS,
 } from './erpLogic';
-import { notifyLocalDbSaved, registerLocalDbAdapter } from './realtimeSync';
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
@@ -908,19 +907,6 @@ export function loadLocalErpDb(): LocalErpDatabase {
       linenVendorChecklists: Array.isArray(parsed.linenVendorChecklists) ? parsed.linenVendorChecklists : [],
       linenFindings: Array.isArray(parsed.linenFindings) ? parsed.linenFindings : [],
       linenSlaEvaluations: Array.isArray(parsed.linenSlaEvaluations) ? parsed.linenSlaEvaluations : [],
-      benefitParkirForms: Array.isArray(parsed.benefitParkirForms)
-        ? parsed.benefitParkirForms.map((item, idx) =>
-            item && typeof item.id === 'string' && item.id
-              ? item
-              : {
-                  ...(item ?? {}),
-                  id: `bp-leg-${idx}-${String(item?.noPendaftaran || item?.noRm || 'row').replace(/[^a-zA-Z0-9]/g, '')}`,
-                },
-          )
-        : [],
-      manpowerSchedules: Array.isArray(parsed.manpowerSchedules) ? parsed.manpowerSchedules : [],
-      manpowerCerts: Array.isArray(parsed.manpowerCerts) ? parsed.manpowerCerts : [],
-      parkingMembers: Array.isArray(parsed.parkingMembers) ? parsed.parkingMembers : [],
       attachments: parsed.attachments ?? {},
     };
 
@@ -1111,40 +1097,6 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
   if (emitEvent) {
     notifyLocalDataMutated(source);
   }
-  if (source !== 'firestore-remote' && source !== 'broadcast-remote') {
-    notifyLocalDbSaved(db, source);
-  }
-}
-
-export function applyRemoteDbPatch(
-  mutator: (db: LocalErpDatabase) => boolean,
-  source = 'firestore-remote',
-): void {
-  const current = inMemoryDbCache ?? loadLocalErpDb();
-  const changed = mutator(current);
-  if (!changed) return;
-  current.updatedAt = new Date().toISOString();
-  inMemoryDbCache = current;
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(current));
-    } catch {
-      // Keep updated state in memory if localStorage quota is temporarily full
-    }
-  }
-  notifyLocalDataMutated(source);
-}
-
-let realtimeAdapterRegistered = false;
-
-export function ensureRealtimeSyncAdapter(): void {
-  if (realtimeAdapterRegistered || typeof window === 'undefined') return;
-  realtimeAdapterRegistered = true;
-  registerLocalDbAdapter({
-    getDb: loadLocalErpDb,
-    applyRemoteDbPatch,
-    notifyLocalMutated: notifyLocalDataMutated,
-  });
 }
 
 export function appendActivityLog(
@@ -1946,7 +1898,7 @@ export function buildDashboardSummaryFromLocalDb(
   const notifiedServiceVehicleKeys = new Set<string>();
   for (const v of db.vehicles) {
     const normPlate = v.plateNumber.trim().toUpperCase();
-    const thresholdKm = getServiceOdometerAlertThresholdKm(v.vehicleType || '');
+    const thresholdKm = getServiceOdometerAlertThresholdKm(`${v.vehicleType || ''} ${v.name || ''}`);
     const baselineOdo = Math.max(
       typeof v.lastServiceOdometer === 'number' ? v.lastServiceOdometer : 0,
       latestCompletedOdoByPlate.get(normPlate) ?? 0,
@@ -1963,7 +1915,7 @@ export function buildDashboardSummaryFromLocalDb(
         m.odometer >= currentOdo &&
         currentOdo > 0,
     );
-    if (deltaKm >= thresholdKm && !hasCompletedLatest) {
+    if (baselineOdo > 0 && deltaKm >= thresholdKm && !hasCompletedLatest) {
       const vKey = v.id || normPlate;
       notifiedServiceVehicleKeys.add(vKey);
       notifiedServiceVehicleKeys.add(normPlate);
@@ -2004,7 +1956,7 @@ export function buildDashboardSummaryFromLocalDb(
     const deltaKm = Math.max(0, curOdo - baselineOdo);
     const nextOdo = Number(srv.nextServiceOdometer) || 0;
     const odoTriggered =
-      deltaKm >= thresholdKm ||
+      (baselineOdo > 0 && deltaKm >= thresholdKm) ||
       (nextOdo > 0 && curOdo > 0 && nextOdo - curOdo <= remainingKmTrigger);
     const dateTriggered = Boolean(srv.dueDate) && srv.daysRemaining <= windowDays;
 

@@ -124,7 +124,7 @@ export function isServiceReminderActive(params: {
   const daysRemaining = dueDate ? diffDaysFromDate(dueDate, referenceDate) : 999;
   const curOdo = Number(currentOdometer) || 0;
   const baseOdo = typeof lastServiceOdometer === 'number' ? lastServiceOdometer : 0;
-  const deltaKm = baseOdo > 0 || curOdo > 0 ? Math.max(0, curOdo - baseOdo) : 0;
+  const deltaKm = baseOdo > 0 ? Math.max(0, curOdo - baseOdo) : 0;
   const kmRemaining = nextServiceOdometer > 0 ? Math.round(nextServiceOdometer - curOdo) : 999999;
 
   if (isMaintenanceCompletedStatus(status)) {
@@ -152,7 +152,7 @@ export function isServiceReminderActive(params: {
     };
   }
   if (
-    deltaKm >= thresholdKm ||
+    (baseOdo > 0 && deltaKm >= thresholdKm) ||
     (nextServiceOdometer > 0 && curOdo > 0 && kmRemaining <= remainingKmTrigger)
   ) {
     return {
