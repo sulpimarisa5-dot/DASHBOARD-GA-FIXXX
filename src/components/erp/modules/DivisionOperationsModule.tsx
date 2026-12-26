@@ -27,6 +27,7 @@ import { DivisionChecklistWorkspace } from '../DivisionChecklistWorkspace';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
 import { OperationalChecklistPanel } from '../OperationalChecklistPanel';
+import { CardsModule } from './CardsModule';
 
 interface DivisionOperationsModuleProps {
   menuId: ErpMenuId;
@@ -303,6 +304,7 @@ export function DivisionOperationsModule({
   const hasRichChecklist = Boolean(cfg.checklistDivision);
 
   const [viewMode, setViewMode] = useState<'checklist' | 'logs'>('checklist');
+  const [kartuAksesSection, setKartuAksesSection] = useState<'registrasi' | 'audit'>('registrasi');
 
   const checklistDivisionScope =
     cfg.mode === 'perizinan'
@@ -572,7 +574,7 @@ export function DivisionOperationsModule({
           <div />
         )}
 
-        {hasRichChecklist && (
+        {hasRichChecklist && menuId !== 'div-security-visitor' && (
           <div className="inline-flex items-center gap-1.5 glass-sunken p-1.5 rounded-full">
             <button
               type="button"
@@ -602,6 +604,18 @@ export function DivisionOperationsModule({
         )}
       </div>
 
+      {menuId === 'div-security-visitor' && (
+        <div className="space-y-3">
+          <div className="inline-flex flex-wrap gap-1.5 glass-sunken p-1.5 rounded-full">
+            <span className="px-4 py-2 rounded-full text-xs font-bold glass-pill-active text-white">Kartu Akses</span>
+          </div>
+          <div className="inline-flex flex-wrap gap-1.5 glass-sunken p-1.5 rounded-full">
+            <button type="button" onClick={() => setKartuAksesSection('registrasi')} className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer ${kartuAksesSection === 'registrasi' ? 'glass-pill-active text-white' : 'text-slate-700 dark:text-slate-200'}`}>Registrasi Kartu Akses</button>
+            <button type="button" onClick={() => setKartuAksesSection('audit')} className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer ${kartuAksesSection === 'audit' ? 'glass-pill-active text-white' : 'text-slate-700 dark:text-slate-200'}`}>Audit Kartu Akses</button>
+          </div>
+        </div>
+      )}
+
       {/* Rich Operational Checklist Workspace / Activity Logs with Smooth Framer Motion Transition */}
       <AnimatePresence mode="wait">
         <motion.div
@@ -612,7 +626,9 @@ export function DivisionOperationsModule({
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-4"
         >
-      {menuId === 'div-hygiene-kulkas' ||
+      {menuId === 'div-security-visitor' ? (
+        <CardsModule kind="access" section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={[]} masterItems={[]} onChecklistChanged={onChecklistChanged} />
+      ) : menuId === 'div-hygiene-kulkas' ||
       menuId === 'div-hygiene-sputum' ||
       menuId === 'div-hygiene-dispenser' ? (
         <MonthlyHygieneFormPanel
