@@ -150,12 +150,6 @@ export function ErpSidebar({
           matches: ['div-security-visitor'],
         },
         {
-          id: 'div-security-pos',
-          label: 'Monitoring Pos (Non-CCTV)',
-          icon: <Radio className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-          matches: ['div-security-pos'],
-        },
-        {
           id: 'div-security-cctv',
           label: 'Monitoring CCTV',
           icon: <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,

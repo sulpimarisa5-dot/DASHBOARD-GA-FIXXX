@@ -59,7 +59,6 @@ interface DivisionConfig {
 const SECURITY_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
   { id: 'div-security-visitor', label: 'Visitor & Akses Tamu' },
-  { id: 'div-security-pos', label: 'Monitoring Pos (Non-CCTV)' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
   { id: 'div-security-sla', label: 'SLA' },
 ];
@@ -582,7 +581,7 @@ export function DivisionOperationsModule({
           <div />
         )}
 
-        {hasRichChecklist && menuId !== 'div-security-visitor' && (
+        {hasRichChecklist && menuId !== 'div-security-visitor' && menuId !== 'div-security-patrol' && (
           <div className="inline-flex items-center gap-1.5 glass-sunken p-1.5 rounded-full">
             <button
               type="button"
@@ -635,7 +634,9 @@ export function DivisionOperationsModule({
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-4"
         >
-      {menuId === 'div-security-visitor' ? (
+      {menuId === 'div-security-patrol' ? (
+        <div />
+      ) : menuId === 'div-security-visitor' ? (
         <CardsModule kind="access" section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />
       ) : menuId === 'div-hygiene-kulkas' ||
       menuId === 'div-hygiene-sputum' ||
