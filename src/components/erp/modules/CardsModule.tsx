@@ -126,6 +126,7 @@ export function CardsModule({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showHistory, setShowHistory] = useState(section === 'audit');
   const [createOpen, setCreateOpen] = useState(false);
+  const [choiceOpen, setChoiceOpen] = useState(false);
   const [actionCard, setActionCard] = useState<(ParkingCardRecord | AccessCardRecord) | null>(null);
   const [actionType, setActionType] = useState<'activate' | 'deactivate' | 'block' | 'lost' | 'return' | 'replace' | 'update_level'>('activate');
   const [actionNotes, setActionNotes] = useState('');
@@ -414,7 +415,7 @@ export function CardsModule({
           kind === 'parking' && section === 'realisasi' ? 'justify-end' : 'justify-between'
         }`}
       >
-        {!(kind === 'parking' && section === 'realisasi') && (
+        {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && (
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               {section === 'realisasi'
@@ -435,7 +436,7 @@ export function CardsModule({
           </div>
         )}
         <div className="flex items-center gap-2">
-          {section !== 'realisasi' && (
+          {section !== 'realisasi' && !(kind === 'parking' && section === 'registrasi') && (
             <button
               type="button"
               onClick={() => setShowHistory((s) => !s)}
@@ -445,7 +446,7 @@ export function CardsModule({
               {showHistory ? 'Lihat Daftar Kartu' : `Riwayat (${history.length})`}
             </button>
           )}
-          {!(kind === 'parking' && section === 'realisasi') && (
+          {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && (
           <button
             type="button"
             onClick={handleExport}
@@ -455,7 +456,7 @@ export function CardsModule({
             Export Excel
           </button>
           )}
-          {canCreate && !(kind === 'parking' && section === 'realisasi') && (
+          {canCreate && !(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && (
             <button
               type="button"
               onClick={openCreateModal}
@@ -493,6 +494,23 @@ export function CardsModule({
           </div>
         ))}
       </div>
+      )}
+      {kind === 'parking' && section === 'registrasi' && canCreate && (
+        <div className="flex justify-start">
+          <button type="button" onClick={() => setChoiceOpen(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+            <Plus className="w-3.5 h-3.5" /> Registrasi Kartu
+          </button>
+        </div>
+      )}
+      {choiceOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setChoiceOpen(false)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-sm font-bold">Registrasi Kartu</h2>
+            <button type="button" onClick={() => { setChoiceOpen(false); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl bg-blue-600 text-white text-xs font-bold">Penambahan</button>
+            <button type="button" onClick={() => { setChoiceOpen(false); openCreateModal(); setNotes('Kehilangan'); }} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Kehilangan</button>
+            <button type="button" onClick={() => setChoiceOpen(false)} className="w-full px-4 py-2 rounded-xl text-xs font-semibold">Batal</button>
+          </div>
+        </div>
       )}
 
       {kind === 'parking' && section === 'realisasi' ? (
