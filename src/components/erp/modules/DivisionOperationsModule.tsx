@@ -19,6 +19,8 @@ import type {
   GaDivisionKey,
   GaLicenseRecord,
   RolePermissionEntry,
+  DepartmentRecord,
+  MasterItemRecord,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
 import { diffDaysFromDate, formatIdr, hasGranularModulePermission } from '../../../utils/erpLogic';
@@ -39,6 +41,8 @@ interface DivisionOperationsModuleProps {
   userName: string;
   onOpenPdfSettings?: (defaultTitle?: string) => void;
   onChecklistChanged?: () => void | Promise<void>;
+  departments?: DepartmentRecord[];
+  masterItems?: MasterItemRecord[];
 }
 
 interface DivisionConfig {
@@ -300,6 +304,8 @@ export function DivisionOperationsModule({
   userName,
   onOpenPdfSettings,
   onChecklistChanged,
+  departments = [],
+  masterItems = [],
 }: DivisionOperationsModuleProps) {
   const cfg = MENU_CONFIG[menuId] ?? MENU_CONFIG['div-security-patrol'];
   const hasRichChecklist = Boolean(cfg.checklistDivision);
@@ -639,7 +645,7 @@ export function DivisionOperationsModule({
           className="space-y-4"
         >
       {menuId === 'div-security-visitor' ? (
-        <CardsModule kind="access" section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={[]} masterItems={[]} onChecklistChanged={onChecklistChanged} />
+        <CardsModule kind="access" section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />
       ) : menuId === 'div-hygiene-kulkas' ||
       menuId === 'div-hygiene-sputum' ||
       menuId === 'div-hygiene-dispenser' ? (

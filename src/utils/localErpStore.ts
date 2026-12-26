@@ -180,6 +180,7 @@ export interface LocalErpDatabase {
   manpowerSchedules: Array<Record<string, unknown>>;
   manpowerCerts: Array<Record<string, unknown>>;
   parkingMembers: Array<Record<string, string>>;
+  parkingCardSignatures: Array<Record<string, string>>;
 }
 
 export interface ActiveSessionPayload {
@@ -865,6 +866,7 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
     manpowerSchedules: [],
     manpowerCerts: [],
     parkingMembers: [],
+    parkingCardSignatures: [],
   };
 }
 
@@ -2526,7 +2528,7 @@ export function createSlaRecordLocal(db: LocalErpDatabase, body: Record<string, 
   return rec;
 }
 
-export type LocalCollectionKey = 'benefitParkirForms' | 'manpowerSchedules' | 'manpowerCerts' | 'parkingMembers';
+export type LocalCollectionKey = 'benefitParkirForms' | 'manpowerSchedules' | 'manpowerCerts' | 'parkingMembers' | 'parkingCardSignatures';
 export function loadLocalCollection<T>(key: LocalCollectionKey): T[] {
   const db = loadLocalErpDb();
   return (db[key] as unknown as T[]) ?? [];

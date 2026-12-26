@@ -1265,6 +1265,8 @@ export default function App() {
             userName={user.name}
             onOpenPdfSettings={handleOpenPdfSettings}
             onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
+            departments={departments}
+            masterItems={masterItems}
           />
         ) : (
           <AccessDenied />

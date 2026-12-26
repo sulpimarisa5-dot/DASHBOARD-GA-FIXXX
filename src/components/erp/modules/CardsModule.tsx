@@ -12,7 +12,7 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
-import { loadLocalCollection } from '../../../utils/localErpStore';
+import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { SignaturePad } from '../SignaturePad';
 
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
@@ -126,6 +126,7 @@ export function CardsModule({
   const [rangeEnd, setRangeEnd] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showHistory, setShowHistory] = useState(section === 'audit');
+  useEffect(() => { setShowHistory(section === 'audit'); }, [section]);
   const [createOpen, setCreateOpen] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
   const [registrasiMode, setRegistrasiMode] = useState<'penambahan' | 'kehilangan'>('penambahan');
@@ -285,6 +286,8 @@ export function CardsModule({
     setError(null);
     try {
       if (kind === 'parking') {
+        const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, namaSerah, ttdSerah, namaTerima, ttdTerima, tanggalSerahTerima }, ...sigs]);
         await erpApi.createParkingCard(token, {
           cardNumber,
           holderName: namaTerima || holderName,
