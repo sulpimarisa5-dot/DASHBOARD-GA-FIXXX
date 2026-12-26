@@ -96,6 +96,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [foundRecord, setFoundRecord] = useState(false);
+  const [showNext, setShowNext] = useState(false);
+  const [tglKembali, setTglKembali] = useState(todayIso());
+  const [ketPulang, setKetPulang] = useState('');
+  const [petugasKasir, setPetugasKasir] = useState('');
   const [searchNote, setSearchNote] = useState('');
   const [exportFrom, setExportFrom] = useState(todayIso());
   const [exportTo, setExportTo] = useState(todayIso());
@@ -305,11 +309,11 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             </div>
           </div>
 
-          <form className="mt-5 space-y-4" onSubmit={submit}>
+          <form className="mt-5 space-y-4" onSubmit={isRwi ? submit : (e) => { e.preventDefault(); setShowNext(true); }}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Nomor Pendaftaran</label>
-                <input
+                <input disabled={!isRwi}
                   type="text"
                   required
                   value={noPendaftaran}
@@ -319,7 +323,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Nama Pasien</label>
-                <input
+                <input disabled={!isRwi}
                   type="text"
                   required
                   value={nama}
@@ -329,7 +333,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Nomor RM</label>
-                <input
+                <input disabled={!isRwi}
                   type="text"
                   required
                   inputMode="numeric"
@@ -340,7 +344,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
-                <select
+                <select disabled={!isRwi}
                   required
                   value={jenisKartu}
                   onChange={(e) => {
@@ -363,9 +367,21 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   <option>Kartu Parkir dan Kartu Akses</option>
                 </select>
               </div>
+              {jenisKartu && (
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
+                  <input disabled={!isRwi}
+                    readOnly
+                    value={realTimeDate}
+                    type="date"
+                    className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`}
+                  />
+                </div>
+              )}
+              {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
               <div>
                 <label className="block text-xs font-semibold mb-1">No. Ruangan</label>
-                <input
+                <input disabled={!isRwi}
                   type="text"
                   required
                   value={noRuangan}
@@ -373,6 +389,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   className={inputCls}
                 />
               </div>
+              )}
               {jenisKartu && (
                 <div>
                   <label className="block text-xs font-semibold mb-1">Deposit</label>
@@ -380,7 +397,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <span className="absolute left-3 text-xs font-semibold text-slate-500 dark:text-slate-400 pointer-events-none">
                       Rp
                     </span>
-                    <input
+                    <input disabled={!isRwi}
                       type="text"
                       required
                       inputMode="numeric"
@@ -390,17 +407,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       className={`${inputCls} pl-9 tabular-nums`}
                     />
                   </div>
-                </div>
-              )}
-              {jenisKartu && (
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
-                  <input
-                    readOnly
-                    value={realTimeDate}
-                    type="date"
-                    className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`}
-                  />
                 </div>
               )}
             </div>
@@ -415,7 +421,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
-                    <select
+                    <select disabled={!isRwi}
                       required
                       value={jenisKendaraan}
                       onChange={(e) => {
@@ -437,7 +443,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <>
                       <div>
                         <label className="block text-xs font-semibold mb-1">Nopol Kendaraan</label>
-                        <input
+                        <input disabled={!isRwi}
                           type="text"
                           required
                           value={nopol}
@@ -447,7 +453,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       </div>
                       <div>
                         <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
-                        <select
+                        <select disabled={!isRwi}
                           required
                           value={nomorKartu}
                           onChange={(e) => setNomorKartu(e.target.value)}
@@ -466,7 +472,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                         <label className="block text-xs font-semibold mb-1">
                           Nopol Ganjil Kendaraan
                         </label>
-                        <input
+                        <input disabled={!isRwi}
                           type="text"
                           required
                           value={nopolGanjil}
@@ -478,7 +484,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                         <label className="block text-xs font-semibold mb-1">
                           Nopol Genap Kendaraan
                         </label>
-                        <input
+                        <input disabled={!isRwi}
                           type="text"
                           required
                           value={nopolGenap}
@@ -490,7 +496,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                         <label className="block text-xs font-semibold mb-1">
                           Nomor Kartu Ganjil
                         </label>
-                        <select
+                        <select disabled={!isRwi}
                           required
                           value={nomorKartu}
                           onChange={(e) => setNomorKartu(e.target.value)}
@@ -505,7 +511,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                         <label className="block text-xs font-semibold mb-1">
                           Nomor Kartu Genap
                         </label>
-                        <select
+                        <select disabled={!isRwi}
                           required
                           value={nomorKartu2}
                           onChange={(e) => setNomorKartu2(e.target.value)}
@@ -532,7 +538,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
-                    <input
+                    <input disabled={!isRwi}
                       type="text"
                       value={keterangan}
                       onChange={(e) => setKeterangan(e.target.value)}
@@ -541,7 +547,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                    <input
+                    <input disabled={!isRwi}
                       type="text"
                       required
                       value={petugas}
@@ -557,7 +563,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
-                  <input
+                  <input disabled={!isRwi}
                     type="text"
                     value={keterangan}
                     onChange={(e) => setKeterangan(e.target.value)}
@@ -566,7 +572,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                  <input
+                  <input disabled={!isRwi}
                     type="text"
                     required
                     value={petugas}
@@ -583,9 +589,27 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
               >
-                Simpan
+                {isRwi ? 'Simpan' : 'Next'}
               </button>
             </div>
+          </form>
+        </section>
+      )}
+
+      {!isRwi && showNext && (
+        <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 sm:p-6">
+          <form className="grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={(e) => {
+            e.preventDefault();
+            const a = new Date(`${realTimeDate}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`);
+            const totalHari = String(Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000)) + 1);
+            const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
+            const next = [record, ...saved]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
+          }}>
+            <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><input required type="date" value={tglKembali} onChange={(e) => setTglKembali(e.target.value)} className={inputCls} /></div>
+            <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={Math.max(0, Math.round((new Date(`${tglKembali}T00:00:00`).getTime() - new Date(`${realTimeDate}T00:00:00`).getTime()) / 86400000)) + 1} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>
+            <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input value={ketPulang} onChange={(e) => setKetPulang(e.target.value)} className={inputCls} /></div>
+            <div><label className="block text-xs font-semibold mb-1">Nama Petugas Kasir</label><input required value={petugasKasir} onChange={(e) => setPetugasKasir(e.target.value)} className={inputCls} /></div>
+            <div className="sm:col-span-3 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan</button></div>
           </form>
         </section>
       )}
