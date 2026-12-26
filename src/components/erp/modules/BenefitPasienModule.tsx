@@ -106,7 +106,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
           {jenisKartu && (
             <div>
               <label className="block text-xs font-semibold mb-1">Deposit</label>
-              <input required inputMode="numeric" value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))} className={inputCls} />
+              <input required inputMode="numeric" value={deposit ? `Rp. ${Number(deposit).toLocaleString('id-ID')}` : ''} onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))} placeholder="Rp." className={inputCls} />
             </div>
           )}
           {(jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
