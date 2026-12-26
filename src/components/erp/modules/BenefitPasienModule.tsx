@@ -1,23 +1,81 @@
 import { HeartHandshake } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 
 const inputCls = 'w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs';
+
 const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+const formatDateDdMmYyyy = (iso?: string) => {
+  if (!iso) return '-';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+};
+
+const formatDeposit = (raw?: string) => {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return '-';
+  return `Rp ${Number(digits).toLocaleString('id-ID')}`;
+};
+
+const formatNopolSummary = (r: Record<string, string>) => {
+  if (r.jenisKendaraan === 'Mobil' || r.nopolGanjil || r.nopolGenap) {
+    const parts = [
+      r.nopolGanjil ? `Ganjil: ${r.nopolGanjil}` : '',
+      r.nopolGenap ? `Genap: ${r.nopolGenap}` : '',
+      r.nopol ? r.nopol : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' | ') : '-';
+  }
+  return r.nopol || '-';
+};
+
+const formatNomorKartuSummary = (r: Record<string, string>) => {
+  const hasParking =
+    r.jenisKartu === 'Kartu Parkir' || r.jenisKartu === 'Kartu Parkir dan Kartu Akses';
+  if (hasParking && (r.jenisKendaraan === 'Mobil' || (r.nomorKartu && r.nomorKartu2))) {
+    const parts = [
+      r.nomorKartu ? `Ganjil: ${r.nomorKartu}` : '',
+      r.nomorKartu2 ? `Genap: ${r.nomorKartu2}` : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' | ') : '-';
+  }
+  const parts = [r.nomorKartu, r.nomorKartu2].filter(Boolean);
+  return parts.length > 0 ? parts.join(' | ') : '-';
+};
+
 const plateParity = (v: string) => {
   const digits = v.replace(/\D/g, '');
   return digits ? Number(digits[digits.length - 1]) % 2 : null;
 };
 
+const HISTORY_COLUMNS = [
+  'Nomor Pendaftaran',
+  'Nama Pasien',
+  'Nomor RM',
+  'Jenis Kartu',
+  'Deposit',
+  'Tanggal Penyerahan',
+  'Jenis Kendaraan',
+  'Nopol Kendaraan',
+  'Nomor Kartu',
+  'No. Ruangan',
+  'Keterangan',
+  'Nama Petugas Regist',
+] as const;
+
 export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pulang' }) {
   const isRwi = section === 'rwi';
+  const [noPendaftaran, setNoPendaftaran] = useState('');
   const [nama, setNama] = useState('');
   const [noRm, setNoRm] = useState('');
   const [jenisKartu, setJenisKartu] = useState('');
+  const [noRuangan, setNoRuangan] = useState('');
   const [jenisKendaraan, setJenisKendaraan] = useState('');
   const [nopol, setNopol] = useState('');
   const [nopolGanjil, setNopolGanjil] = useState('');
@@ -27,181 +85,534 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [keterangan, setKeterangan] = useState('');
   const [petugas, setPetugas] = useState('');
   const [deposit, setDeposit] = useState('');
-  const [tanggal, setTanggal] = useState('');
+  const [realTimeDate, setRealTimeDate] = useState(todayIso);
   const [error, setError] = useState('');
-  const [searchRm, setSearchRm] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [searched, setSearched] = useState(false);
+  const [searchNote, setSearchNote] = useState('');
   const [exportFrom, setExportFrom] = useState(todayIso());
   const [exportTo, setExportTo] = useState(todayIso());
-  const [saved, setSaved] = useState<Array<Record<string, string>>>(() => loadLocalCollection('benefitParkirForms'));
+  const [saved, setSaved] = useState<Array<Record<string, string>>>(() =>
+    loadLocalCollection('benefitParkirForms'),
+  );
+
+  // Keep real-time Tanggal Penyerahan always synced to today's date
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = todayIso();
+      setRealTimeDate((prev) => (prev !== next ? next : prev));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Refresh saved records on remote Firestore / BroadcastChannel updates without wiping active form
+  useEffect(() => {
+    const onRemote = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+        setSaved(loadLocalCollection('benefitParkirForms'));
+      }
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onRemote);
+    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
+  }, []);
+
+  const hasParkingCard =
+    jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses';
+
+  const resetForm = () => {
+    setNoPendaftaran('');
+    setNama('');
+    setNoRm('');
+    setJenisKartu('');
+    setNoRuangan('');
+    setJenisKendaraan('');
+    setNopol('');
+    setNopolGanjil('');
+    setNopolGenap('');
+    setNomorKartu('');
+    setNomorKartu2('');
+    setKeterangan('');
+    setPetugas('');
+    setDeposit('');
+    setRealTimeDate(todayIso());
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if ((jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && jenisKendaraan === 'Mobil') {
-      if (plateParity(nopolGanjil) !== 1) return setError('Nopol Ganjil Kendaraan harus berangka terakhir ganjil.');
-      if (plateParity(nopolGenap) !== 0) return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
+    if (hasParkingCard && jenisKendaraan === 'Mobil') {
+      if (plateParity(nopolGanjil) !== 1) {
+        return setError('Nopol Ganjil Kendaraan harus berangka terakhir ganjil.');
+      }
+      if (plateParity(nopolGenap) !== 0) {
+        return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
+      }
     }
-    const record: Record<string, string> = { nama, noRm, jenisKartu, tanggal: todayIso(), jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, keterangan, petugas, deposit, section };
+    const tanggalPenyerahan = todayIso();
+    const record: Record<string, string> = {
+      id: `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      noPendaftaran: noPendaftaran.trim(),
+      nama: nama.trim(),
+      noRm: noRm.trim(),
+      jenisKartu,
+      deposit: deposit.trim(),
+      tanggal: tanggalPenyerahan,
+      jenisKendaraan: hasParkingCard ? jenisKendaraan : '',
+      nopol: hasParkingCard && jenisKendaraan === 'Motor' ? nopol.trim().toUpperCase() : '',
+      nopolGanjil:
+        hasParkingCard && jenisKendaraan === 'Mobil' ? nopolGanjil.trim().toUpperCase() : '',
+      nopolGenap:
+        hasParkingCard && jenisKendaraan === 'Mobil' ? nopolGenap.trim().toUpperCase() : '',
+      nomorKartu: nomorKartu.trim(),
+      nomorKartu2: hasParkingCard && jenisKendaraan === 'Mobil' ? nomorKartu2.trim() : '',
+      noRuangan: noRuangan.trim(),
+      noKamar: noRuangan.trim(),
+      keterangan: keterangan.trim(),
+      petugas: petugas.trim(),
+      section,
+    };
     const next = [record, ...saved];
     setSaved(next);
     saveLocalCollection('benefitParkirForms', next);
-    setNama(''); setNoRm(''); setJenisKartu(''); setJenisKendaraan(''); setNopol(''); setNopolGanjil(''); setNopolGenap(''); setNomorKartu(''); setNomorKartu2(''); setKeterangan(''); setPetugas(''); setDeposit(''); setTanggal('');
+    resetForm();
   };
 
   const doSearch = () => {
-    const found = saved.find((r) => r.section === 'rwi' && r.noRm === searchRm.trim());
+    const q = searchQuery.trim().toLowerCase();
+    setSearchNote('');
+    if (!q) {
+      setSearched(true);
+      setSearchNote('Masukkan Nomor Pendaftaran atau Nomor RM pasien terlebih dahulu.');
+      return;
+    }
+    const found = saved.find(
+      (r) =>
+        r.section === 'rwi' &&
+        ((r.noPendaftaran || '').trim().toLowerCase() === q ||
+          (r.noRm || '').trim().toLowerCase() === q),
+    );
     if (found) {
-      setNama(found.nama || ''); setNoRm(found.noRm || ''); setJenisKartu(found.jenisKartu || '');
-      setJenisKendaraan(found.jenisKendaraan || ''); setNopol(found.nopol || '');
-      setNopolGanjil(found.nopolGanjil || ''); setNopolGenap(found.nopolGenap || '');
-      setNomorKartu(found.nomorKartu || ''); setNomorKartu2(found.nomorKartu2 || '');
-      setKeterangan(found.keterangan || ''); setPetugas(found.petugas || ''); setDeposit(found.deposit || '');
+      setNoPendaftaran(found.noPendaftaran || '');
+      setNama(found.nama || '');
+      setNoRm(found.noRm || '');
+      setJenisKartu(found.jenisKartu || '');
+      setNoRuangan(found.noRuangan || found.noKamar || '');
+      setJenisKendaraan(found.jenisKendaraan || '');
+      setNopol(found.nopol || '');
+      setNopolGanjil(found.nopolGanjil || '');
+      setNopolGenap(found.nopolGenap || '');
+      setNomorKartu(found.nomorKartu || '');
+      setNomorKartu2(found.nomorKartu2 || '');
+      setKeterangan(found.keterangan || '');
+      setPetugas(found.petugas || '');
+      setDeposit(found.deposit || '');
+      setRealTimeDate(todayIso());
+    } else {
+      setSearchNote('Data pasien RWI tidak ditemukan. Anda tetap dapat mengisi formulir secara manual.');
     }
     setSearched(true);
   };
 
+  const sectionRecords = saved.filter((r) => r.section === section);
+
   return (
     <div className="space-y-4">
       {!isRwi && (
-        <div className="flex gap-2 items-end">
-          <div className="flex-1">
-            <label className="block text-xs font-semibold mb-1">Search No Pendaftaran/No RM Pasien</label>
-            <input inputMode="numeric" value={searchRm} onChange={(e) => setSearchRm(e.target.value.replace(/\D/g, ''))} className={inputCls} />
+        <div className="space-y-1.5">
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <label className="block text-xs font-semibold mb-1">
+                Search No Pendaftaran/No RM Pasien
+              </label>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    doSearch();
+                  }
+                }}
+                placeholder="Ketik No. Pendaftaran atau No. RM pasien..."
+                className={inputCls}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={doSearch}
+              className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
+            >
+              Search
+            </button>
           </div>
-          <button type="button" onClick={doSearch} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Search</button>
+          {searchNote && (
+            <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+              {searchNote}
+            </p>
+          )}
         </div>
       )}
       {(isRwi || searched) && (
-      <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 sm:p-6">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl glass-ocean-header flex items-center justify-center text-white shadow-sm shrink-0">
-            <HeartHandshake className="w-5 h-5" />
+        <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 sm:p-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl glass-ocean-header flex items-center justify-center text-white shadow-sm shrink-0">
+              <HeartHandshake className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
+                {isRwi ? 'Formulir Benefit Pasien Rawat Inap' : 'Formulir Pasien Pulang'}
+              </h2>
+            </div>
           </div>
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
-              {isRwi ? 'Formulir Benefit Pasien Rawat Inap' : 'Formulir Pasien Pulang'}
-            </h2>
-          </div>
-        </div>
-        <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={submit}>
-          <div>
-            <label className="block text-xs font-semibold mb-1">Nama Pasien</label>
-            <input required value={nama} onChange={(e) => setNama(e.target.value)} className={inputCls} />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">Nomor RM</label>
-            <input required inputMode="numeric" value={noRm} onChange={(e) => setNoRm(e.target.value.replace(/\D/g, ''))} className={inputCls} />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
-            <select required value={jenisKartu} onChange={(e) => setJenisKartu(e.target.value)} className={inputCls}>
-              <option value="">-- Pilih --</option>
-              <option>Kartu Parkir</option>
-              <option>Kartu Akses</option>
-              <option>Kartu Parkir dan Kartu Akses</option>
-            </select>
-          </div>
+          <form className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={submit}>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Nomor Pendaftaran</label>
+              <input
+                type="text"
+                required
+                value={noPendaftaran}
+                onChange={(e) => setNoPendaftaran(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Nama Pasien</label>
+              <input
+                type="text"
+                required
+                value={nama}
+                onChange={(e) => setNama(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Nomor RM</label>
+              <input
+                type="text"
+                required
+                inputMode="numeric"
+                value={noRm}
+                onChange={(e) => setNoRm(e.target.value.replace(/\D/g, ''))}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Jenis Kartu</label>
+              <select
+                required
+                value={jenisKartu}
+                onChange={(e) => setJenisKartu(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">-- Pilih --</option>
+                <option>Kartu Parkir</option>
+                <option>Kartu Akses</option>
+                <option>Kartu Parkir dan Kartu Akses</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">No. Ruangan</label>
+              <input
+                type="text"
+                required
+                value={noRuangan}
+                onChange={(e) => setNoRuangan(e.target.value)}
+                className={inputCls}
+              />
+            </div>
 
-          {jenisKartu && (
-            <div>
-              <label className="block text-xs font-semibold mb-1">Deposit</label>
-              <input required inputMode="numeric" value={deposit ? `Rp. ${Number(deposit).toLocaleString('id-ID')}` : ''} onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))} placeholder="Rp." className={inputCls} />
-            </div>
-          )}
-          {(jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
-                <input readOnly value={todayIso()} type="date" className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
-                <select required value={jenisKendaraan} onChange={(e) => setJenisKendaraan(e.target.value)} className={inputCls}>
-                  <option value="">-- Pilih --</option>
-                  <option>Motor</option>
-                  <option>Mobil</option>
-                </select>
-              </div>
-              {jenisKendaraan === 'Motor' && (
+            {jenisKartu && (
+              <>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Nopol Kendaraan</label>
-                  <input required value={nopol} onChange={(e) => setNopol(e.target.value.toUpperCase())} className={inputCls} />
+                  <label className="block text-xs font-semibold mb-1">Deposit</label>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    value={deposit}
+                    onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))}
+                    className={inputCls}
+                  />
                 </div>
-              )}
-              {jenisKendaraan === 'Mobil' && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Nopol Ganjil Kendaraan</label>
-                    <input required value={nopolGanjil} onChange={(e) => setNopolGanjil(e.target.value.toUpperCase())} className={inputCls} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Nopol Genap Kendaraan</label>
-                    <input required value={nopolGenap} onChange={(e) => setNopolGenap(e.target.value.toUpperCase())} className={inputCls} />
-                  </div>
-                </>
-              )}
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
+                  <input
+                    readOnly
+                    value={realTimeDate}
+                    type="date"
+                    className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`}
+                  />
+                </div>
+              </>
+            )}
+
+            {hasParkingCard && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
+                  <select
+                    required
+                    value={jenisKendaraan}
+                    onChange={(e) => {
+                      setJenisKendaraan(e.target.value);
+                      setNopol('');
+                      setNopolGanjil('');
+                      setNopolGenap('');
+                      setNomorKartu('');
+                      setNomorKartu2('');
+                    }}
+                    className={inputCls}
+                  >
+                    <option value="">-- Pilih --</option>
+                    <option>Motor</option>
+                    <option>Mobil</option>
+                  </select>
+                </div>
+                {jenisKendaraan === 'Motor' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Nopol Kendaraan</label>
+                      <input
+                        type="text"
+                        required
+                        value={nopol}
+                        onChange={(e) => setNopol(e.target.value.toUpperCase())}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
+                      <select
+                        required
+                        value={nomorKartu}
+                        onChange={(e) => setNomorKartu(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value="">-- Pilih --</option>
+                        <option>Kartu Parkir RWI 1</option>
+                        <option>Kartu Parkir RWI 2</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+                {jenisKendaraan === 'Mobil' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Nopol Ganjil Kendaraan
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={nopolGanjil}
+                        onChange={(e) => setNopolGanjil(e.target.value.toUpperCase())}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Nopol Genap Kendaraan
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={nopolGenap}
+                        onChange={(e) => setNopolGenap(e.target.value.toUpperCase())}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Nomor Kartu Ganjil</label>
+                      <select
+                        required
+                        value={nomorKartu}
+                        onChange={(e) => setNomorKartu(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value="">-- Pilih --</option>
+                        <option>Kartu Parkir RWI 1</option>
+                        <option>Kartu Parkir RWI 2</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Nomor Kartu Genap</label>
+                      <select
+                        required
+                        value={nomorKartu2}
+                        onChange={(e) => setNomorKartu2(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value="">-- Pilih --</option>
+                        <option>Kartu Parkir RWI 1</option>
+                        <option>Kartu Parkir RWI 2</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+
+            {jenisKartu === 'Kartu Akses' && (
               <div>
-                <label className="block text-xs font-semibold mb-1">Nomor Kartu Ganjil</label>
-                <select required value={nomorKartu} onChange={(e) => setNomorKartu(e.target.value)} className={inputCls}>
-                  <option value="">-- Pilih --</option>
-                  <option>Kartu Parkir RWI 1</option>
-                  <option>Kartu Parkir RWI 2</option>
-                </select>
+                <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
+                <input
+                  type="text"
+                  required
+                  value={nomorKartu}
+                  onChange={(e) => setNomorKartu(e.target.value)}
+                  className={inputCls}
+                />
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Nomor Kartu Genap</label>
-                <select required value={nomorKartu2} onChange={(e) => setNomorKartu2(e.target.value)} className={inputCls}>
-                  <option value="">-- Pilih --</option>
-                  <option>Kartu Parkir RWI 1</option>
-                  <option>Kartu Parkir RWI 2</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
-                <input value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
-                <input required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
-              </div>
-            </>
-          )}
-          {error && <div className="sm:col-span-3 text-xs text-rose-600 font-semibold">{error}</div>}
-          <div className="sm:col-span-3 flex justify-end">
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan</button>
-          </div>
-        </form>
-        <div className="mt-5 space-y-3">
-          <div className="flex flex-wrap items-end gap-2">
-            <div>
-              <div className="flex items-center gap-1">
-                <input type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} className={inputCls} />
-                <span className="text-xs">-</span>
-                <input type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} className={inputCls} />
-              </div>
+            )}
+
+            {jenisKartu && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
+                  <input
+                    type="text"
+                    value={keterangan}
+                    onChange={(e) => setKeterangan(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
+                  <input
+                    type="text"
+                    required
+                    value={petugas}
+                    onChange={(e) => setPetugas(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </>
+            )}
+
+            {error && (
+              <div className="sm:col-span-3 text-xs text-rose-600 font-semibold">{error}</div>
+            )}
+            <div className="sm:col-span-3 flex justify-end">
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
+              >
+                Simpan
+              </button>
             </div>
-            <button type="button" onClick={() => {
-              const rows = saved.filter((r) => r.section === section && (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo);
-              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Petugas Regist','Nama Pasien','Nomor Pendaftaran','Nama Pasien','Nomor RM','Jenis Kartu','No. Kamar','No. Kartu Parkir Motor/Mobil Ganjil','No. Kartu Parkir Mobil Genap','Jenis Kendaraan','Nopol Kendaraan','Tanggal Penyerahan','Keterangan'],
-                rows.map((r) => ({ 'Nama Petugas Regist': r.petugas || '', 'Nama Pasien': r.nama || '', 'Nomor Pendaftaran': r.noPendaftaran || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'No. Kamar': r.noKamar || '', 'No. Kartu Parkir Motor/Mobil Ganjil': r.nomorKartu || '', 'No. Kartu Parkir Mobil Genap': r.nomorKartu2 || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || [r.nopolGanjil, r.nopolGenap].filter(Boolean).join(' / '), 'Tanggal Penyerahan': r.tanggal || '', Keterangan: r.keterangan || '' })),
-                { periodLabel: `${exportFrom} - ${exportTo}` });
-            }} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Export to Excel</button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead><tr>{['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist'].map((c) => <th key={c} className="px-3 py-2 font-semibold whitespace-nowrap">{c}</th>)}</tr></thead>
-              <tbody>
-                {saved.filter((r) => r.section === section).map((r, i) => (
-                  <tr key={i} className="border-t border-slate-200 dark:border-slate-700">
-                    <td className="px-3 py-2">{r.petugas}</td><td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noPendaftaran}</td><td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.noKamar}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol || [r.nopolGanjil, r.nopolGenap].filter(Boolean).join(' / ')}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.keterangan}</td>
+          </form>
+
+          <div className="mt-5 space-y-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="date"
+                    value={exportFrom}
+                    onChange={(e) => setExportFrom(e.target.value)}
+                    className={inputCls}
+                  />
+                  <span className="text-xs">-</span>
+                  <input
+                    type="date"
+                    value={exportTo}
+                    onChange={(e) => setExportTo(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = sectionRecords.filter(
+                    (r) => (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo,
+                  );
+                  exportRowsToExcel(
+                    'Riwayat-Formulir-Benefit-Pasien',
+                    isRwi
+                      ? 'Riwayat Formulir Benefit Pasien Rawat Inap'
+                      : 'Riwayat Formulir Pasien Pulang',
+                    [...HISTORY_COLUMNS],
+                    rows.map((r) => ({
+                      'Nomor Pendaftaran': r.noPendaftaran || '',
+                      'Nama Pasien': r.nama || '',
+                      'Nomor RM': r.noRm || '',
+                      'Jenis Kartu': r.jenisKartu || '',
+                      Deposit: r.deposit ? formatDeposit(r.deposit) : '',
+                      'Tanggal Penyerahan': formatDateDdMmYyyy(r.tanggal),
+                      'Jenis Kendaraan': r.jenisKendaraan || '',
+                      'Nopol Kendaraan': formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
+                      'Nomor Kartu':
+                        formatNomorKartuSummary(r) === '-' ? '' : formatNomorKartuSummary(r),
+                      'No. Ruangan': r.noRuangan || r.noKamar || '',
+                      Keterangan: r.keterangan || '',
+                      'Nama Petugas Regist': r.petugas || '',
+                    })),
+                    { periodLabel: `${exportFrom} - ${exportTo}` },
+                  );
+                }}
+                className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
+              >
+                Export to Excel
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    {HISTORY_COLUMNS.map((c) => (
+                      <th key={c} className="px-3 py-2 font-semibold whitespace-nowrap">
+                        {c}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {sectionRecords.length === 0 ? (
+                    <tr className="border-t border-slate-200 dark:border-slate-700">
+                      <td
+                        colSpan={HISTORY_COLUMNS.length}
+                        className="px-3 py-4 text-center text-slate-500 dark:text-slate-400"
+                      >
+                        Belum ada riwayat tersimpan.
+                      </td>
+                    </tr>
+                  ) : (
+                    sectionRecords.map((r, i) => (
+                      <tr
+                        key={r.id || `${r.noPendaftaran || ''}-${r.noRm || ''}-${i}`}
+                        className="border-t border-slate-200 dark:border-slate-700"
+                      >
+                        <td className="px-3 py-2 whitespace-nowrap">{r.noPendaftaran || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{r.nama || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{r.noRm || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{r.jenisKartu || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">
+                          {formatDeposit(r.deposit)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">
+                          {formatDateDdMmYyyy(r.tanggal)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">{r.jenisKendaraan || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{formatNopolSummary(r)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {formatNomorKartuSummary(r)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {r.noRuangan || r.noKamar || '-'}
+                        </td>
+                        <td className="px-3 py-2">{r.keterangan || '-'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
       )}
     </div>
   );
