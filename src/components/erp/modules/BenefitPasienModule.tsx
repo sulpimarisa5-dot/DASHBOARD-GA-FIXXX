@@ -422,18 +422,6 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       <option>Mobil</option>
                     </select>
                   </div>
-                  {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">No. Kamar</label>
-                    <input disabled={!isRwi}
-                      type="text" inputMode="numeric"
-                      required
-                      value={noRuangan}
-                      onChange={(e) => setNoRuangan(e.target.value.replace(/\D/g, ''))}
-                      className={inputCls}
-                    />
-                  </div>
-                  )}
                   {jenisKendaraan === 'Motor' && (
                     <>
                       <div>
@@ -519,6 +507,18 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       </div>
                     </>
                   )}
+                  {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">No. Kamar</label>
+                    <input disabled={!isRwi}
+                      type="text" inputMode="numeric"
+                      required
+                      value={noRuangan}
+                      onChange={(e) => setNoRuangan(e.target.value.replace(/\D/g, ''))}
+                      className={inputCls}
+                    />
+                  </div>
+                  )}
                   <div>
                     <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
                     <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
@@ -534,6 +534,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             {jenisKartu === 'Kartu Akses' && (
               <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/50 dark:bg-slate-900/40 p-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">No. Kamar</label>
+                    <input disabled={!isRwi} type="text" inputMode="numeric" required value={noRuangan} onChange={(e) => setNoRuangan(e.target.value.replace(/\D/g, ''))} className={inputCls} />
+                  </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Keterangan (Opsional)</label>
                     <input disabled={!isRwi} type="text" value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className={inputCls} />
