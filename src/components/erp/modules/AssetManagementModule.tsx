@@ -443,7 +443,7 @@ export function AssetManagementModule({
 
   const openMutasiModal = () => {
     setError(null);
-    setSenderParty({ name: userName, nik: '', jabatan: '', unit: 'GA' });
+    setSenderParty({ name: '', nik: '', jabatan: '', unit: 'GA' });
     setReceiverParty(emptyParty());
     setSerahTerimaItem(emptySerahTerimaItem());
     setMutasiPhotos([]);
