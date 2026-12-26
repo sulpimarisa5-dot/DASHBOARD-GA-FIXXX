@@ -243,14 +243,6 @@ export function AssetManagementModule({
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        void load();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
 
   const filtered = useMemo(() => {
@@ -742,6 +734,13 @@ export function AssetManagementModule({
         {[
           {
             id: 'active' as const,
+            label: 'Total Seluruh Aset',
+            value: assets.length,
+            sub: 'Total semua aset aktif dan non aktif',
+            color: 'text-[#0077B6] dark:text-sky-400',
+          },
+          {
+            id: 'active' as const,
             label: 'Total Aset Aktif',
             value: assets.filter((a) => a.status !== 'Dihapuskan').length,
             sub: `Dari ${assets.length} total aset terdaftar`,
@@ -761,16 +760,9 @@ export function AssetManagementModule({
             sub: 'Klik untuk melihat riwayat pemeliharaan',
             color: 'text-amber-600 dark:text-amber-400',
           },
-          {
-            id: 'nonactive' as const,
-            label: 'Total Aset Non Aktif',
-            value: assets.filter((a) => a.status === 'Dihapuskan').length,
-            sub: 'Klik untuk melihat aset non aktif',
-            color: 'text-rose-600 dark:text-rose-400',
-          },
         ].map((h) => (
           <button
-            key={h.id}
+            key={h.label}
             type="button"
             onClick={() => {
               setTab(h.id);
