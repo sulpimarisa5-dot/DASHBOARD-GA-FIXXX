@@ -1,6 +1,7 @@
 import { HeartHandshake } from 'lucide-react';
 import { useState } from 'react';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
+import { exportRowsToExcel } from '../../../utils/exportUtils';
 
 const inputCls = 'w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs';
 const todayIso = () => {
@@ -29,6 +30,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [error, setError] = useState('');
   const [searchRm, setSearchRm] = useState('');
   const [searched, setSearched] = useState(false);
+  const [exportFrom, setExportFrom] = useState(todayIso());
+  const [exportTo, setExportTo] = useState(todayIso());
   const [saved, setSaved] = useState<Array<Record<string, string>>>(() => loadLocalCollection('benefitParkirForms'));
 
   const submit = (e: React.FormEvent) => {
@@ -131,7 +134,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 </>
               )}
               <div>
-                <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
+                <label className="block text-xs font-semibold mb-1">Nomor Kartu Ganjil</label>
                 <select required value={nomorKartu} onChange={(e) => setNomorKartu(e.target.value)} className={inputCls}>
                   <option value="">-- Pilih --</option>
                   <option>Kartu Parkir RWI 1</option>
@@ -139,7 +142,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Nomor Kartu</label>
+                <label className="block text-xs font-semibold mb-1">Nomor Kartu Genap</label>
                 <select required value={nomorKartu2} onChange={(e) => setNomorKartu2(e.target.value)} className={inputCls}>
                   <option value="">-- Pilih --</option>
                   <option>Kartu Parkir RWI 1</option>
@@ -161,15 +164,36 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             <button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan</button>
           </div>
         </form>
-        {saved.filter((r) => r.section === section).length > 0 && (
-          <div className="mt-4 space-y-2">
-            {saved.filter((r) => r.section === section).map((r, i) => (
-              <div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">
-                {r.nama} · Nomor RM {r.noRm}{r.jenisKartu ? ` · ${r.jenisKartu}` : ''}{r.nomorKartu ? ` · ${r.nomorKartu}` : ''}{r.tanggal ? ` · ${r.tanggal}` : ''}{r.keterangan ? ` · ${r.keterangan}` : ''}
+        <div className="mt-5 space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label className="block text-xs font-semibold mb-1">dd/mm/yyyy-dd/mm/yy</label>
+              <div className="flex items-center gap-1">
+                <input type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} className={inputCls} />
+                <span className="text-xs">-</span>
+                <input type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} className={inputCls} />
               </div>
-            ))}
+            </div>
+            <button type="button" onClick={() => {
+              const rows = saved.filter((r) => r.section === section && (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo);
+              exportRowsToExcel('Riwayat-Formulir-Benefit-Pasien', isRwi ? 'Riwayat Formulir Benefit Pasien Rawat Inap' : 'Riwayat Formulir Pasien Pulang', ['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist'],
+                rows.map((r) => ({ 'Nama Pasien': r.nama || '', 'Nomor RM': r.noRm || '', 'Jenis Kartu': r.jenisKartu || '', 'Tanggal Penyerahan': r.tanggal || '', 'Jenis Kendaraan': r.jenisKendaraan || '', 'Nopol Kendaraan': r.nopol || '', 'Nopol Ganjil Kendaraan': r.nopolGanjil || '', 'Nopol Genap Kendaraan': r.nopolGenap || '', 'Nomor Kartu Ganjil': r.nomorKartu || '', 'Nomor Kartu Genap': r.nomorKartu2 || '', Keterangan: r.keterangan || '', 'Nama Petugas Regist': r.petugas || '' })),
+                { periodLabel: `${exportFrom} - ${exportTo}` });
+            }} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Export to Excel</button>
           </div>
-        )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead><tr>{['Nama Pasien','Nomor RM','Jenis Kartu','Tanggal Penyerahan','Jenis Kendaraan','Nopol Kendaraan','Nopol Ganjil Kendaraan','Nopol Genap Kendaraan','Nomor Kartu Ganjil','Nomor Kartu Genap','Keterangan','Nama Petugas Regist'].map((c) => <th key={c} className="px-3 py-2 font-semibold whitespace-nowrap">{c}</th>)}</tr></thead>
+              <tbody>
+                {saved.filter((r) => r.section === section).map((r, i) => (
+                  <tr key={i} className="border-t border-slate-200 dark:border-slate-700">
+                    <td className="px-3 py-2">{r.nama}</td><td className="px-3 py-2">{r.noRm}</td><td className="px-3 py-2">{r.jenisKartu}</td><td className="px-3 py-2">{r.tanggal}</td><td className="px-3 py-2">{r.jenisKendaraan}</td><td className="px-3 py-2">{r.nopol}</td><td className="px-3 py-2">{r.nopolGanjil}</td><td className="px-3 py-2">{r.nopolGenap}</td><td className="px-3 py-2">{r.nomorKartu}</td><td className="px-3 py-2">{r.nomorKartu2}</td><td className="px-3 py-2">{r.keterangan}</td><td className="px-3 py-2">{r.petugas}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
       )}
     </div>
