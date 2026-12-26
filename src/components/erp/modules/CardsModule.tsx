@@ -17,19 +17,27 @@ import { loadLocalCollection } from '../../../utils/localErpStore';
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
 
 const REALISASI_COLUMNS = [
-  'Nomor Pendaftaran',
+  'No. Pendaftaran',
   'Nama Pasien',
-  'Nomor RM',
-  'Jenis Kartu',
-  'Deposit',
-  'Tanggal Penyerahan',
+  'No. RM',
   'Jenis Kendaraan',
   'Nopol Kendaraan',
-  'Nomor Kartu',
-  'No. Ruangan',
-  'Keterangan',
+  'No. Kartu',
+  'Tanggal Penyerahan',
   'Nama Petugas Regist',
+  'Tanggal Penerimaan Kembali',
+  'Total Hari',
+  'Keterangan',
+  'Nama Petugas Kasir',
+  'Grand Total',
 ] as const;
+
+function grandTotalParkir(r: Record<string, string>): number {
+  const hari = Number(r.totalHari) || 0;
+  if (/motor/i.test(r.jenisKendaraan || '')) return 1 * hari * 12000;
+  const nopolCount = [r.nopol, r.nopolGanjil, r.nopolGenap].filter(Boolean).length;
+  return Math.max(1, Math.min(2, nopolCount)) * hari * 17500;
+}
 
 function formatDateDdMmYyyy(iso?: string): string {
   if (!iso) return '-';
@@ -342,20 +350,20 @@ export function CardsModule({
         'Realisasi Kartu Parkir (Data Pasien Pulang)',
         [...REALISASI_COLUMNS],
         realisasiParkirRecords.map((r) => ({
-          'Nomor Pendaftaran': r.noPendaftaran || '',
+          'No. Pendaftaran': r.noPendaftaran || '',
           'Nama Pasien': r.nama || '',
-          'Nomor RM': r.noRm || '',
-          'Jenis Kartu': 'Kartu Parkir',
-          Deposit: r.deposit ? formatDepositRp(r.deposit) : '',
-          'Tanggal Penyerahan': formatDateDdMmYyyy(r.tanggal),
+          'No. RM': r.noRm || '',
           'Jenis Kendaraan': r.jenisKendaraan || '',
           'Nopol Kendaraan': formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
-          'Nomor Kartu':
-            formatNomorKartuParkir(r) === '-' ? '' : formatNomorKartuParkir(r),
-          'No. Ruangan': r.noRuangan || r.noKamar || '',
-          Keterangan: r.keterangan || '',
+          'No. Kartu': formatNomorKartuParkir(r) === '-' ? '' : formatNomorKartuParkir(r),
+          'Tanggal Penyerahan': formatDateDdMmYyyy(r.tanggal),
           'Nama Petugas Regist': r.petugas || '',
-        })),
+          'Tanggal Penerimaan Kembali': formatDateDdMmYyyy(r.tanggalPenerimaanKembali),
+          'Total Hari': r.totalHari || '',
+          Keterangan: r.keterangan || '',
+          'Nama Petugas Kasir': r.namaPetugasKasir || '',
+          'Grand Total': `Rp ${grandTotalParkir(r).toLocaleString('id-ID')}`,
+        })),)),
         { generatedBy: userName },
       );
     } else if (kind === 'parking') {
@@ -530,32 +538,19 @@ export function CardsModule({
                       key={r.id || `${r.noPendaftaran || ''}-${r.noRm || ''}-${i}`}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                     >
-                      <td className="px-4 py-3 whitespace-nowrap font-mono">
-                        {r.noPendaftaran || '-'}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 dark:text-white">
-                        {r.nama || '-'}
-                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap font-mono">{r.noPendaftaran || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 dark:text-white">{r.nama || '-'}</td>
                       <td className="px-4 py-3 whitespace-nowrap font-mono">{r.noRm || '-'}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">Kartu Parkir</td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {formatDepositRp(r.deposit)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {formatDateDdMmYyyy(r.tanggal)}
-                      </td>
                       <td className="px-4 py-3 whitespace-nowrap">{r.jenisKendaraan || '-'}</td>
-                      <td className="px-4 py-3 whitespace-nowrap font-mono">
-                        {formatNopolSummary(r)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {formatNomorKartuParkir(r)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {r.noRuangan || r.noKamar || '-'}
-                      </td>
-                      <td className="px-4 py-3">{r.keterangan || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap font-mono">{formatNopolSummary(r)}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{formatNomorKartuParkir(r)}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">{formatDateDdMmYyyy(r.tanggal)}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{r.petugas || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">{formatDateDdMmYyyy(r.tanggalPenerimaanKembali)}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">{r.totalHari || '-'}</td>
+                      <td className="px-4 py-3">{r.keterangan || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums font-semibold">Rp {grandTotalParkir(r).toLocaleString('id-ID')}</td>
                     </tr>
                   ))
                 )}
