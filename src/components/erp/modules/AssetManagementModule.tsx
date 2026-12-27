@@ -1633,18 +1633,6 @@ export function AssetManagementModule({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-2">
                   <SignaturePad
-                    label="Yang Menerima"
-                    disabled={mutasiLocked}
-                    value={receiverSignature}
-                    onChange={setReceiverSignature}
-                    height={96}
-                    nameValue={receiverSignName}
-                    onNameChange={setReceiverSignName}
-                    namePlaceholder="Nama yang menerima"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <SignaturePad
                     label="Yang Menyerahkan"
                     disabled={mutasiLocked}
                     value={senderSignature}
@@ -1653,6 +1641,18 @@ export function AssetManagementModule({
                     nameValue={senderSignName}
                     onNameChange={setSenderSignName}
                     namePlaceholder="Nama yang menyerahkan"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <SignaturePad
+                    label="Yang Menerima"
+                    disabled={mutasiLocked}
+                    value={receiverSignature}
+                    onChange={setReceiverSignature}
+                    height={96}
+                    nameValue={receiverSignName}
+                    onNameChange={setReceiverSignName}
+                    namePlaceholder="Nama yang menerima"
                   />
                 </div>
                 <div className="space-y-2">
