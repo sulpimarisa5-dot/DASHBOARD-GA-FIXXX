@@ -781,7 +781,7 @@ export function CardsModule({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">No. Kartu</label>
-                    <select required value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{Array.from({length: jenisKendaraan === 'Motor' ? 30 : 85}, (_, i) => i + (jenisKendaraan === 'Motor' ? 1 : 31)).filter((n) => n <= 85).map((n) => <option key={n} value={`RWI ${n}`}>RWI {n}</option>)}</select>
+                    <select required value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{Array.from({length: jenisKendaraan === 'Motor' ? 30 : 85}, (_, i) => i + 1).filter((n) => n <= 85).map((n) => <option key={n} value={`RWI ${n}`}>RWI {n}</option>)}</select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
