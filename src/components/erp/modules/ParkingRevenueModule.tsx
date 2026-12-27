@@ -166,23 +166,29 @@ export function ParkingRevenueModule({
   };
 
   const [members, setMembers] = useState<Array<{ nama: string; nik: string; unit: string; plat: string }>>(() => loadLocalCollection('parkingMembers'));
+  const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [memberForm, setMemberForm] = useState({ nama: '', nik: '', unit: '', plat: '' });
   if (section === 'member') {
     return (
       <div className="space-y-5">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
+          </div>
+          <button type="button" onClick={() => setMemberFormOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
         </div>
-        <form className="grid grid-cols-1 sm:grid-cols-4 gap-3" onSubmit={(e) => { e.preventDefault(); const next = [memberForm, ...members]; setMembers(next); saveLocalCollection('parkingMembers', next); setMemberForm({ nama: '', nik: '', unit: '', plat: '' }); }}>
+        {memberFormOpen && (
+        <form className="grid grid-cols-1 sm:grid-cols-4 gap-3" onSubmit={(e) => { e.preventDefault(); const next = [memberForm, ...members]; setMembers(next); saveLocalCollection('parkingMembers', next); setMemberForm({ nama: '', nik: '', unit: '', plat: '' }); setMemberFormOpen(false); }}>
           {(['nama','nik','unit','plat'] as const).map((k) => (
             <div key={k}>
               <label className="block text-xs font-semibold mb-1">{k === 'nama' ? 'Nama Karyawan' : k === 'nik' ? 'NIK' : k === 'unit' ? 'Unit' : 'Plat Nomor'}</label>
               <input required value={memberForm[k]} onChange={(e) => setMemberForm({ ...memberForm, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
             </div>
           ))}
-          <div className="sm:col-span-4 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button></div>
+          <div className="sm:col-span-4 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan Member</button></div>
         </form>
+        )}
         {members.length === 0 ? (
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">Belum ada data member karyawan tercatat.</div>
         ) : (
