@@ -459,6 +459,13 @@ export function AssetManagementModule({
   };
 
   const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
+    if (patch.code !== undefined) {
+      const found = assets.find((a) => a.assetCode.trim().toUpperCase() === patch.code!.trim().toUpperCase());
+      if (found) {
+        setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: found.brand || '', tipe: found.model || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
+        return;
+      }
+    }
     setSerahTerimaItem((prev) => ({ ...prev, ...patch }));
   };
 
@@ -474,12 +481,17 @@ export function AssetManagementModule({
     e.preventDefault();
     setError(null);
     const item = serahTerimaItem;
-    if (!senderParty.name.trim() || !receiverParty.name.trim() || !receiverParty.unit.trim()) {
-      setError('Nama pihak yang menyerahkan, nama penerima, dan unit penerima wajib diisi.');
+    const partyFields = [senderParty, receiverParty].flatMap((pt) => [pt.name, pt.nik, pt.jabatan, pt.unit]);
+    if (partyFields.some((v) => !v.trim())) {
+      setError('Kolom A. Pihak Serah - Terima wajib terisi semuanya.');
       return;
     }
-    if (!item.name.trim()) {
-      setError('Nama aset pada rincian aset wajib diisi.');
+    if (!signDate || !item.name.trim() || !item.code.trim() || !item.merk.trim() || !item.tipe.trim() || !item.serialNumber.trim() || !item.notes.trim()) {
+      setError('Kolom B. Rincian Aset Non-Medis wajib terisi semuanya.');
+      return;
+    }
+    if (!senderSignName.trim() || !senderSignature || !receiverSignName.trim() || !receiverSignature) {
+      setError('Kolom E. Tanda Tangan Yang Menerima dan Yang Menyerahkan wajib terisi.');
       return;
     }
     if (mutasiPhotos.length === 0) {
@@ -1414,6 +1426,7 @@ export function AssetManagementModule({
                         <label className="text-xs font-semibold">{label}</label>
                         <input
                           type="text"
+                          required
                           value={party[key]}
                           onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); }}
                           placeholder={placeholder}
@@ -1433,7 +1446,7 @@ export function AssetManagementModule({
               </h3>
               <div className="grid grid-cols-[110px_1fr] items-center gap-2 mb-3 max-w-sm">
                 <label className="text-xs font-semibold">Tanggal</label>
-                <input type="date" value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <input type="date" required value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(
@@ -1449,6 +1462,7 @@ export function AssetManagementModule({
                     <label className="block text-xs font-semibold mb-1">{label}</label>
                     <input
                       type="text"
+                      required
                       value={serahTerimaItem[key]}
                       onChange={(e) => updateSerahTerimaItem({ [key]: e.target.value })}
                       placeholder={placeholder}
@@ -1475,7 +1489,7 @@ export function AssetManagementModule({
                   <label className="block text-xs font-semibold mb-1">Keterangan</label>
                   <input
                     type="text"
-                    value={serahTerimaItem.notes}
+                    required value={serahTerimaItem.notes}
                     onChange={(e) => updateSerahTerimaItem({ notes: e.target.value })}
                     placeholder="Keterangan aset"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
