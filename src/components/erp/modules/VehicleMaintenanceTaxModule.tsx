@@ -1133,48 +1133,7 @@ export function VehicleMaintenanceModule({
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {subTab === 'servis' ? (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  exportRowsToExcel(
-                    'Laporan-Servis-Kendaraan',
-                    'Laporan Servis Kendaraan Operasional',
-                    ['Kategori', 'Plat Nomor', 'Nama Kendaraan', 'Tanggal Servis', 'Jenis Servis', 'Bengkel', 'Odometer', 'Jadwal Berikutnya', 'Status'],
-                    filteredServiceRecords.map((r) => ({
-                      Kategori: r.serviceCategory ?? 'Jadwal',
-                      'Plat Nomor': r.plateNumber,
-                      'Nama Kendaraan': r.vehicleName,
-                      'Tanggal Servis': r.serviceDate,
-                      'Jenis Servis': r.serviceType,
-                      Bengkel: r.workshop,
-                      Odometer: r.odometer,
-                      'Jadwal Berikutnya': r.nextServiceDate || '-',
-                      Status: r.status,
-                    })),
-                    { generatedBy: userName },
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
-              {canCreate && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleOpenServisModal}
-                    className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Jadwalkan Servis
-                  </button>
-                </>
-              )}
-            </>
-          ) : null}
+          {null}
         </div>
       </div>
 
@@ -1208,6 +1167,46 @@ export function VehicleMaintenanceModule({
                 </button>
               ))}
             </div>
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  exportRowsToExcel(
+                    'Laporan-Servis-Kendaraan',
+                    'Laporan Servis Kendaraan Operasional',
+                    ['Kategori', 'Plat Nomor', 'Nama Kendaraan', 'Tanggal Servis', 'Jenis Servis', 'Bengkel', 'Odometer', 'Jadwal Berikutnya', 'Status'],
+                    filteredServiceRecords.map((r) => ({
+                      Kategori: r.serviceCategory ?? 'Jadwal',
+                      'Plat Nomor': r.plateNumber,
+                      'Nama Kendaraan': r.vehicleName,
+                      'Tanggal Servis': r.serviceDate,
+                      'Jenis Servis': r.serviceType,
+                      Bengkel: r.workshop,
+                      Odometer: r.odometer,
+                      'Jadwal Berikutnya': r.nextServiceDate || '-',
+                      Status: r.status,
+                    })),
+                    { generatedBy: userName },
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-raised text-[#0B2C5F] dark:text-slate-100 text-xs font-semibold hover:brightness-[1.03] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Excel
+              </button>
+              {canCreate && categoryFilter === 'Jadwal' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleOpenServisModal}
+                    className="btn-ocean inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Jadwalkan Servis
+                  </button>
+                </>
+              )}
+</>
           </div>
 
           <div className="glass-raised rounded-2xl overflow-x-auto">
