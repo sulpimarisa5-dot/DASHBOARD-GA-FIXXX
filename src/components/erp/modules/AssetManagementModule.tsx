@@ -186,6 +186,8 @@ export function AssetManagementModule({
   const [receiverSignName, setReceiverSignName] = useState('');
   const [approverName, setApproverName] = useState('');
   const [approverSignature, setApproverSignature] = useState('');
+  const [mutasiLocked, setMutasiLocked] = useState(false);
+  const [mutasiSnapshotId, setMutasiSnapshotId] = useState('');
   const [signDate, setSignDate] = useState(() => getTodayIso());
   const [savingMutasi, setSavingMutasi] = useState(false);
 
@@ -467,6 +469,7 @@ export function AssetManagementModule({
     setReceiverSignName('');
     setApproverName('');
     setApproverSignature('');
+    setMutasiLocked(false); setMutasiSnapshotId('');
     setSignDate(getTodayIso());
     setMutasiOpen(true);
   };
@@ -490,6 +493,7 @@ export function AssetManagementModule({
     setMutasiCameraOpen(false);
   };
 
+  const bAutolock = (() => { const f = assets.find((a)=>a.assetCode.trim().toUpperCase()===serahTerimaItem.code.trim().toUpperCase()); return Boolean(f && serahTerimaItem.name && serahTerimaItem.merk && serahTerimaItem.tipe && serahTerimaItem.serialNumber); })();
   const handleSaveMutasi = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -504,7 +508,7 @@ export function AssetManagementModule({
       return;
     }
     if (!senderSignName.trim() || !senderSignature || !receiverSignName.trim() || !receiverSignature) {
-      setError('Kolom E. Tanda Tangan Yang Menerima dan Yang Menyerahkan wajib terisi.');
+      setError('Kolom D. Tanda Tangan Yang Menerima dan Yang Menyerahkan wajib terisi.');
       return;
     }
     if (mutasiPhotos.length === 0) {
@@ -517,6 +521,16 @@ export function AssetManagementModule({
       .join('; ');
     setSavingMutasi(true);
     try {
+      if (mutasiLocked) {
+        const all = loadLocalCollection<Record<string,string>>('parkingCardSignatures');
+        const next = all.map((x)=> x.id===mutasiSnapshotId ? { ...x, approverName, approverSignature } : x);
+        saveLocalCollection('parkingCardSignatures', next);
+        setMutasiOpen(false); await load(); return;
+      }
+      const snapshotId = `mutasi-${Date.now()}`;
+      const snap = { id: snapshotId, kind:'mutasi', senderParty: JSON.stringify(senderParty), receiverParty: JSON.stringify(receiverParty), item: JSON.stringify(serahTerimaItem), notesList: JSON.stringify(serahTerimaNotes), signDate, senderSignName, senderSignature, receiverSignName, receiverSignature, approverName, approverSignature, photos: JSON.stringify(mutasiPhotos) };
+      saveLocalCollection('parkingCardSignatures', [snap, ...loadLocalCollection<Record<string,string>>('parkingCardSignatures')]);
+      (window as any).__mutasiSnapshotId = snapshotId;
       // Aset dicari dari Kode Inventaris / Nama Aset; bila belum terdaftar,
       // aset dibuat dulu dari rincian yang diinput, lalu dimutasi.
       const norm = (v: string) => v.trim().toUpperCase();
@@ -567,6 +581,7 @@ export function AssetManagementModule({
         receiverSignName.trim() ? `TTD Yang Menerima: ${receiverSignName.trim()}` : '',
         approverName.trim() ? `Mengetahui: ${approverName.trim()}` : '',
         `Tanggal tanda tangan: ${signDate}`,
+        `Snapshot: ${(window as any).__mutasiSnapshotId || ''}`,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -1096,7 +1111,7 @@ export function AssetManagementModule({
                 <th className="px-4 py-3 font-semibold">Ke Unit</th>
                 <th className="px-4 py-3 font-semibold">Pihak Serah</th>
                 <th className="px-4 py-3 font-semibold">Pihak Terima</th>
-                <th className="px-4 py-3 font-semibold">Catatan</th>
+                <th className="px-4 py-3 font-semibold">Catatan</th><th className="px-4 py-3 font-semibold">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1119,6 +1134,7 @@ export function AssetManagementModule({
                     <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
                     <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
                     <td className="px-4 py-3 text-slate-500">{t.notes || '-'}</td>
+                    <td className="px-4 py-3"><button type="button" onClick={() => { const m=(t.notes||'').match(/Snapshot: ([^ ·]+)/); const snap=loadLocalCollection<Record<string,string>>('parkingCardSignatures').find((x)=>x.id===m?.[1]); if(!snap) return; setSenderParty(JSON.parse(snap.senderParty)); setReceiverParty(JSON.parse(snap.receiverParty)); setSerahTerimaItem(JSON.parse(snap.item)); setSerahTerimaNotes(JSON.parse(snap.notesList)); setSignDate(snap.signDate); setSenderSignName(snap.senderSignName); setSenderSignature(snap.senderSignature); setReceiverSignName(snap.receiverSignName); setReceiverSignature(snap.receiverSignature); setApproverName(snap.approverName||''); setApproverSignature(snap.approverSignature||''); setMutasiPhotos(JSON.parse(snap.photos||'[]')); setMutasiSnapshotId(snap.id); setMutasiLocked(true); setMutasiOpen(true); }} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Buka</button></td>
                   </tr>
                 ))
               )}
@@ -1430,6 +1446,7 @@ export function AssetManagementModule({
                         <input
                           type="text"
                           required
+                          disabled={mutasiLocked}
                           value={party[key]}
                           onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); }}
                           placeholder={placeholder}
@@ -1449,7 +1466,7 @@ export function AssetManagementModule({
               </h3>
               <div className="grid grid-cols-[110px_1fr] items-center gap-2 mb-3 max-w-sm">
                 <label className="text-xs font-semibold">Tanggal</label>
-                <input type="date" required value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <input type="date" required disabled={mutasiLocked} value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(
@@ -1466,6 +1483,7 @@ export function AssetManagementModule({
                     <input
                       type="text"
                       required
+                      disabled={mutasiLocked || (bAutolock && key !== 'code')}
                       value={serahTerimaItem[key]}
                       onChange={(e) => updateSerahTerimaItem({ [key]: e.target.value })}
                       placeholder={placeholder}
@@ -1476,6 +1494,7 @@ export function AssetManagementModule({
                 <div>
                   <label className="block text-xs font-semibold mb-1">Kondisi</label>
                   <select
+                    disabled={mutasiLocked || bAutolock}
                     value={serahTerimaItem.condition}
                     onChange={(e) =>
                       updateSerahTerimaItem({
@@ -1492,7 +1511,7 @@ export function AssetManagementModule({
                   <label className="block text-xs font-semibold mb-1">Keterangan</label>
                   <input
                     type="text"
-                    required value={serahTerimaItem.notes}
+                    required disabled={mutasiLocked} value={serahTerimaItem.notes}
                     onChange={(e) => updateSerahTerimaItem({ notes: e.target.value })}
                     placeholder="Keterangan aset"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
@@ -1606,15 +1625,16 @@ export function AssetManagementModule({
               </div>
             </div>
 
-            {/* E. Tanda Tangan */}
+            {/* D. Tanda Tangan */}
             <div>
               <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
-                E. Tanda Tangan
+                D. Tanda Tangan
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-2">
                   <SignaturePad
                     label="Yang Menerima"
+                    disabled={mutasiLocked}
                     value={receiverSignature}
                     onChange={setReceiverSignature}
                     height={96}
@@ -1626,6 +1646,7 @@ export function AssetManagementModule({
                 <div className="space-y-2">
                   <SignaturePad
                     label="Yang Menyerahkan"
+                    disabled={mutasiLocked}
                     value={senderSignature}
                     onChange={setSenderSignature}
                     height={96}
@@ -1637,6 +1658,7 @@ export function AssetManagementModule({
                 <div className="space-y-2">
                   <SignaturePad
                     label="Mengetahui"
+                    disabled={mutasiLocked && Boolean(approverSignature)}
                     value={approverSignature}
                     onChange={setApproverSignature}
                     height={96}
