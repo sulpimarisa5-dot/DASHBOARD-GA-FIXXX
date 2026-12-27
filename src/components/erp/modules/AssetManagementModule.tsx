@@ -854,14 +854,15 @@ export function AssetManagementModule({
                     <th className="px-4 py-3 font-semibold">Lokasi</th>
                     <th className="px-4 py-3 font-semibold">Unit</th>
                     <th className="px-4 py-3 font-semibold">Kondisi</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
-                    <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
                   ) : paged.length === 0 ? (
-                    <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
                   ) : (
                     paged.map((a) => {
                       const photos = getAssetPhotoList(a);
@@ -889,7 +890,8 @@ export function AssetManagementModule({
                           <td className="px-4 py-3">{a.departmentName || '-'}</td>
                           <td className="px-4 py-3">
                             <span className="font-semibold text-slate-800 dark:text-slate-200">{a.condition}</span>
-                            <span className="text-slate-400"> · </span>
+                          </td>
+                          <td className="px-4 py-3">
                             <span
                               className={`font-semibold ${
                                 a.status === 'Aktif'
@@ -1091,7 +1093,7 @@ export function AssetManagementModule({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredMaintenance.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat pemeliharaan aset.
                   </td>
                 </tr>
