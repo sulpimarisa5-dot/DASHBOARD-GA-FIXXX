@@ -117,7 +117,7 @@ export function AssetManagementModule({
   const [transfers, setTransfers] = useState<AssetTransferRecord[]>([]);
   const [maintenance, setMaintenance] = useState<AssetMaintenanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'active' | 'transfers' | 'maintenance' | 'nonactive'>('active');
+  const [tab, setTab] = useState<'all' | 'active' | 'transfers' | 'maintenance' | 'nonactive' | null>(null);
 
   const [search, setSearch] = useState('');
   const [floorFilter, setFloorFilter] = useState('ALL');
@@ -745,7 +745,7 @@ export function AssetManagementModule({
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           {
-            id: 'active' as const,
+            id: 'all' as const,
             label: 'Total Seluruh Aset',
             value: assets.length,
             sub: 'Total semua aset aktif dan non aktif',
@@ -801,11 +801,11 @@ export function AssetManagementModule({
         ))}
       </div>
 
-      {(tab === 'active' || tab === 'nonactive') && (
+      {(tab === 'all' || tab === 'active' || tab === 'nonactive') && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              {tab === 'active' ? 'Daftar Aset Aktif' : 'Daftar Aset Non Aktif'}
+              {tab === 'all' ? 'Daftar Seluruh Aset' : tab === 'active' ? 'Daftar Aset Aktif' : 'Daftar Aset Non Aktif'}
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {renderFloorUnitDropdowns()}
