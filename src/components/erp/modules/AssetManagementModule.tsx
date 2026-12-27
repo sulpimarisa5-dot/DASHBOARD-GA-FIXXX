@@ -742,7 +742,7 @@ export function AssetManagementModule({
       )}
 
       {/* Highlight: klik untuk menampilkan daftar / riwayatnya */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           {
             id: 'active' as const,
@@ -759,16 +759,23 @@ export function AssetManagementModule({
             color: 'text-[#0077B6] dark:text-sky-400',
           },
           {
+            id: 'nonactive' as const,
+            label: 'Total Aset Nonaktif',
+            value: assets.filter((a) => a.status === 'Dihapuskan').length,
+            sub: 'Total aset non aktif',
+            color: 'text-rose-600 dark:text-rose-400',
+          },
+          {
             id: 'transfers' as const,
             label: 'Riwayat Mutasi Aset',
-            value: transfers.length,
+            value: transfers.filter((t) => (t.transferDate || '').startsWith(getTodayIso().slice(0, 7))).length,
             sub: 'Klik untuk melihat riwayat mutasi',
             color: 'text-emerald-600 dark:text-emerald-400',
           },
           {
             id: 'maintenance' as const,
             label: 'Riwayat Pemeliharaan Aset',
-            value: maintenance.length,
+            value: maintenance.filter((m) => (m.maintenanceDate || '').startsWith(getTodayIso().slice(0, 7))).length,
             sub: 'Klik untuk melihat riwayat pemeliharaan',
             color: 'text-amber-600 dark:text-amber-400',
           },
