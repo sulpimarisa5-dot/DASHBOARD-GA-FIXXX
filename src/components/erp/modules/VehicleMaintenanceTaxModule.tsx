@@ -1397,16 +1397,7 @@ export function VehicleMaintenanceModule({
           {!cleaningUnit && (
             <>
           {/* Header Monitoring Pembersihan Kendaraan (seperti Checklist Operasional GA) */}
-          <div className="glass-raised rounded-3xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <button
-                type="button"
-                onClick={() => setSubTab('servis')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-[#0D3B7A] dark:text-sky-300 shadow-sm hover:brightness-[1.03] cursor-pointer"
-              >
-                ← Back
-              </button>
-            </div>
+          <div className="glass-raised rounded-3xl p-4 h-fit">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="text-xl sm:text-2xl font-extrabold text-[#0D3B7A] dark:text-white tracking-tight">
@@ -1431,7 +1422,7 @@ export function VehicleMaintenanceModule({
           </div>
 
           {/* Highlight di atas */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 -mt-2 items-start">
             <button
               type="button"
               onClick={() => {
@@ -1439,7 +1430,7 @@ export function VehicleMaintenanceModule({
                 setShowUpcomingWash((v) => !v);
               }}
               title="Klik untuk melihat seluruh jadwal pencucian dalam 1 bulan"
-              className="glass-raised rounded-2xl p-4 text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
+              className="glass-raised rounded-2xl p-3 h-fit self-start text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
             >
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
@@ -1452,13 +1443,13 @@ export function VehicleMaintenanceModule({
                 Klik untuk seluruh jadwal 1 bulan
               </div>
             </button>
-            <div className="glass-raised rounded-2xl p-4">
+            <div className="glass-raised rounded-2xl p-3 h-fit self-start">
               <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
                 {washNonCompliantCount}
               </div>
             </div>
-            <div className="glass-raised rounded-2xl p-4">
+            <div className="glass-raised rounded-2xl p-3 h-fit self-start">
               <div className="text-xs text-slate-500 dark:text-slate-400">Selesai</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
                 {washDoneCount}
