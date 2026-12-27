@@ -1055,6 +1055,17 @@ export function loadLocalErpDb(): LocalErpDatabase {
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
     }
 
+    // Migrate v7: kosongkan semua isian data menu Aset Non Medis (27 Des 2026)
+    if (!merged.version || merged.version < 7) {
+      merged.assets = [];
+      merged.assetTransfers = [];
+      merged.assetMaintenance = [];
+      (merged as any).assetAudits = [];
+      merged.version = 7;
+      merged.updatedAt = new Date().toISOString();
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
