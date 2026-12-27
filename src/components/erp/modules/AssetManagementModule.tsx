@@ -366,7 +366,7 @@ export function AssetManagementModule({
     e.preventDefault();
     setError(null);
     if (![name, assetCode, brand, assetType, specification, supplier, purchaseValue, locationName, departmentName, locationNote, responsiblePerson, serialNumberNew].every((v) => v.trim()) || assetPhotos.length === 0) {
-      setError('Semua kolom Registrasi Aset Baru wajib terisi, termasuk Foto Aset.');
+      setError('Semua kolom Registrasi Aset wajib terisi, termasuk Foto Aset.');
       return;
     }
     try {
@@ -1211,7 +1211,7 @@ export function AssetManagementModule({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <form onSubmit={handleCreateAsset} className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Registrasi Aset Baru</h2>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Registrasi Aset</h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
