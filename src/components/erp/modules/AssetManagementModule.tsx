@@ -1415,7 +1415,7 @@ export function AssetManagementModule({
                         <input
                           type="text"
                           value={party[key]}
-                          onChange={(e) => setParty({ ...party, [key]: e.target.value })}
+                          onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); }}
                           placeholder={placeholder}
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                         />
@@ -1431,6 +1431,10 @@ export function AssetManagementModule({
               <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
                 B. Rincian Aset Non-Medis
               </h3>
+              <div className="grid grid-cols-[110px_1fr] items-center gap-2 mb-3 max-w-sm">
+                <label className="text-xs font-semibold">Tanggal</label>
+                <input type="date" value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(
                   [
@@ -1593,17 +1597,6 @@ export function AssetManagementModule({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-2">
                   <SignaturePad
-                    label="Yang Menyerahkan"
-                    value={senderSignature}
-                    onChange={setSenderSignature}
-                    height={96}
-                    nameValue={senderSignName}
-                    onNameChange={setSenderSignName}
-                    namePlaceholder="Nama yang menyerahkan"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <SignaturePad
                     label="Yang Menerima"
                     value={receiverSignature}
                     onChange={setReceiverSignature}
@@ -1611,6 +1604,17 @@ export function AssetManagementModule({
                     nameValue={receiverSignName}
                     onNameChange={setReceiverSignName}
                     namePlaceholder="Nama yang menerima"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <SignaturePad
+                    label="Yang Menyerahkan"
+                    value={senderSignature}
+                    onChange={setSenderSignature}
+                    height={96}
+                    nameValue={senderSignName}
+                    onNameChange={setSenderSignName}
+                    namePlaceholder="Nama yang menyerahkan"
                   />
                 </div>
                 <div className="space-y-2">
@@ -1624,15 +1628,6 @@ export function AssetManagementModule({
                     namePlaceholder="Nama GA/Atasan/Asset Management"
                   />
                 </div>
-              </div>
-              <div className="grid grid-cols-[110px_1fr] items-center gap-2 mt-3 max-w-sm">
-                <label className="text-xs font-semibold">Tanggal</label>
-                <input
-                  type="date"
-                  value={signDate}
-                  onChange={(e) => setSignDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
               </div>
             </div>
 
