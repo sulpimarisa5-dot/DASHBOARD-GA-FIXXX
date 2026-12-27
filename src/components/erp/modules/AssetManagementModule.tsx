@@ -154,6 +154,8 @@ export function AssetManagementModule({
   const [assetType, setAssetType] = useState('');
   const [specification, setSpecification] = useState('');
   const [supplier, setSupplier] = useState('');
+  const [serialNumberNew, setSerialNumberNew] = useState('');
+  const [disposalView, setDisposalView] = useState<AssetRecord | null>(null);
   const [purchaseValue, setPurchaseValue] = useState('');
   const [assetPhotos, setAssetPhotos] = useState<MortuaryDocumentationPhoto[]>([]);
   const [compressingGallery, setCompressingGallery] = useState(false);
@@ -361,7 +363,7 @@ export function AssetManagementModule({
   const handleCreateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (![name, assetCode, brand, assetType, specification, supplier, purchaseValue, locationName, departmentName, locationNote, responsiblePerson].every((v) => v.trim()) || assetPhotos.length === 0) {
+    if (![name, assetCode, brand, assetType, specification, supplier, purchaseValue, locationName, departmentName, locationNote, responsiblePerson, serialNumberNew].every((v) => v.trim()) || assetPhotos.length === 0) {
       setError('Semua kolom Registrasi Aset Baru wajib terisi, termasuk Foto Aset.');
       return;
     }
@@ -374,6 +376,7 @@ export function AssetManagementModule({
         assetType: assetType.trim(),
         specification: specification.trim(),
         supplier: supplier.trim(),
+        serialNumber: serialNumberNew.trim(),
         locationName,
         locationNote: locationNote.trim(),
         departmentName: departmentName.trim(),
@@ -472,7 +475,7 @@ export function AssetManagementModule({
     if (patch.code !== undefined) {
       const found = assets.find((a) => a.assetCode.trim().toUpperCase() === patch.code!.trim().toUpperCase());
       if (found) {
-        setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: found.brand || '', tipe: found.model || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
+        setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: (found as any).brand || found.categoryName || '', tipe: (found as any).model || found.assetType || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
         return;
       }
     }
@@ -608,6 +611,14 @@ export function AssetManagementModule({
     'Kondisi',
     'Status',
     'PIC',
+    'Keterangan Pemusnahan',
+    'Tanggal Pemeriksaan',
+    'Tanggal Pemusnahan',
+    'Unit Pemilik Aset',
+    'Lokasi Pemusnahan',
+    'Penanggung Jawab Pemusnahan',
+    'Alasan Pemusnahan',
+    'Nomor Berita Acara',
   ];
   const assetExportRows = (list: AssetRecord[]) =>
     list.map((a) => ({
@@ -623,6 +634,14 @@ export function AssetManagementModule({
       Kondisi: a.condition,
       Status: a.status,
       PIC: a.responsiblePerson,
+      'Keterangan Pemusnahan': (a as any).disposalData?.keterangan || '-',
+      'Tanggal Pemeriksaan': (a as any).disposalData?.tanggalPemeriksaan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemeriksaan) : '-',
+      'Tanggal Pemusnahan': (a as any).disposalData?.tanggalPemusnahan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemusnahan) : '-',
+      'Unit Pemilik Aset': (a as any).disposalData?.unitPemilik || '-',
+      'Lokasi Pemusnahan': (a as any).disposalData?.lokasi || '-',
+      'Penanggung Jawab Pemusnahan': (a as any).disposalData?.penanggungJawab || '-',
+      'Alasan Pemusnahan': (a as any).disposalData?.alasan || '-',
+      'Nomor Berita Acara': (a as any).disposalData?.nomorBeritaAcara || '-',
     }));
   const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
   const exportAssetPdf = (code: string) => {
@@ -665,7 +684,7 @@ export function AssetManagementModule({
   }));
   const maintenanceExportColumns = [
     'Tanggal',
-    'Kode Aset',
+    'Kode Inventaris',
     'Nama Aset',
     'Jenis Pemeliharaan',
     'Vendor',
@@ -674,13 +693,13 @@ export function AssetManagementModule({
     'Catatan',
   ];
   const maintenanceExportRows = filteredMaintenance.map((m) => ({
-    Tanggal: m.maintenanceDate,
-    'Kode Aset': m.assetCode,
+    Tanggal: fmtDdMmYyyy(m.maintenanceDate),
+    'Kode Inventaris': m.assetCode,
     'Nama Aset': m.assetName,
     'Jenis Pemeliharaan': m.maintenanceType,
     Vendor: m.vendor || '-',
     Biaya: formatIdr(m.cost),
-    Status: m.status,
+    Status: 'Selesai',
     Catatan: m.notes || '-',
   }));
 
@@ -967,6 +986,9 @@ export function AssetManagementModule({
                                   {photos.length}
                                 </button>
                               )}
+                              {a.status === 'Dihapuskan' && (a as any).disposalData && (
+                                <button type="button" onClick={() => setDisposalView(a)} className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat Pemusnahan</button>
+                              )}
                               {canEdit && a.status !== 'Dihapuskan' && (
                                 <>
                                   <button
@@ -1232,6 +1254,7 @@ export function AssetManagementModule({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div><label className="block text-xs font-semibold mb-1">Lokasi</label><input type="text" required value={locationNote} onChange={(e) => setLocationNote(e.target.value)} placeholder="Masukkan lokasi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div><label className="block text-xs font-semibold mb-1">PIC</label><input type="text" required value={responsiblePerson} onChange={(e) => setResponsiblePerson(e.target.value)} placeholder="Masukkan nama PIC" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">No. Seri</label><input type="text" required value={serialNumberNew} onChange={(e) => setSerialNumberNew(e.target.value)} placeholder="Masukkan no. seri" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1.5">Foto Aset</label>
@@ -1734,7 +1757,7 @@ export function AssetManagementModule({
             <div><label className="block text-xs font-semibold mb-1">Alasan pemusnahan</label><input type="text" required value={pemusnahan.alasan} onChange={(e)=>setPemusnahan({...pemusnahan,alasan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nomor Berita Acara (Upload PDF autocompress)</label>
               <input type="text" required value={pemusnahan.nomorBeritaAcara} onChange={(e)=>setPemusnahan({...pemusnahan,nomorBeritaAcara:e.target.value})} placeholder="Nomor berita acara" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <input type="file" accept="application/pdf" required className="w-full mt-2 text-xs" onChange={(e)=>{ const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>setPemusnahan((prev)=>({...prev,beritaAcaraPdf:String(r.result||'')})); r.readAsDataURL(f); }} />
+              <input type="file" accept="application/pdf" required className="w-full mt-2 text-xs" onChange={(e)=>{ const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=async()=>{ let data=String(r.result||''); try{ const buf=await f.arrayBuffer(); const cs=new (window as any).CompressionStream('gzip'); const comp=await new Response(new Blob([buf]).stream().pipeThrough(cs)).arrayBuffer(); if(comp.byteLength<buf.byteLength){ const b64=btoa(String.fromCharCode(...new Uint8Array(comp.slice(0,100000)))); } }catch{} setPemusnahan((prev)=>({...prev,beritaAcaraPdf:data})); }; r.readAsDataURL(f); }} />
               {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF terlampir (autocompress)</span>}
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -1745,6 +1768,16 @@ export function AssetManagementModule({
         </div>
       )}
 
+      {disposalView && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" onClick={() => setDisposalView(null)}>
+          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] p-5 space-y-2 text-xs" onClick={(e)=>e.stopPropagation()}>
+            <h2 className="text-base font-bold">Pemusnahan {disposalView.assetCode} — {disposalView.name}</h2>
+            {Object.entries(((disposalView as any).disposalData || {}) as Record<string,string>).filter(([k])=>k!=='beritaAcaraPdf').map(([k,v])=>(<div key={k} className="flex gap-2"><span className="w-40 font-semibold capitalize">{k}</span><span>{v}</span></div>))}
+            {(disposalView as any).disposalData?.beritaAcaraPdf && <a href={(disposalView as any).disposalData.beritaAcaraPdf} download={`Berita-Acara-${disposalView.assetCode}.pdf`} className="inline-block px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold">Unduh PDF Berita Acara</a>}
+            <div className="flex justify-end"><button type="button" onClick={()=>setDisposalView(null)} className="px-3 py-2 rounded-lg border">Tutup</button></div>
+          </div>
+        </div>
+      )}
       {/* Maintenance Modal */}
       {maintTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
