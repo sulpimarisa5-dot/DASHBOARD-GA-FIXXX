@@ -1406,27 +1406,6 @@ export function VehicleMaintenanceModule({
               >
                 ← Back
               </button>
-              <span className="text-slate-500 dark:text-slate-400 font-medium inline-flex flex-wrap items-center">
-                <button
-                  type="button"
-                  onClick={() => setSubTab('servis')}
-                  className="hover:text-[#0D3B7A] dark:hover:text-sky-300 hover:underline cursor-pointer"
-                >
-                  GA Operations
-                </button>
-                <span className="mx-1">›</span>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('servis')}
-                  className="hover:text-[#0D3B7A] dark:hover:text-sky-300 hover:underline cursor-pointer"
-                >
-                  Perawatan Kendaraan
-                </button>
-                <span className="mx-1">›</span>
-                <span className="font-bold text-[#0D3B7A] dark:text-sky-300">
-                  Pembersihan Kendaraan
-                </span>
-              </span>
             </div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-3">
