@@ -93,6 +93,7 @@ function formatExpirationDisplay(value: string): string {
 interface CardsModuleProps {
   kind: 'parking' | 'access';
   section?: 'registrasi' | 'realisasi' | 'audit';
+  variant?: 'akses' | 'visitor';
   token: string;
   roleCode: ErpRoleCode;
   permissions: RolePermissionEntry[];
@@ -105,6 +106,7 @@ interface CardsModuleProps {
 export function CardsModule({
   kind,
   section = 'registrasi',
+  variant = 'akses',
   token,
   roleCode,
   permissions,
@@ -129,6 +131,7 @@ export function CardsModule({
   useEffect(() => { setShowHistory(section === 'audit'); }, [section]);
   const [createOpen, setCreateOpen] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
+  const [sigView, setSigView] = useState<Record<string, string> | null>(null);
   const [registrasiMode, setRegistrasiMode] = useState<'penambahan' | 'kehilangan'>('penambahan');
   const [jenisKendaraan, setJenisKendaraan] = useState('');
   const [tanggalSerahTerima, setTanggalSerahTerima] = useState('');
@@ -220,7 +223,7 @@ export function CardsModule({
     if (!departmentId && departments[0]) setDepartmentId(departments[0].id);
   }, [departments, departmentId]);
 
-  const rows = kind === 'parking' ? parkingCards : accessCards;
+  const rows = kind === 'parking' ? parkingCards : accessCards.filter((c) => variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]'));
 
   const filtered = useMemo(() => {
     return rows.filter((c) => {
@@ -308,7 +311,7 @@ export function CardsModule({
         });
       } else {
         const sigsA = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
-        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, namaSerah, ttdSerah, namaTerima, ttdTerima }, ...sigsA]);
+        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, variant, namaSerah, ttdSerah, namaTerima, ttdTerima }, ...sigsA]);
         await erpApi.createAccessCard(token, {
           cardNumber,
           holderName: namaTerima || holderName,
@@ -317,7 +320,7 @@ export function CardsModule({
           accessLevel,
           accessLocation: unitName,
           expirationDate,
-          notes: [registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan', `Unit: ${unitName}`, ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []), `Pihak Serah: ${namaSerah}`, `Penerima: ${namaTerima}`].join(' | '),
+          notes: [variant === 'visitor' ? '[Kartu Visitor]' : '[Kartu Akses]', registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan', `Unit: ${unitName}`, ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []), `Pihak Serah: ${namaSerah}`, `Penerima: ${namaTerima}`].join(' | '),
         });
       }
       setCreateOpen(false);
@@ -444,7 +447,7 @@ export function CardsModule({
                 : section === 'audit'
                   ? kind === 'parking'
                     ? 'Audit Kartu Parkir'
-                    : 'Audit Kartu Akses'
+                    : variant === 'visitor' ? 'Audit Kartu Visitor' : 'Audit Kartu Akses'
                   : kind === 'parking'
                     ? 'Registrasi Kartu Parkir'
                     : 'Registrasi Kartu Akses'}
@@ -495,7 +498,7 @@ export function CardsModule({
       {choiceOpen && kind === 'access' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setChoiceOpen(false)}>
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-sm font-bold">Registrasi Kartu Akses</h2>
+            <h2 className="text-sm font-bold">{variant === 'visitor' ? 'Registrasi Kartu Visitor' : 'Registrasi Kartu Akses'}</h2>
             <button type="button" onClick={() => { setChoiceOpen(false); setRegistrasiMode('penambahan'); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl bg-blue-600 text-white text-xs font-bold">Penambahan</button>
             <button type="button" onClick={() => { setChoiceOpen(false); setRegistrasiMode('kehilangan'); openCreateModal(); }} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Kehilangan</button>
             <button type="button" onClick={() => setChoiceOpen(false)} className="w-full px-4 py-2 rounded-xl text-xs font-semibold">Batal</button>
@@ -535,7 +538,7 @@ export function CardsModule({
           </button>
         </div>
       )}
-      {choiceOpen && (
+      {choiceOpen && kind === 'parking' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setChoiceOpen(false)}>
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-sm font-bold">Registrasi Kartu</h2>
@@ -695,6 +698,7 @@ export function CardsModule({
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
+                        <button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>
                         {canEdit && (
                           <button
                             type="button"
@@ -745,12 +749,26 @@ export function CardsModule({
         </div>
       )}
 
+      {sigView && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setSigView(null)}>
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-sm font-bold">Tanda Tangan Digital — {sigView.cardNumber}</h2>
+            {sigView.ttdSerah || sigView.ttdTerima ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div><div className="text-xs font-semibold mb-1">Pihak Serah: {sigView.namaSerah || '-'}</div>{sigView.ttdSerah && <img src={sigView.ttdSerah} alt="TTD Pihak Serah" className="w-full border rounded-lg bg-white" />}</div>
+                <div><div className="text-xs font-semibold mb-1">Penerima: {sigView.namaTerima || '-'}</div>{sigView.ttdTerima && <img src={sigView.ttdTerima} alt="TTD Penerima" className="w-full border rounded-lg bg-white" />}</div>
+              </div>
+            ) : <p className="text-xs text-slate-500">Belum ada tanda tangan tersimpan untuk kartu ini.</p>}
+            <button type="button" onClick={() => setSigView(null)} className="w-full px-4 py-2 rounded-xl border text-xs font-semibold">Tutup</button>
+          </div>
+        </div>
+      )}
       {/* Create Card Modal */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
           <form onSubmit={handleCreate} className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              {kind === 'parking' ? 'Registrasi Kartu Baru Parkir' : 'Registrasi Kartu Akses'}
+              {kind === 'parking' ? 'Registrasi Kartu Baru Parkir' : variant === 'visitor' ? 'Registrasi Kartu Visitor' : 'Registrasi Kartu Akses'}
             </h2>
             {kind === 'parking' ? (
               <>

@@ -637,7 +637,7 @@ export function DivisionOperationsModule({
       {menuId === 'div-security-patrol' ? (
         <div />
       ) : menuId === 'div-security-visitor' ? (
-        <CardsModule kind="access" section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />
+        <CardsModule kind="access" variant={visitorCardTab} section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />
       ) : menuId === 'div-hygiene-kulkas' ||
       menuId === 'div-hygiene-sputum' ||
       menuId === 'div-hygiene-dispenser' ? (
