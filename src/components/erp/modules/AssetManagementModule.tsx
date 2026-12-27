@@ -124,6 +124,7 @@ export function AssetManagementModule({
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [wrenchChoiceTarget, setWrenchChoiceTarget] = useState<AssetRecord | null>(null);
   const [pemusnahanTarget, setPemusnahanTarget] = useState<AssetRecord | null>(null);
+  const [pemusnahan, setPemusnahan] = useState({ keterangan:'', tanggalPemeriksaan:'', tanggalPemusnahan:'', unitPemilik:'', lokasi:'', penanggungJawab:'', nomorBeritaAcara:'', alasan:'', beritaAcaraPdf:'' });
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
@@ -1685,16 +1686,23 @@ export function AssetManagementModule({
         </div>
       )}
 
-      {/* Form Pemusnahan (isian dikosongkan dulu) */}
+      {/* Form Pemusnahan */}
       {pemusnahanTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <form
-            onSubmit={(e) => { e.preventDefault(); setPemusnahanTarget(null); }}
-            className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3"
-          >
+          <form onSubmit={async (e) => { e.preventDefault(); await erpApi.updateAsset(token, pemusnahanTarget.id, { status: 'Dihapuskan', disposalData: pemusnahan }); setPemusnahanTarget(null); await load(); }} className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3 max-h-[90vh] overflow-y-auto">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemusnahan {pemusnahanTarget.assetCode}</h2>
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-              Format isian pemusnahan belum ditentukan.
+            <h3 className="text-xs font-bold">A. IDENTITAS PEMUSNAHAN</h3>
+            <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={pemusnahan.keterangan} onChange={(e)=>setPemusnahan({...pemusnahan,keterangan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Tanggal pemeriksaan</label><input type="date" required value={pemusnahan.tanggalPemeriksaan} onChange={(e)=>setPemusnahan({...pemusnahan,tanggalPemeriksaan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Tanggal pemusnahan</label><input type="date" required value={pemusnahan.tanggalPemusnahan} onChange={(e)=>setPemusnahan({...pemusnahan,tanggalPemusnahan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Unit pemilik aset</label><input type="text" required value={pemusnahan.unitPemilik} onChange={(e)=>setPemusnahan({...pemusnahan,unitPemilik:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Lokasi aset</label><input type="text" required value={pemusnahan.lokasi} onChange={(e)=>setPemusnahan({...pemusnahan,lokasi:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Penanggung jawab</label><input type="text" required value={pemusnahan.penanggungJawab} onChange={(e)=>setPemusnahan({...pemusnahan,penanggungJawab:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Alasan pemusnahan</label><input type="text" required value={pemusnahan.alasan} onChange={(e)=>setPemusnahan({...pemusnahan,alasan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Nomor Berita Acara (Upload PDF autocompress)</label>
+              <input type="text" required value={pemusnahan.nomorBeritaAcara} onChange={(e)=>setPemusnahan({...pemusnahan,nomorBeritaAcara:e.target.value})} placeholder="Nomor berita acara" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input type="file" accept="application/pdf" required className="w-full mt-2 text-xs" onChange={(e)=>{ const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>setPemusnahan((prev)=>({...prev,beritaAcaraPdf:String(r.result||'')})); r.readAsDataURL(f); }} />
+              {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF terlampir (autocompress)</span>}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setPemusnahanTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
