@@ -11,7 +11,7 @@ import type {
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
 import { hasModulePermission } from '../../../utils/erpLogic';
-import { exportRowsToExcel } from '../../../utils/exportUtils';
+import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { SignaturePad } from '../SignaturePad';
 
@@ -127,7 +127,9 @@ export function CardsModule({
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [auditMonth, setAuditMonth] = useState(() => new Date().toISOString().slice(0,7));
+  const [auditMonth, setAuditMonth] = useState('');
+  const [auditHistoryMonth, setAuditHistoryMonth] = useState('');
+  const [auditHistoryOpen, setAuditHistoryOpen] = useState(false);
   const [auditDates, setAuditDates] = useState<string[]>(['','','','','']);
   const [auditChoice, setAuditChoice] = useState<'fisik'|'pasien'>('fisik');
   const [accessAudits, setAccessAudits] = useState<Array<Record<string,string>>>(() => loadLocalCollection<Record<string,string>>('accessCardAudits'));
@@ -443,7 +445,7 @@ export function CardsModule({
           kind === 'parking' && section === 'realisasi' ? 'justify-end' : kind === 'access' && section === 'registrasi' ? 'justify-start' : 'justify-between'
         }`}
       >
-        {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && (
+        {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && !(kind === 'access' && section === 'audit') && (
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               {section === 'realisasi'
@@ -466,7 +468,7 @@ export function CardsModule({
           </div>
         )}
         <div className="flex items-center gap-2">
-          {section !== 'realisasi' && !(kind === 'parking' && section === 'registrasi') && !(kind === 'access' && section === 'registrasi') && (
+          {section !== 'realisasi' && !(kind === 'parking' && section === 'registrasi') && !(kind === 'access' && (section === 'registrasi' || section === 'audit')) && (
             <button
               type="button"
               onClick={() => setShowHistory((s) => !s)}
@@ -476,7 +478,7 @@ export function CardsModule({
               {showHistory ? 'Lihat Daftar Kartu' : `Riwayat (${history.length})`}
             </button>
           )}
-          {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && !(kind === 'access' && section === 'registrasi') && (
+          {!(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && !(kind === 'access' && (section === 'registrasi' || section === 'audit')) && (
           <button
             type="button"
             onClick={handleExport}
@@ -486,7 +488,7 @@ export function CardsModule({
             Export Excel
           </button>
           )}
-          {canCreate && !(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && (
+          {canCreate && !(kind === 'parking' && (section === 'realisasi' || section === 'registrasi')) && !(kind === 'access' && section === 'audit') && (
             <button
               type="button"
               onClick={() => kind === 'access' ? setChoiceOpen(true) : openCreateModal()}
@@ -733,14 +735,24 @@ export function CardsModule({
           <div className="flex gap-2">
             <button type="button" onClick={() => setAuditChoice('fisik')} className={`px-4 py-2 rounded-full text-xs font-bold ${auditChoice==='fisik'?'bg-blue-600 text-white':'border border-slate-200 dark:border-slate-700'}`}>Fisik Kartu</button>
             <button type="button" onClick={() => setAuditChoice('pasien')} className={`px-4 py-2 rounded-full text-xs font-bold ${auditChoice==='pasien'?'bg-blue-600 text-white':'border border-slate-200 dark:border-slate-700'}`}>Ada di Pasien</button>
+            <button type="button" onClick={() => { const rooms='5001 5002 5003 5005 5006 5007 5008 5009 5010 5011-1 5011-2 5011-3 5011-5 5011-6 5012-1 5012-2 5012-3 5012-5 5012-6 5015 5016 5017 5018 5019 5020 5021 7001 7002 7003 7005 7006-1 7006-2 7007 7008-1 7008-2 7009-1 7009-2 7009-3 7010-1 7010-2 7010-3 7011-1 7011-2 7011-3 7011-5 7011-6 7012-1 7012-2 7015-1 7015-2 7015-3 7015-5 7015-6 7016-1 7016-2 7016-3 7016-5 7016-6 7017 8001 8002 8003 8004 8005 8006 8007 8008 8009 8010 8011-1 8011-2 8012-1 8012-2 8015-1 8015-2 8016-1 8016-2 8017-1 8017-2 8017-3 8018-1 8018-2 8019'.split(' '); const cols=['No.','Nama Kartu',...auditDates.map((d,i)=>`Tgl. ${d||i+1}`)]; const rows=rooms.map((room,idx)=>{ const row: Record<string,string>={'No.':String(idx+1),'Nama Kartu':room}; auditDates.forEach((d,i)=>{ row[`Tgl. ${d||i+1}`]=accessAudits.find((x)=>x.key===`${auditChoice}-${auditMonth}-${d||i+1}-${room}-${i+1}`)?.value||''; }); return row; }); exportRowsToPdf(`Audit-Kartu-Akses-${auditChoice}-${auditMonth||'bulan'}`, `KARTU AKSES — ${auditChoice==='fisik'?'Fisik Kartu':'Ada di Pasien'} — BULAN: ${auditMonth}`, cols, rows, { generatedBy: userName }); }} className="px-4 py-2 rounded-full text-xs font-bold border border-slate-200 dark:border-slate-700">Export PDF</button>
+            <button type="button" onClick={() => setAuditHistoryOpen((v)=>!v)} className="px-4 py-2 rounded-full text-xs font-bold border border-slate-200 dark:border-slate-700">Riwayat Daftar Kartu</button>
           </div>
+          {auditHistoryOpen && (
+            <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2"><label className="text-xs font-semibold">Filter Bulan-Tahun</label><input type="text" value={auditHistoryMonth} onChange={(e)=>setAuditHistoryMonth(e.target.value)} placeholder="Ketik bulan-tahun, contoh 12-2026" className="border rounded-lg px-3 py-2 text-xs" /></div>
+              <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th className="px-3 py-2 border">Pilihan</th><th className="px-3 py-2 border">Bulan-Tahun</th><th className="px-3 py-2 border">Nama Kartu / Paraf</th><th className="px-3 py-2 border">Tgl.</th><th className="px-3 py-2 border">Isian</th></tr></thead><tbody>
+                {accessAudits.filter((x)=>!auditHistoryMonth || x.key.includes(`-${auditHistoryMonth}-`)).map((x)=>{ const parts=x.key.split('-'); return (<tr key={x.key}><td className="px-3 py-2 border">{parts[0]==='fisik'?'Fisik Kartu':'Ada di Pasien'}</td><td className="px-3 py-2 border">{auditHistoryMonth || parts.slice(1,-2).join('-')}</td><td className="px-3 py-2 border">{parts[parts.length-2]}</td><td className="px-3 py-2 border">{parts[parts.length-1]}</td><td className="px-3 py-2 border">{x.value}</td></tr>); })}
+              </tbody></table></div>
+            </div>
+          )}
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
             <table className="w-full text-center text-xs">
               <thead><tr><th colSpan={7} className="px-4 py-2 font-bold bg-orange-100 dark:bg-orange-900/40">KARTU AKSES — {auditChoice==='fisik'?'Fisik Kartu':'Ada di Pasien'}</th></tr>
-              <tr className="bg-orange-50 dark:bg-orange-900/20"><th className="px-2 py-2 border">No.</th><th className="px-2 py-2 border">Nama Kartu</th><th colSpan={5} className="px-2 py-2 border">BULAN : <input type="month" value={auditMonth} onChange={(e)=>setAuditMonth(e.target.value)} className="border rounded px-1 py-0.5 text-xs" /></th></tr>
-              <tr className="bg-orange-50 dark:bg-orange-900/20"><th className="border"></th><th className="border"></th>{[1,2,3,4,5].map((n)=><th key={n} className="px-2 py-2 border text-left">Tgl. <input type="date" value={auditDates[n-1]} onChange={(e)=>setAuditDates(auditDates.map((d,i)=>i===n-1?e.target.value:d))} className="border rounded px-1 py-0.5 text-[10px] w-[118px]" /></th>)}</tr></thead>
+              <tr className="bg-orange-50 dark:bg-orange-900/20"><th className="px-2 py-2 border">No.</th><th className="px-2 py-2 border">Nama Kartu</th><th colSpan={5} className="px-2 py-2 border">BULAN : <input type="text" value={auditMonth} onChange={(e)=>setAuditMonth(e.target.value)} placeholder="Ketik bulan-tahun, contoh 12-2026" className="border rounded px-1 py-0.5 text-xs w-56" /></th></tr>
+              <tr className="bg-orange-50 dark:bg-orange-900/20"><th className="border"></th><th className="border"></th>{[1,2,3,4,5].map((n)=><th key={n} className="px-2 py-2 border text-left">Tgl. <input type="text" inputMode="numeric" value={auditDates[n-1]} onChange={(e)=>setAuditDates(auditDates.map((d,i)=>i===n-1?e.target.value.replace(/\D/g,''):d))} placeholder="Angka" className="border rounded px-1 py-0.5 text-[10px] w-16" /></th>)}</tr></thead>
               <tbody>
-                {'5001 5002 5003 5005 5006 5007 5008 5009 5010 5011-1 5011-2 5011-3 5011-5 5011-6 5012-1 5012-2 5012-3 5012-5 5012-6 5015 5016 5017 5018 5019 5020 5021 7001 7002 7003 7005 7006-1 7006-2 7007 7008-1 7008-2 7009-1 7009-2 7009-3 7010-1 7010-2 7010-3 7011-1 7011-2 7011-3 7011-5 7011-6 7012-1 7012-2 7015-1 7015-2 7015-3 7015-5 7015-6 7016-1 7016-2 7016-3 7016-5 7016-6 7017 8001 8002 8003 8004 8005 8006 8007 8008 8009 8010 8011-1 8011-2 8012-1 8012-2 8015-1 8015-2 8016-1 8016-2 8017-1 8017-2 8017-3 8018-1 8018-2 8019'.split(' ').map((room, idx) => (<tr key={room}><td className="px-2 py-1 border">{idx+1}</td><td className={`px-2 py-1 border font-semibold ${room.startsWith('5')?'bg-slate-200 dark:bg-slate-700':room.startsWith('7')?'bg-sky-200 dark:bg-sky-800':'bg-red-300 dark:bg-red-800'}`}>{room}</td>{[1,2,3,4,5].map((n)=>{ const key=`${auditChoice}-${auditMonth}-${auditDates[n-1]||n}-${room}-${n}`; const val=accessAudits.find((x)=>x.key===key)?.value||''; return (<td key={n} className="border p-0"><button type="button" onClick={()=>{ const next=[...accessAudits.filter((x)=>x.key!==key), ...(val?[]:[{key,value:'✓'}])]; setAccessAudits(next); saveLocalCollection('accessCardAudits',next); }} className="w-full h-6 text-emerald-600 font-bold">{val}</button></td>); })}</tr>))}
+                {'5001 5002 5003 5005 5006 5007 5008 5009 5010 5011-1 5011-2 5011-3 5011-5 5011-6 5012-1 5012-2 5012-3 5012-5 5012-6 5015 5016 5017 5018 5019 5020 5021 7001 7002 7003 7005 7006-1 7006-2 7007 7008-1 7008-2 7009-1 7009-2 7009-3 7010-1 7010-2 7010-3 7011-1 7011-2 7011-3 7011-5 7011-6 7012-1 7012-2 7015-1 7015-2 7015-3 7015-5 7015-6 7016-1 7016-2 7016-3 7016-5 7016-6 7017 8001 8002 8003 8004 8005 8006 8007 8008 8009 8010 8011-1 8011-2 8012-1 8012-2 8015-1 8015-2 8016-1 8016-2 8017-1 8017-2 8017-3 8018-1 8018-2 8019'.split(' ').map((room, idx) => (<tr key={room}><td className="px-2 py-1 border">{idx+1}</td><td className={`px-2 py-1 border font-semibold ${room.startsWith('5')?'bg-slate-200 dark:bg-slate-700':room.startsWith('7')?'bg-sky-200 dark:bg-sky-800':'bg-red-300 dark:bg-red-800'}`}>{room}</td>{[1,2,3,4,5].map((n)=>{ const key=`${auditChoice}-${auditMonth}-${auditDates[n-1]||n}-${room}-${n}`; const val=accessAudits.find((x)=>x.key===key)?.value||''; return (<td key={n} className="border p-0"><input type="text" inputMode="numeric" value={val==='✓'?'':val} onChange={(e)=>{ const v=e.target.value.replace(/\D/g,''); const next=[...accessAudits.filter((x)=>x.key!==key), ...(v?[{key,value:v}]:[])]; setAccessAudits(next); saveLocalCollection('accessCardAudits',next); }} className="w-full h-6 px-1 text-center text-xs bg-transparent" /></td>); })}</tr>))}
                 {['PARAF HK','PARAF REGIS','PARAF KASIR','PARAF KANIT. GA','PARAF KANIT. REGIS','PARAF KANIT. KASIR'].map((label)=>(<tr key={label}><td colSpan={2} className="px-2 py-1 border font-bold bg-sky-50 dark:bg-sky-900/30">{label}</td>{[1,2,3,4,5].map((n)=>{ const key=`${auditChoice}-${auditMonth}-paraf-${label}-${n}`; const val=accessAudits.find((x)=>x.key===key)?.value||''; return (<td key={n} className="border p-0"><input type="text" value={val} placeholder="Paraf" onChange={(e)=>{ const next=[...accessAudits.filter((x)=>x.key!==key),{key,value:e.target.value}]; setAccessAudits(next); saveLocalCollection('accessCardAudits',next); }} className="w-full h-6 px-1 text-center text-xs bg-transparent" /></td>); })}</tr>))}
               </tbody>
             </table>
