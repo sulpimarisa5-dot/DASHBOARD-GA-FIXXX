@@ -612,7 +612,7 @@ export function DivisionOperationsModule({
       </div>
 
       {menuId === 'div-security-visitor' && (
-        <div className="space-y-3">
+        <div className="flex flex-col items-start gap-3">
           <div className="inline-flex flex-wrap gap-1.5 glass-sunken p-1.5 rounded-full">
             <button type="button" onClick={() => setVisitorCardTab('akses')} className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer ${visitorCardTab === 'akses' ? 'glass-pill-active text-white' : 'text-slate-700 dark:text-slate-200'}`}>Kartu Akses</button>
             <button type="button" onClick={() => setVisitorCardTab('visitor')} className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer ${visitorCardTab === 'visitor' ? 'glass-pill-active text-white' : 'text-slate-700 dark:text-slate-200'}`}>Kartu Visitor</button>
