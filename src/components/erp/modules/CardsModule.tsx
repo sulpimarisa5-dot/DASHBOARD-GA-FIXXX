@@ -821,7 +821,7 @@ export function CardsModule({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Unit</label>
-                    <input type="text" required value={unitName} onChange={(e) => setUnitName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                    <select required value={unitName} onChange={(e) => setUnitName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih Unit --</option><option value="IPD 5">IPD 5</option><option value="IPD 7">IPD 7</option><option value="IPD 8">IPD 8</option></select>
                   </div>
                 </div>
                 {registrasiMode === 'kehilangan' && (
