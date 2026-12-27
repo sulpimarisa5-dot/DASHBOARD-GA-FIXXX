@@ -61,15 +61,7 @@ interface HygieneModuleProps {
 const HYGIENE_TABS: Array<{ id: ErpMenuId; label: string; categoryKey?: HygieneCategoryKey }> = [
   { id: 'div-hygiene-kendaraan', label: 'Kebersihan Kendaraan Operasional' },
   { id: 'div-hygiene-periodik', label: 'Kebersihan Periodik', categoryKey: 'kebersihan-periodik' },
-  { id: 'div-hygiene-coating', label: 'Coating & Kristal Periodik', categoryKey: 'coating-kristal' },
   { id: 'div-hygiene-logistik', label: 'Laporan Logistik' },
-  { id: 'div-hygiene-sabun', label: 'Sabun & Sanitizer', categoryKey: 'sabun-sanitizer' },
-  { id: 'div-hygiene-tisu', label: 'Tisu', categoryKey: 'tisu' },
-  { id: 'div-hygiene-probin', label: 'Pro bin', categoryKey: 'pro-bin' },
-  { id: 'div-hygiene-promat', label: 'Pro Mat', categoryKey: 'pro-mat' },
-  { id: 'div-hygiene-b3', label: 'Limbah B3 & Medis' },
-  { id: 'div-hygiene-pest', label: 'Pest Control & Uji Lab' },
-  { id: 'div-hygiene-audit', label: 'Audit Hygiene RS' },
 ];
 
 const DISPENSER_MENUS = new Set<ErpMenuId>([
