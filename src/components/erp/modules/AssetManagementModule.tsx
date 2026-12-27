@@ -1378,8 +1378,8 @@ export function AssetManagementModule({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(
                   [
-                    ['name', 'Nama Aset', 'Masukkan nama aset'],
                     ['code', 'Kode Inventaris', 'Masukkan kode inventaris'],
+                    ['name', 'Nama Aset', 'Masukkan nama aset'],
                     ['merk', 'Merk', 'Masukkan merk aset'],
                     ['tipe', 'Tipe', 'Masukkan tipe aset'],
                     ['serialNumber', 'No. Seri', 'Masukkan no. seri aset'],
