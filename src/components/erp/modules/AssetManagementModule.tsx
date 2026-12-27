@@ -619,6 +619,21 @@ export function AssetManagementModule({
       Status: a.status,
       PIC: a.responsiblePerson,
     }));
+  const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
+  const exportAssetPdf = (code: string) => {
+    const a = assets.find((x) => x.assetCode === code);
+    const cols = ['Nama Aset','Kode Aset','Merk','Tipe','Spesifikasi','Harga Beli','Supplier','Jenis Aset','Kondisi','Harga Beli','Lantai','Unit Ruang','Lokasi','PIC','Riwayat Perpindahan','Riwayat Pemeliharaan'];
+    const row: Record<string,string> = a ? {
+      'Nama Aset': a.name, 'Kode Aset': a.assetCode, Merk: a.categoryName||'-', Tipe: a.assetType||'-',
+      Spesifikasi: a.specification||'-', 'Harga Beli': a.purchaseValue?formatIdr(a.purchaseValue):'-',
+      Supplier: a.supplier||'-', 'Jenis Aset': (a.description||'').replace('Jenis Aset: ','').split(' | ')[0]||'-',
+      Kondisi: a.condition, Lantai: a.locationName, 'Unit Ruang': a.departmentName||'-',
+      Lokasi: a.locationNote||'-', PIC: a.responsiblePerson||'-',
+      'Riwayat Perpindahan': transfers.filter((t)=>t.assetCode===code).map((t)=>`${fmtDdMmYyyy(t.transferDate)}: ${t.fromLocation}/${t.fromDepartment} -> ${t.toLocation}/${t.toDepartment}`).join('; ')||'-',
+      'Riwayat Pemeliharaan': maintenance.filter((m)=>m.assetCode===code).map((m)=>`${fmtDdMmYyyy(m.maintenanceDate)}: ${m.maintenanceType} (${m.vendor||'-'}) ${formatIdr(m.cost)} Selesai`).join('; ')||'-',
+    } : { 'Nama Aset': code, 'Kode Aset': code };
+    exportRowsToPdf(`Aset-${code}`, `Data Aset ${code}`, cols, [row], { generatedBy: userName });
+  };
   const transferExportColumns = [
     'Kode Inventaris',
     'Tanggal',
@@ -1080,14 +1095,15 @@ export function AssetManagementModule({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="px-4 py-3 font-semibold">Kode</th>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
-                <th className="px-4 py-3 font-semibold">Aset</th>
+                <th className="px-4 py-3 font-semibold">Kode Inventaris</th>
+                <th className="px-4 py-3 font-semibold">Nama Aset</th>
                 <th className="px-4 py-3 font-semibold">Jenis Pemeliharaan</th>
                 <th className="px-4 py-3 font-semibold">Vendor</th>
                 <th className="px-4 py-3 font-semibold">Biaya</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Catatan</th>
+                <th className="px-4 py-3 font-semibold">Export PDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1100,14 +1116,15 @@ export function AssetManagementModule({
               ) : (
                 filteredMaintenance.map((m) => (
                   <tr key={m.id}>
+                    <td className="px-4 py-3 font-mono">{fmtDdMmYyyy(m.maintenanceDate)}</td>
                     <td className="px-4 py-3 font-mono font-semibold">{m.assetCode}</td>
-                    <td className="px-4 py-3 font-mono">{m.maintenanceDate}</td>
                     <td className="px-4 py-3 font-semibold">{m.assetName}</td>
                     <td className="px-4 py-3">{m.maintenanceType}</td>
                     <td className="px-4 py-3">{m.vendor || '-'}</td>
                     <td className="px-4 py-3 font-mono">{formatIdr(m.cost)}</td>
-                    <td className="px-4 py-3 font-semibold">{m.status}</td>
+                    <td className="px-4 py-3 font-semibold">Selesai</td>
                     <td className="px-4 py-3 text-slate-500">{m.notes || '-'}</td>
+                    <td className="px-4 py-3"><button type="button" onClick={() => exportAssetPdf(m.assetCode)} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Export PDF</button></td>
                   </tr>
                 ))
               )}
