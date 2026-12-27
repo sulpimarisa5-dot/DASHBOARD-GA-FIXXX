@@ -1396,6 +1396,42 @@ export function VehicleMaintenanceModule({
         <div className="space-y-4">
           {!cleaningUnit && (
             <>
+          {/* Highlight di atas */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+            <button
+              type="button"
+              onClick={() => {
+                setUpcomingWashMonth(getTodayIso().slice(0, 7));
+                setShowUpcomingWash((v) => !v);
+              }}
+              title="Klik untuk melihat seluruh jadwal pencucian dalam 1 bulan"
+              className="glass-raised rounded-2xl p-3 h-full text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
+            >
+              <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
+                {washPendingCount}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {formatDdMmYy(currentMonthStartIso)}-{formatDdMmYy(currentMonthEndIso)}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Klik untuk seluruh jadwal 1 bulan
+              </div>
+            </button>
+            <div className="glass-raised rounded-2xl p-3 h-full">
+              <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
+                {washNonCompliantCount}
+              </div>
+            </div>
+            <div className="glass-raised rounded-2xl p-3 h-full">
+              <div className="text-xs text-slate-500 dark:text-slate-400">Selesai</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
+                {washDoneCount}
+              </div>
+            </div>
+          </div>
+
           {/* Header Monitoring Pembersihan Kendaraan (seperti Checklist Operasional GA) */}
           <div className="glass-raised rounded-3xl p-4 h-fit">
             <div className="space-y-1">
@@ -1418,42 +1454,6 @@ export function VehicleMaintenanceModule({
                 Terintegrasi langsung dengan jadwal pencucian M1/M2/M3/R dan kartu realisasi
                 pembersihan kendaraan.
               </p>
-            </div>
-          </div>
-
-          {/* Highlight di atas */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 -mt-2 items-start">
-            <button
-              type="button"
-              onClick={() => {
-                setUpcomingWashMonth(getTodayIso().slice(0, 7));
-                setShowUpcomingWash((v) => !v);
-              }}
-              title="Klik untuk melihat seluruh jadwal pencucian dalam 1 bulan"
-              className="glass-raised rounded-2xl p-3 h-fit self-start text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
-            >
-              <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
-                {washPendingCount}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {formatDdMmYy(currentMonthStartIso)}-{formatDdMmYy(currentMonthEndIso)}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Klik untuk seluruh jadwal 1 bulan
-              </div>
-            </button>
-            <div className="glass-raised rounded-2xl p-3 h-fit self-start">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Terlewat</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1">
-                {washNonCompliantCount}
-              </div>
-            </div>
-            <div className="glass-raised rounded-2xl p-3 h-fit self-start">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Selesai</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#00A859] mt-1">
-                {washDoneCount}
-              </div>
             </div>
           </div>
 
