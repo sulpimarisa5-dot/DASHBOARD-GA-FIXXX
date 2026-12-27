@@ -142,6 +142,7 @@ export function AssetManagementModule({
   const [locationNote, setLocationNote] = useState('');
   const [departmentName, setDepartmentName] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => getTodayIso());
+  const [jenisAset, setJenisAset] = useState('Moving');
   const [condition, setCondition] = useState<AssetRecord['condition']>('Baik');
   const [responsiblePerson, setResponsiblePerson] = useState('');
   const [description, setDescription] = useState('');
@@ -355,6 +356,10 @@ export function AssetManagementModule({
   const handleCreateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (![name, assetCode, brand, assetType, specification, supplier, purchaseValue, locationName, departmentName, locationNote, responsiblePerson].every((v) => v.trim()) || assetPhotos.length === 0) {
+      setError('Semua kolom Registrasi Aset Baru wajib terisi, termasuk Foto Aset.');
+      return;
+    }
     try {
       await erpApi.createAsset(token, {
         assetCode: assetCode.trim(),
@@ -371,7 +376,7 @@ export function AssetManagementModule({
         purchaseValue: parseRupiahInput(purchaseValue),
         condition,
         responsiblePerson: responsiblePerson.trim(),
-        description: description.trim(),
+        description: `Jenis Aset: ${jenisAset}${description.trim() ? ` | ${description.trim()}` : ''}`,
         photoUrl: assetPhotos[0]?.dataUrl ?? '',
         photos: assetPhotos,
       });
@@ -1139,7 +1144,7 @@ export function AssetManagementModule({
                 <label className="block text-xs font-semibold mb-1">Kode Aset</label>
                 <input
                   type="text"
-                  value={assetCode}
+                  required value={assetCode}
                   onChange={(e) => setAssetCode(e.target.value)}
                   placeholder="Masukkan kode aset / inventaris"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
@@ -1149,116 +1154,31 @@ export function AssetManagementModule({
                 <label className="block text-xs font-semibold mb-1">Merk</label>
                 <input
                   type="text"
-                  value={brand}
+                  required value={brand}
                   onChange={(e) => setBrand(e.target.value)}
                   placeholder="Masukkan merk aset"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Tipe</label>
-                <input
-                  type="text"
-                  value={assetType}
-                  onChange={(e) => setAssetType(e.target.value)}
-                  placeholder="Masukkan tipe aset"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Spesifikasi</label>
-                <input
-                  type="text"
-                  value={specification}
-                  onChange={(e) => setSpecification(e.target.value)}
-                  placeholder="Masukkan spesifikasi aset"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Supplier</label>
-                <input
-                  type="text"
-                  value={supplier}
-                  onChange={(e) => setSupplier(e.target.value)}
-                  placeholder="Masukkan nama supplier"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Harga Beli</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={purchaseValue}
-                  onChange={(e) => setPurchaseValue(formatRupiahInput(e.target.value))}
-                  placeholder="Rp 0"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Tipe</label><input type="text" required value={assetType} onChange={(e) => setAssetType(e.target.value)} placeholder="Masukkan tipe aset" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" required value={specification} onChange={(e) => setSpecification(e.target.value)} placeholder="Masukkan spesifikasi aset" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Harga Beli</label><input type="text" required inputMode="numeric" value={purchaseValue} onChange={(e) => setPurchaseValue(formatRupiahInput(e.target.value))} placeholder="Rp 0" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Lantai</label>
-                <select
-                  value={locationName}
-                  onChange={(e) => setLocationName(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  {ASSET_FLOOR_LOCATIONS.map((floor) => (
-                    <option key={floor} value={floor}>{floor}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Unit</label>
-                <input
-                  type="text"
-                  value={departmentName}
-                  onChange={(e) => setDepartmentName(e.target.value)}
-                  placeholder="Masukkan nama unit"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Lokasi</label>
-                <input
-                  type="text"
-                  value={locationNote}
-                  onChange={(e) => setLocationNote(e.target.value)}
-                  placeholder="Masukkan lokasi"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
+              <div><label className="block text-xs font-semibold mb-1">Supplier</label><input type="text" required value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Masukkan nama supplier" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Jenis Aset</label><select required value={jenisAset} onChange={(e) => setJenisAset(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Moving">Moving</option><option value="Permanen">Permanen</option></select></div>
+              <div><label className="block text-xs font-semibold mb-1">Kondisi</label><select required value={condition} onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Baik">Baik</option><option value="Rusak">Rusak</option></select></div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Kondisi</label>
-                <select
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])}
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Baru">Baru</option>
-                  <option value="Baik">Baik</option>
-                  <option value="Perlu Perbaikan">Perlu Perbaikan</option>
-                  <option value="Rusak">Rusak</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">PIC</label>
-                <input
-                  type="text"
-                  value={responsiblePerson}
-                  onChange={(e) => setResponsiblePerson(e.target.value)}
-                  placeholder="Masukkan nama PIC"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Harga Beli</label><input type="text" required inputMode="numeric" value={purchaseValue} onChange={(e) => setPurchaseValue(formatRupiahInput(e.target.value))} placeholder="Rp 0" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Lantai</label><select required value={locationName} onChange={(e) => setLocationName(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{ASSET_FLOOR_LOCATIONS.map((floor) => (<option key={floor} value={floor}>{floor}</option>))}</select></div>
+              <div><label className="block text-xs font-semibold mb-1">Unit Ruang</label><input type="text" required value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} placeholder="Masukkan unit ruang" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Lokasi</label><input type="text" required value={locationNote} onChange={(e) => setLocationNote(e.target.value)} placeholder="Masukkan lokasi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">PIC</label><input type="text" required value={responsiblePerson} onChange={(e) => setResponsiblePerson(e.target.value)} placeholder="Masukkan nama PIC" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1.5">Foto Aset</label>
