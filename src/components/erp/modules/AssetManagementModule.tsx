@@ -1804,7 +1804,7 @@ export function AssetManagementModule({
       {maintTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
           <form onSubmit={handleMaint} className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemeliharaan {maintTarget.assetCode}</h2>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemeliharaan Aset Non Medis</h2>
             <div>
               <label className="block text-xs font-semibold mb-1">Jenis Perbaikan / Servis</label>
               <input type="text" required value={maintType} onChange={(e) => setMaintType(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
