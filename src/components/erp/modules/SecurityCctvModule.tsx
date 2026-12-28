@@ -45,7 +45,6 @@ const SECURITY_SUB_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
   { id: 'div-security-visitor', label: 'Kartu Akses & Visitor' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
-  { id: 'div-security-sla', label: 'SLA' },
 ];
 
 function getTodayIso(): string {
@@ -660,22 +659,6 @@ export function SecurityCctvModule({
         >
           <Video className="w-3.5 h-3.5" />
           <span>Form Pembukaan CCTV ({records.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setActiveSubTab('compliance');
-            setError(null);
-            setNotice(null);
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeSubTab === 'compliance'
-              ? 'btn-ocean shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <ClipboardCheck className="w-3.5 h-3.5" />
-          <span>Form Pencatatan Kepatuhan Monitoring CCTV ({complianceRecords.length})</span>
         </button>
       </div>
 

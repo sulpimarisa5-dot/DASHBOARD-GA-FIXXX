@@ -60,7 +60,6 @@ const SECURITY_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
   { id: 'div-security-visitor', label: 'Kartu Akses & Visitor' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
-  { id: 'div-security-sla', label: 'SLA' },
 ];
 
 const MENU_CONFIG: Record<string, DivisionConfig> = {
@@ -635,6 +634,8 @@ export function DivisionOperationsModule({
           className="space-y-4"
         >
       {menuId === 'div-security-patrol' ? (
+        <div />
+      ) : menuId === 'div-security-visitor' && visitorCardTab === 'visitor' ? (
         <div />
       ) : menuId === 'div-security-visitor' ? (
         <CardsModule kind="access" variant={visitorCardTab} section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />

@@ -34,7 +34,6 @@ const SECURITY_SUB_TABS: Array<{ id: ErpMenuId; label: string }> = [
   { id: 'div-security-patrol', label: 'Patroli Keamanan' },
   { id: 'div-security-visitor', label: 'Kartu Akses & Visitor' },
   { id: 'div-security-cctv', label: 'Monitoring CCTV' },
-  { id: 'div-security-sla', label: 'SLA' },
 ];
 
 interface SecuritySlaKpiDef {
@@ -542,7 +541,7 @@ export function SecuritySlaModule({
 
     exportRowsToExcel(
       `SLA-Security-${outsource.replace(/\s+/g, '-')}-${periodMonth}`,
-      `SERVICE LEVEL AGREEMENT SECURITY (SLA) — AREA: ${area} | OUTSOURCE: ${outsource} | PERIODE: ${periodMonth}`,
+      `SLA SECURITY — AREA: ${area} | OUTSOURCE: ${outsource} | PERIODE: ${periodMonth}`,
       [
         'NO',
         'BAGIAN',
@@ -594,7 +593,7 @@ export function SecuritySlaModule({
           </div>
           <div>
             <h1 className="text-xl font-extrabold text-[#0B2C5F] dark:text-white">
-              SERVICE LEVEL AGREEMENT SECURITY (SLA)
+              SLA SECURITY
             </h1>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
               Evaluasi bulanan 27 indikator kinerja utama (KPI) Security Outsource dengan perhitungan pencapaian, pinalty, dan rekomendasi perpanjangan otomatis.
