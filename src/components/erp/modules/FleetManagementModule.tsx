@@ -40,18 +40,13 @@ import type {
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
 import {
-  deleteVehicleCardUsageRecord,
-  saveVehicleCardUsageRecord,
-  sortVehicleCardUsageRecords,
-  subscribeVehicleCardUsageRecords,
-} from '../../../utils/fleetFirestoreSync';
-import {
   formatIdr,
   formatShortIdr,
   getCurrentTransportationShift,
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
+import { exportRfidUsagePdf } from '../../../utils/rfidUsagePdf';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
@@ -142,7 +137,7 @@ function parseCurrencyInputDigits(input: string): string {
 }
 
 function normalizePlate(plate: string): string {
-  return (plate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  return (plate || '').replace(/\s+/g, '').toUpperCase();
 }
 
 function findPresetCardByPlate(plateNumber: string): PresetVehicleCard | undefined {
@@ -308,38 +303,46 @@ export function FleetManagementModule({
 
   const isCardNumberLocked = Boolean(selectedVehicleOption?.preset);
 
-  const loadVehicles = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
-      const fleetRes = await erpApi.getFleet(token);
+      const [fleetRes, cardRes] = await Promise.all([
+        erpApi.getFleet(token),
+        erpApi.getVehicleCardUsage(token).catch(() => ({ records: [] })),
+      ]);
       setVehicles(fleetRes.vehicles);
+      setCardRecords(cardRes.records);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data armada.');
     }
   }, [token]);
 
   useEffect(() => {
-    void loadVehicles();
-  }, [loadVehicles]);
+    load();
+  }, [load]);
 
-  // Firestore onSnapshot sebagai satu-satunya sumber data Rekap Pemakaian Kendaraan (RFID & Elektronik)
+  // Rekap Pemakaian Kendaraan tersinkronisasi otomatis tanpa refresh:
+  // data dibaca ulang berkala, saat tab kembali aktif, dan saat ada
+  // perubahan data dari tab/jendela lain.
   useEffect(() => {
-    const unsubscribe = subscribeVehicleCardUsageRecords(
-      (records) => {
-        setCardRecords(records);
-      },
-      (msg) => setError(msg),
-    );
-    return unsubscribe;
-  }, []);
-
-  const isNewerUsageRecord = (a: VehicleCardUsageRecord, b: VehicleCardUsageRecord): boolean => {
-    const dCmp = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
-    if (dCmp !== 0) return dCmp > 0;
-    const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-    const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-    if (msA !== msB) return msA > msB;
-    return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '') > 0;
-  };
+    const sync = () => {
+      void load();
+    };
+    const interval = window.setInterval(sync, 2000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    window.addEventListener('focus', sync);
+    window.addEventListener('storage', sync);
+    window.addEventListener('mhkn-ga-data-mutated', sync);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('mhkn-ga-data-mutated', sync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
 
   const resolveCardNumberForOption = (
     opt: { preset?: PresetVehicleCard } | undefined,
@@ -355,7 +358,7 @@ export function FleetManagementModule({
     let latest: VehicleCardUsageRecord | undefined;
     for (const r of cardRecords) {
       if (r.cardType !== 'RFID') continue;
-      if (!latest || isNewerUsageRecord(r, latest)) {
+      if (!latest || (r.usageDate || '') > (latest.usageDate || '')) {
         latest = r;
       }
     }
@@ -373,7 +376,7 @@ export function FleetManagementModule({
       ) {
         continue;
       }
-      if (!latest || isNewerUsageRecord(r, latest)) {
+      if (!latest || (r.usageDate || '') > (latest.usageDate || '')) {
         latest = r;
       }
     }
@@ -384,11 +387,11 @@ export function FleetManagementModule({
     setError(null);
     const filteredOpt =
       cardVehicleFilter !== 'ALL'
-        ? visibleCardVehicleOptions.find(
+        ? cardVehicleOptions.find(
             (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
           )
         : undefined;
-    const defaultOpt = filteredOpt ?? visibleCardVehicleOptions[0];
+    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
     if (defaultOpt) {
       setCVehicleId(defaultOpt.id);
       setCDriver('');
@@ -641,82 +644,54 @@ export function FleetManagementModule({
           : [];
     const locationString = cleanLocations.join(' • ');
 
-    const prevSnapshot = cardRecords;
-    const nowMs = Date.now();
-    const matchedVeh = vehicles.find((v) => v.id === cVehicleId);
-    const newRecord: VehicleCardUsageRecord = {
-      id: `vcu-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      recordCode: `CRD-${String(cardRecords.length + 1).padStart(3, '0')}`,
-      cardType: cardTab,
-      cardNumber: cCardNumber.trim(),
-      vehicleId: cVehicleId,
-      vehicleCode: matchedVeh?.vehicleCode ?? '',
-      vehicleName: selectedVehicleOption?.displayName ?? matchedVeh?.name ?? '',
-      plateNumber: selectedVehicleOption?.plateNumber ?? matchedVeh?.plateNumber ?? '',
-      driver: cDriver.trim(),
-      user: cUser.trim(),
-      usageDate: cDate,
-      location: locationString,
-      locations: cleanLocations,
-      purpose: `${cPurpose === 'Lainnya' ? `Lainnya: ${cPurposeNote.trim()}` : cPurpose} — Tujuan: ${cTujuan.trim()}`,
-      fuelLiters:
-        cardTab === 'RFID'
-          ? Math.max(0, Number(cFuelLiters.trim().replace(',', '.')) || 0)
-          : 0,
-      fuelCost: fuelCostNum > 0 ? fuelCostNum : undefined,
-      fuelType: cardTab === 'RFID' ? cFuelType : undefined,
-      amount: usedCost,
-      initialBalance: initialBal,
-      balanceAfter: endBal,
-      tollEntries: normalizedTollEntries.length > 0 ? normalizedTollEntries : undefined,
-      portal: cPortal.trim(),
-      status: 'Selesai',
-      notes: [cKeterangan.trim(), cNotes.trim()].filter(Boolean).join(' • '),
-      evidencePhotos: cEvidencePhotos,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    };
-
-    // Optimistic UI: langsung mengubah KPI, riwayat, analitik, Export Excel & Export PDF
-    const cleanDate = (cDate || '').trim().slice(0, 10);
-    const normalizedRecord: VehicleCardUsageRecord = {
-      ...newRecord,
-      usageDate: cleanDate || newRecord.usageDate,
-    };
-    setCardRecords((prev) =>
-      sortVehicleCardUsageRecords([
-        normalizedRecord,
-        ...prev.filter((r) => r.id !== normalizedRecord.id),
-      ]),
-    );
-    setCardVehicleFilter('ALL');
-    if (cleanDate) {
-      setRiwayatMonthKey(cleanDate.slice(0, 7));
-      if (usageExportFrom && cleanDate < usageExportFrom) setUsageExportFrom('');
-      if (usageExportTo && cleanDate > usageExportTo) setUsageExportTo('');
-    }
-    setCardModalOpen(false);
-    setUsageSaveAttempted(false);
-
     try {
-      await saveVehicleCardUsageRecord(normalizedRecord, 'vehicle-card-usage-create');
+      await erpApi.createVehicleCardUsage(token, {
+        cardType: cardTab,
+        cardNumber: cCardNumber.trim(),
+        vehicleId: cVehicleId,
+        vehicleName: selectedVehicleOption?.displayName ?? '',
+        plateNumber: selectedVehicleOption?.plateNumber ?? '',
+        driver: cDriver.trim(),
+        user: cUser.trim(),
+        usageDate: cDate,
+        location: locationString,
+        locations: cleanLocations,
+        purpose: `${cPurpose === 'Lainnya' ? `Lainnya: ${cPurposeNote.trim()}` : cPurpose} — Tujuan: ${cTujuan.trim()}`,
+        fuelLiters:
+          cardTab === 'RFID'
+            ? Math.max(0, Number(cFuelLiters.trim().replace(',', '.')) || 0)
+            : 0,
+        fuelCost: fuelCostNum,
+        fuelType: cardTab === 'RFID' ? cFuelType : undefined,
+        amount: usedCost,
+        initialBalance: initialBal,
+        balanceAfter: endBal,
+        tollEntries: normalizedTollEntries,
+        portal: cPortal.trim(),
+        status: 'Selesai',
+        notes: [cKeterangan.trim(), cNotes.trim()].filter(Boolean).join(' • '),
+        evidencePhotos: cEvidencePhotos,
+      });
+      // Auto sync: riwayat langsung diperbarui tanpa refresh, dan
+      // filter kendaraan dikembalikan ke Semua Kendaraan agar catatan
+      // yang baru diinput langsung terlihat di kotak riwayat.
+      setCardVehicleFilter('ALL');
+      if (cDate) setRiwayatMonthKey(cDate.slice(0, 7));
+      await load();
+      setCardModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
-      setCardRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menyimpan rekap pemakaian kartu.');
     }
   };
 
   const handleDeleteCardUsage = async (id: string) => {
     setError(null);
-    const prevSnapshot = cardRecords;
-    // Optimistic UI: langsung terhapus dari KPI, riwayat, analitik, Export Excel & Export PDF
-    setCardRecords((prev) => prev.filter((r) => r.id !== id));
     try {
-      await deleteVehicleCardUsageRecord(id, 'vehicle-card-usage-delete');
+      await erpApi.deleteVehicleCardUsage(token, id);
+      await load();
       await onChecklistChanged?.();
     } catch (err) {
-      setCardRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menghapus catatan pemakaian kartu.');
     }
   };
@@ -782,63 +757,38 @@ export function FleetManagementModule({
     }
     const opt = cardVehicleOptions.find((x) => x.id === tVehicleId);
     const isRfidPool = cardTab === 'RFID';
-    const prevSnapshot = cardRecords;
-    const nowMs = Date.now();
-    const matchedVeh = vehicles.find((v) => v.id === tVehicleId);
-    const newRecord: VehicleCardUsageRecord = {
-      id: `vcu-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      recordCode: `CRD-${String(cardRecords.length + 1).padStart(3, '0')}`,
-      cardType: cardTab,
-      cardNumber: isRfidPool ? 'Semua Kartu RFID' : tCardNumber.trim(),
-      vehicleId: isRfidPool ? '' : tVehicleId,
-      vehicleCode: isRfidPool ? '' : (matchedVeh?.vehicleCode ?? ''),
-      vehicleName: isRfidPool ? 'Semua Kendaraan' : (opt?.displayName ?? matchedVeh?.name ?? ''),
-      plateNumber: isRfidPool ? 'SEMUA KENDARAAN' : (opt?.plateNumber ?? matchedVeh?.plateNumber ?? ''),
-      driver: 'GA',
-      user: '',
-      usageDate: tDate,
-      location: '',
-      locations: [],
-      purpose: `Top Up Kartu ${cardTab}`,
-      fuelLiters: 0,
-      amount: 0,
-      initialBalance: Number(tInitialBalance) || 0,
-      topUp: topUpNum,
-      balanceAfter: topUpEndBalance,
-      portal: '',
-      status: 'Selesai',
-      notes: tNotes.trim(),
-      evidencePhotos: tEvidencePhotos,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    };
-
-    // Optimistic UI: saldo, KPI, riwayat, Export Excel & Export PDF langsung berubah
-    const cleanTopUpDate = (tDate || '').trim().slice(0, 10);
-    const normalizedTopUp: VehicleCardUsageRecord = {
-      ...newRecord,
-      usageDate: cleanTopUpDate || newRecord.usageDate,
-    };
-    setCardRecords((prev) =>
-      sortVehicleCardUsageRecords([
-        normalizedTopUp,
-        ...prev.filter((r) => r.id !== normalizedTopUp.id),
-      ]),
-    );
-    setCardVehicleFilter('ALL');
-    if (cleanTopUpDate) {
-      setRiwayatMonthKey(cleanTopUpDate.slice(0, 7));
-      if (usageExportFrom && cleanTopUpDate < usageExportFrom) setUsageExportFrom('');
-      if (usageExportTo && cleanTopUpDate > usageExportTo) setUsageExportTo('');
-    }
-    setTopUpModalOpen(false);
-    setTopUpSaveAttempted(false);
-
     try {
-      await saveVehicleCardUsageRecord(normalizedTopUp, 'vehicle-card-topup-create');
+      await erpApi.createVehicleCardUsage(token, {
+        cardType: cardTab,
+        cardNumber: isRfidPool ? 'Semua Kartu RFID' : tCardNumber.trim(),
+        vehicleId: isRfidPool ? '' : tVehicleId,
+        vehicleName: isRfidPool ? 'Semua Kendaraan' : (opt?.displayName ?? ''),
+        plateNumber: isRfidPool ? 'SEMUA KENDARAAN' : (opt?.plateNumber ?? ''),
+        driver: 'GA',
+        user: '',
+        usageDate: tDate,
+        location: '',
+        locations: [],
+        purpose: `Top Up Kartu ${cardTab}`,
+        fuelLiters: 0,
+        fuelCost: 0,
+        fuelType: undefined,
+        amount: 0,
+        initialBalance: Number(tInitialBalance) || 0,
+        topUp: topUpNum,
+        balanceAfter: topUpEndBalance,
+        tollEntries: [],
+        portal: '',
+        status: 'Selesai',
+        notes: tNotes.trim(),
+        evidencePhotos: tEvidencePhotos,
+      });
+      setCardVehicleFilter('ALL');
+      if (tDate) setRiwayatMonthKey(tDate.slice(0, 7));
+      await load();
+      setTopUpModalOpen(false);
       await onChecklistChanged?.();
     } catch (err) {
-      setCardRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menyimpan top up kartu.');
     }
   };
@@ -856,10 +806,9 @@ export function FleetManagementModule({
 
   // Riwayat yang ditampilkan: data tanggal 1-akhir bulan berjalan
   // (angka tanggal mengikuti keseluruhan 1 bulan Januari-Desember).
-  const displayCardRecords = activeCardRecords.filter((r) => {
-    const clean = (r.usageDate || '').trim();
-    return !clean || clean.slice(0, 7) === riwayatMonthKey;
-  });
+  const displayCardRecords = activeCardRecords.filter(
+    (r) => !(r.usageDate || '') || (r.usageDate || '').slice(0, 7) === riwayatMonthKey,
+  );
 
   const activeTabSpendTotal = activeCardRecords.reduce(
     (s, r) => s + getUsageSpendAmount(r),
@@ -874,7 +823,8 @@ export function FleetManagementModule({
     for (const r of activeCardRecords) {
       const key = normalizePlate(r.plateNumber);
       const prev = latestByPlate.get(key);
-      if (!prev || isNewerUsageRecord(r, prev)) {
+      // Data terbaru berada di depan; tanggal sama -> yang pertama adalah terakhir.
+      if (!prev || (r.usageDate || '') > (prev.usageDate || '')) {
         latestByPlate.set(key, r);
       }
     }
@@ -1121,12 +1071,7 @@ export function FleetManagementModule({
             <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
               <button
                 type="button"
-                onClick={() => {
-                  setCardTab('RFID');
-                  if (normalizePlate(cardVehicleFilter) === 'KURIR') {
-                    setCardVehicleFilter('ALL');
-                  }
-                }}
+                onClick={() => setCardTab('RFID')}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                   cardTab === 'RFID'
                     ? 'btn-ocean shadow-sm'
@@ -1179,7 +1124,7 @@ export function FleetManagementModule({
               className="ml-auto px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
             >
               <option value="ALL">Semua Kendaraan</option>
-              {visibleCardVehicleOptions.map((opt) => (
+              {cardVehicleOptions.map((opt) => (
                 <option key={opt.id} value={opt.plateNumber}>
                   {opt.plateNumber === opt.displayName ? opt.plateNumber : `${opt.plateNumber} — ${opt.displayName}`}
                 </option>
@@ -1245,22 +1190,22 @@ export function FleetManagementModule({
                     return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso;
                   };
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').trim().slice(0, 10);
+                    const d = (r.usageDate || '').slice(0, 10);
                     if (usageExportFrom && d < usageExportFrom) return false;
                     if (usageExportTo && d > usageExportTo) return false;
+                    if (cardVehicleFilter !== 'ALL' && r.plateNumber !== cardVehicleFilter) return false;
                     return true;
                   };
 
-                  // Tarikan Excel berurutan dari pertama input dan seterusnya (deterministik per timestamp).
+                  // Tarikan Excel berurutan dari pertama input dan seterusnya.
                   const chronological = (list: VehicleCardUsageRecord[]) =>
-                    [...list].sort((a, b) => {
-                      const d = (a.usageDate || '').localeCompare(b.usageDate || '');
-                      if (d !== 0) return d;
-                      const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-                      const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-                      if (msA !== msB) return msA - msB;
-                      return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
-                    });
+                    list
+                      .map((r, i) => ({ r, i }))
+                      .sort((a, b) => {
+                        const d = (a.r.usageDate || '').localeCompare(b.r.usageDate || '');
+                        return d !== 0 ? d : b.i - a.i;
+                      })
+                      .map(({ r }) => r);
                   const filteredRfid = chronological(rfidRecords.filter(matchPeriod));
                   const filteredElec = chronological(electronicRecords.filter(matchPeriod));
 
@@ -1300,20 +1245,18 @@ export function FleetManagementModule({
                 type="button"
                 onClick={() => {
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').trim().slice(0, 10);
+                    const d = (r.usageDate || '').slice(0, 10);
                     if (usageExportFrom && d < usageExportFrom) return false;
                     if (usageExportTo && d > usageExportTo) return false;
+                    if (cardVehicleFilter !== 'ALL' && r.plateNumber !== cardVehicleFilter) return false;
                     return true;
                   };
                   const chronological = (list: VehicleCardUsageRecord[]) =>
-                    [...list].sort((a, b) => {
-                      const d = (a.usageDate || '').localeCompare(b.usageDate || '');
-                      if (d !== 0) return d;
-                      const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-                      const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-                      if (msA !== msB) return msA - msB;
-                      return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
-                    });
+                    list.map((r, i) => ({ r, i }))
+                      .sort((a, b) => {
+                        const d = (a.r.usageDate || '').localeCompare(b.r.usageDate || '');
+                        return d !== 0 ? d : b.i - a.i;
+                      }).map(({ r }) => r);
                   const fmtDate = (iso: string) => {
                     const m = (iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
                     return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso || '-';
@@ -1353,23 +1296,9 @@ export function FleetManagementModule({
                       { generatedBy: userName },
                     );
                   } else {
-                    exportRowsToPdf(
-                      'Rekap_Pemakaian_Kartu_RFID',
-                      'Rekap Pemakaian Kartu RFID',
-                      ['Tanggal', 'Kendaraan', 'Kredit', 'Debit', 'Saldo Akhir', 'BBM (L)', 'Driver', 'User', 'Keperluan & Catatan', 'Portal'],
-                      chronological(rfidRecords.filter(matchPeriod)).map((r) => ({
-                        Tanggal: fmtDate(r.usageDate),
-                        Kendaraan: `${r.plateNumber} - ${r.vehicleName}`,
-                        Kredit: (Number(r.topUp) || 0) > 0 ? formatIdr(Number(r.topUp)) : '',
-                        Debit: formatIdr(r.fuelCost || getUsageSpendAmount(r) || 0),
-                        'Saldo Akhir': formatIdr((Number(r.topUp) || 0) > 0 ? (Number(r.initialBalance) || 0) + (Number(r.topUp) || 0) : Number(r.balanceAfter) || 0),
-                        'BBM (L)': Number(r.fuelLiters) || 0,
-                        Driver: r.driver || '-',
-                        User: r.user || '-',
-                        'Keperluan & Catatan': [r.purpose, r.notes].filter(Boolean).join(' • ') || '-',
-                        Portal: r.portal || '-',
-                      })),
-                      { generatedBy: userName },
+                    exportRfidUsagePdf(
+                      chronological(rfidRecords.filter(matchPeriod)),
+                      usageExportFrom || usageExportTo ? `${usageExportFrom || 'Awal'} - ${usageExportTo || 'Sekarang'}` : 'SEMUA PERIODE',
                     );
                   }
                 }}
@@ -1448,14 +1377,7 @@ export function FleetManagementModule({
                         {cardTab === 'RFID' ? (
                           <>
                             <td className="px-4 py-3 max-w-xs">
-                              <div className="flex flex-wrap items-center gap-1.5 text-slate-800 dark:text-slate-100">
-                                {(Number(r.topUp) || 0) > 0 && (
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#00A859] text-white text-[10px] font-bold">
-                                    + Top Up {formatIdr(Number(r.topUp))}
-                                  </span>
-                                )}
-                                <span>{r.purpose || '-'}</span>
-                              </div>
+                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
                               {locList.length > 0 && (
                                 <div className="text-[11px] text-slate-500 mt-0.5">{locList.join(' • ')}</div>
                               )}
@@ -1495,14 +1417,7 @@ export function FleetManagementModule({
                         ) : (
                           <>
                             <td className="px-4 py-3 max-w-xs">
-                              <div className="flex flex-wrap items-center gap-1.5 text-slate-800 dark:text-slate-100">
-                                {(Number(r.topUp) || 0) > 0 && (
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#00A859] text-white text-[10px] font-bold">
-                                    + Top Up {formatIdr(Number(r.topUp))}
-                                  </span>
-                                )}
-                                <span>{r.purpose || '-'}</span>
-                              </div>
+                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
                               {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
                               {r.evidencePhotos && r.evidencePhotos.length > 0 && (
                                 <button
