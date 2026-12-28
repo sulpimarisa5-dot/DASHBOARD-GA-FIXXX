@@ -290,6 +290,19 @@ export function AssetManagementModule({
   };
   const filteredTransfers = transfers.filter((t) => matchesAssetFilters(t.assetCode, t.assetName));
   const filteredMaintenance = maintenance.filter((m) => matchesAssetFilters(m.assetCode, m.assetName));
+  const formatMutasiCatatan = (t: { assetName?: string; notes?: string }) => {
+    const notes = t.notes || '';
+    const grab = (label: string) => { const m = notes.match(new RegExp(label + ': ([^·]+)')); return m ? m[1].trim() : ''; };
+    const parts = [
+      t.assetName ? `Nama Aset: ${t.assetName}` : '',
+      grab('Merk') ? `Merk: ${grab('Merk')}` : '',
+      grab('Tipe') ? `Tipe: ${grab('Tipe')}` : '',
+      grab('No\\. Seri') ? `No. Seri: ${grab('No\\. Seri')}` : '',
+      grab('Kondisi') ? `Kondisi: ${grab('Kondisi')}` : '',
+      grab('Catatan/Kelengkapan') ? `Catatan Kelengkapan Aset: ${grab('Catatan/Kelengkapan')}` : '',
+    ].filter(Boolean);
+    return parts.length ? parts.join(' · ') : '-';
+  };
   const parseParty = (notes: string, label: string) =>
     notes.match(new RegExp(`${label}: ([^·(]+)`))?.[1]?.trim() || '-';
   const renderSearchRow = () => (
@@ -691,7 +704,7 @@ export function AssetManagementModule({
     'Ke Unit': t.toDepartment || '-',
     'Pihak Serah': t.transferredBy || parseParty(t.notes || '', 'Menyerahkan'),
     'Pihak Terima': parseParty(t.notes || '', 'Menerima'),
-    Catatan: t.notes || '-',
+    Catatan: formatMutasiCatatan(t),
   }));
   const maintenanceExportColumns = [
     'Tanggal',
@@ -1116,7 +1129,7 @@ export function AssetManagementModule({
                     <td className="px-4 py-3 font-medium text-blue-600">{t.toDepartment}</td>
                     <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
                     <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
-                    <td className="px-4 py-3 text-slate-500">{t.notes || '-'}</td>
+                    <td className="px-4 py-3 text-slate-500">{formatMutasiCatatan(t)}</td>
                     <td className="px-4 py-3"><button type="button" onClick={() => { const m=(t.notes||'').match(/Snapshot: ([^ ·]+)/); const snap=loadLocalCollection<Record<string,string>>('parkingCardSignatures').find((x)=>x.id===m?.[1]); if(!snap) return; setSenderParty(JSON.parse(snap.senderParty)); setReceiverParty(JSON.parse(snap.receiverParty)); setSerahTerimaItem(JSON.parse(snap.item)); setSerahTerimaNotes(JSON.parse(snap.notesList)); setSignDate(snap.signDate); setSenderSignName(snap.senderSignName); setSenderSignature(snap.senderSignature); setReceiverSignName(snap.receiverSignName); setReceiverSignature(snap.receiverSignature); setApproverName(snap.approverName||''); setApproverSignature(snap.approverSignature||''); setMutasiPhotos(JSON.parse(snap.photos||'[]')); setMutasiSnapshotId(snap.id); setMutasiLocked(true); setMutasiOpen(true); }} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Buka</button></td>
                   </tr>
                 ))
