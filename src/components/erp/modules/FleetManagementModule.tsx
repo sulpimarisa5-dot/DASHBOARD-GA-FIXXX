@@ -2559,6 +2559,31 @@ function FleetFindingsSection({
         </button>
       </div>
 
+      {(() => {
+        const monthKey = findingStart.slice(0, 7);
+        const inMonth = (list: FleetFindingItem[]) => list.filter((i) => (i.date || '').startsWith(monthKey)).length;
+        const d = inMonth(visibleDaily), w = inMonth(visibleWeekly), pr = inMonth(visiblePeriodik);
+        const total = d + w + pr;
+        const pct = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+        const dDeg = total ? (d / total) * 360 : 0;
+        const wDeg = total ? (w / total) * 360 : 0;
+        return (
+          <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 flex flex-wrap items-center gap-6">
+            <div className="w-40 h-40 rounded-full shrink-0 flex items-center justify-center" style={{ background: total ? `conic-gradient(#DC2626 0deg ${dDeg}deg, #F59E0B ${dDeg}deg ${dDeg + wDeg}deg, #0077B6 ${dDeg + wDeg}deg 360deg)` : '#E2E8F0' }}>
+              <div className="w-24 h-24 rounded-full bg-white dark:bg-slate-900 flex flex-col items-center justify-center">
+                <span className="text-xl font-extrabold">{total}</span><span className="text-[10px]">Temuan / SLA</span>
+              </div>
+            </div>
+            <div className="space-y-2 text-sm font-bold">
+              <p className="text-[#0D3B7A] dark:text-white">Pie Chart Temuan SLA — 1 Bulan ({monthKey})</p>
+              <p><span className="inline-block w-3 h-3 rounded-full bg-[#DC2626] mr-2" />Daily: {d} ({pct(d)}%)</p>
+              <p><span className="inline-block w-3 h-3 rounded-full bg-[#F59E0B] mr-2" />Weekly: {w} ({pct(w)}%)</p>
+              <p><span className="inline-block w-3 h-3 rounded-full bg-[#0077B6] mr-2" />Periodik: {pr} ({pct(pr)}%)</p>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* History Table Card */}
       <section className="glass-raised rounded-2xl overflow-hidden border border-white/90 dark:border-sky-400/20">
         <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-700/70">
