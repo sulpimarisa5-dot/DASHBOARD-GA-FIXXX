@@ -249,6 +249,10 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setFeedback({ type: 'err', text: 'KM Akhir tidak boleh kurang dari KM Awal.' });
       return;
     }
+    if (photos.length === 0) {
+      setFeedback({ type: 'err', text: 'Dokumentasi wajib diisi. Ambil foto terlebih dahulu sebelum menyimpan.' });
+      return;
+    }
     if (!signerName.trim() || !signatureData) {
       setFeedback({ type: 'err', text: 'Nama dan Paraf Digital wajib dilengkapi.' });
       return;
