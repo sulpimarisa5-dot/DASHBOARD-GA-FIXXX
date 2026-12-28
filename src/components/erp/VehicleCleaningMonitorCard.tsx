@@ -330,11 +330,11 @@ export function VehicleCleaningMonitorCard({
 
             const badgeCls =
               st === 'done'
-                ? 'bg-[#00A859]/18 text-[#00A859] dark:text-emerald-300 border-[#00A859]/45 hover:scale-105 cursor-pointer'
+                ? 'bg-[#00A859] text-white border-[#00A859] hover:scale-105 cursor-pointer'
                 : st === 'upcoming'
-                  ? 'bg-[#0077B6]/15 text-[#0077B6] dark:bg-sky-500/20 dark:text-sky-300 border-[#0077B6]/45 dark:border-sky-400/45 hover:scale-105 cursor-pointer'
+                  ? 'bg-[#0077B6] text-white border-[#0077B6] hover:scale-105 cursor-pointer'
                   : st === 'overdue'
-                    ? 'bg-[#FF0000]/14 text-[#DC2626] dark:text-red-300 border-[#FF0000]/40 hover:scale-105 cursor-pointer'
+                    ? 'bg-[#DC2626] text-white border-[#DC2626] hover:scale-105 cursor-pointer'
                     : 'bg-slate-200/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-300/60 dark:border-slate-700 cursor-not-allowed opacity-75';
 
             return (
