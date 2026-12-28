@@ -200,6 +200,7 @@ export function ParkingRevenueModule({
   const [memberChoiceOpen, setMemberChoiceOpen] = useState(false);
   const [memberMode, setMemberMode] = useState<'baru'|'hilang'>('baru');
   const [memberCameraOpen, setMemberCameraOpen] = useState(false);
+  const [kehilanganList, setKehilanganList] = useState<string[]>(['']);
   const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [memberForm, setMemberForm] = useState<Record<string,string>>({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'' });
   const oddMemberError =
@@ -218,9 +219,12 @@ export function ParkingRevenueModule({
           <button type="button" onClick={() => setMemberChoiceOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
         </div>
         {memberChoiceOpen && (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">Baru</button>
-            <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Hilang</button>
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-4 space-y-3">
+              <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Baru</button>
+              <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-red-600 text-white text-sm font-bold">Hilang</button>
+              <button type="button" onClick={() => setMemberChoiceOpen(false)} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold">Batal</button>
+            </div>
           </div>
         )}
         {memberFormOpen && (
@@ -240,6 +244,7 @@ export function ParkingRevenueModule({
               nopolGanjil: memberForm.jenisKendaraan === 'Mobil' ? normalizePlateInput(memberForm.nopolGanjil).trim() : '',
               nopolGenap: memberForm.jenisKendaraan === 'Mobil' ? normalizePlateInput(memberForm.nopolGenap).trim() : '',
               mode: memberMode,
+              kehilangan: memberMode==='hilang' ? JSON.stringify(kehilanganList.filter(Boolean)) : '',
               updatedAt: new Date().toISOString(),
             };
             const next = [cleaned, ...members];
@@ -251,7 +256,7 @@ export function ParkingRevenueModule({
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><input type="date" required value={memberForm.tanggal} onChange={(e)=>setMemberForm({...memberForm,tanggal:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">ID Karyawan</label><input required value={memberForm.idKaryawan} onChange={(e)=>setMemberForm({...memberForm,idKaryawan:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">ID Karyawan</label><input required value={memberForm.idKaryawan} onChange={(e)=>{ const id=e.target.value; setMemberForm({...memberForm,idKaryawan:id}); if(memberMode==='hilang'){ const prev=members.filter((m)=>m.idKaryawan===id && m.kehilangan).flatMap((m)=>{ try{return JSON.parse(m.kehilangan) as string[];}catch{return [];} }); setKehilanganList(prev.length?[...prev,'']:['']); } }} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nama Karyawan</label><input required value={memberForm.nama} onChange={(e)=>setMemberForm({...memberForm,nama:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -289,7 +294,14 @@ export function ParkingRevenueModule({
             <div><label className="block text-xs font-semibold mb-1">NOMOR KARTU</label><input type="text" inputMode="numeric" required value={memberForm.nomorKartu} onChange={(e)=>setMemberForm({...memberForm,nomorKartu:e.target.value.replace(/\D/g,'')})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1.5">STNK</label><button type="button" onClick={()=>setMemberCameraOpen(true)} className="px-3 py-2 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold">Ambil Foto STNK (Kamera)</button>{memberForm.stnk && <span className="ml-2 text-[11px] text-emerald-600">Foto STNK terlampir (autocompress)</span>}</div>
           </div>
-          <div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
+                    {memberMode === 'hilang' && (
+            <div className="space-y-2">
+              {kehilanganList.map((v,i)=>{ const prevCount = members.filter((m)=>m.idKaryawan===memberForm.idKaryawan && m.kehilangan).flatMap((m)=>{ try{return JSON.parse(m.kehilangan) as string[];}catch{return [];} }).length; const locked = i < prevCount; return (
+                <div key={i}><label className="block text-xs font-semibold mb-1">Kehilangan {i+1}</label><input required disabled={locked} value={v} onChange={(e)=>setKehilanganList(kehilanganList.map((x,j)=>j===i?e.target.value:x))} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100" /></div>); })}
+              <button type="button" onClick={()=>setKehilanganList([...kehilanganList,''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length+1}</button>
+            </div>
+          )}
+<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
         </form>
         )}
         {memberCameraOpen && <CameraCaptureModal open={memberCameraOpen} title="Foto STNK" onClose={()=>setMemberCameraOpen(false)} onCapture={(photo)=>{ setMemberForm((prev)=>({...prev,stnk:photo.dataUrl})); setMemberCameraOpen(false); }} />}
