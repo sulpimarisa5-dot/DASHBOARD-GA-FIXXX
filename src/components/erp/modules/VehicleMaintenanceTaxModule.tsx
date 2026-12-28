@@ -2468,7 +2468,7 @@ export function VehicleMaintenanceModule({
                 required
                 value={washNotes}
                 onChange={(e) => setWashNotes(e.target.value)}
-                placeholder="Catatan hasil pencucian / kendala..."
+                placeholder=""
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y"
               />
             </div>
