@@ -335,9 +335,9 @@ export async function exportVehicleCardUsageExcel({
     'Kendaraan',
     'Nomor Kartu',
     'Keperluan & Catatan',
-    'BBM (L)',
     'Saldo Awal',
     'BBM (Rp)',
+    'BBM (L)',
     'Saldo Akhir',
     'Driver',
     'User',
@@ -364,9 +364,9 @@ export async function exportVehicleCardUsageExcel({
     emptyRow.getCell(6).value = 0;
     emptyRow.getCell(7).value = 0;
     emptyRow.getCell(8).value = 0;
-    emptyRow.getCell(5).numFmt = '0.00';
+    emptyRow.getCell(5).numFmt = '"Rp "#,##0';
     emptyRow.getCell(6).numFmt = '"Rp "#,##0';
-    emptyRow.getCell(7).numFmt = '"Rp "#,##0';
+    emptyRow.getCell(7).numFmt = '0.00';
     emptyRow.getCell(8).numFmt = '"Rp "#,##0';
     for (let c = 1; c <= 11; c++) {
       const cell = emptyRow.getCell(c);
@@ -392,9 +392,9 @@ export async function exportVehicleCardUsageExcel({
       row.getCell(2).value = vehicleLabel;
       row.getCell(3).value = r.cardNumber || '-';
       row.getCell(4).value = formatPurposeAndNotes(r, true);
-      row.getCell(5).value = fuelL;
-      row.getCell(6).value = saldoAwal;
-      row.getCell(7).value = fuelRp;
+      row.getCell(5).value = saldoAwal;
+      row.getCell(6).value = fuelRp;
+      row.getCell(7).value = fuelL;
       row.getCell(8).value = saldoAkhir;
       row.getCell(9).value = r.driver || '-';
       row.getCell(10).value = r.user || '-';
@@ -416,9 +416,9 @@ export async function exportVehicleCardUsageExcel({
 
       row.getCell(1).numFmt = 'dd/mm/yyyy';
       row.getCell(3).numFmt = '@';
-      row.getCell(5).numFmt = '0.00';
+      row.getCell(5).numFmt = '"Rp "#,##0';
       row.getCell(6).numFmt = '"Rp "#,##0';
-      row.getCell(7).numFmt = '"Rp "#,##0';
+      row.getCell(7).numFmt = '0.00';
       row.getCell(8).numFmt = '"Rp "#,##0';
     });
   }
