@@ -392,6 +392,8 @@ export function CardsModule({
   };
 
 
+
+  const fmtDdMmYyyy = (iso: string) => { const [y,m,d]=(iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
   const parseNote = (notes: string | undefined, label: string) => {
     const m = (notes || '').match(new RegExp(label + ': ([^|]+)'));
     return m ? m[1].trim() : '';
@@ -429,7 +431,7 @@ export function CardsModule({
         'Laporan Manajemen Kartu Parkir (Parking Card)',
         ['Tanggal Serah Terima', 'Jenis Kendaraan', 'No. Kartu', 'Nama Pihak Serah', 'Nama Pihak Penerima', 'Status', 'Catatan'],
         (filtered as ParkingCardRecord[]).map((c) => ({
-          'Tanggal Serah Terima': parseNote(c.notes, 'Tanggal Serah Terima'),
+          'Tanggal Serah Terima': fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate),
           'Jenis Kendaraan': parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName,
           'No. Kartu': c.cardNumber,
           'Nama Pihak Serah': parseNote(c.notes, 'Pihak Serah'),
@@ -710,7 +712,7 @@ export function CardsModule({
                   filtered.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       {kind === 'parking' ? (<>
-                      <td className="px-4 py-3">{parseNote(c.notes, 'Tanggal Serah Terima') || formatExpirationDisplay(c.expirationDate).slice(0,10)}</td>
+                      <td className="px-4 py-3">{fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate)}</td>
                       <td className="px-4 py-3">{parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName || '-'}</td>
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
                       <td className="px-4 py-3">{parseNote(c.notes, 'Pihak Serah') || '-'}</td>
