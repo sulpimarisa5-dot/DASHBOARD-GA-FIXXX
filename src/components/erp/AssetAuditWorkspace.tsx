@@ -499,11 +499,11 @@ export function AssetAuditWorkspace({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Petugas Inspeksi</label>
-              <SignaturePad value={inspectorSignature} onChange={setInspectorSignature} nameValue={inspectorName} onNameChange={setInspectorName} label="Tanda Tangan Petugas Inspeksi" />
+              <SignaturePad value={inspectorSignature} onChange={setInspectorSignature} nameValue={inspectorName} onNameChange={setInspectorName} label="" />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Unit Pemilik Aset</label>
-              <SignaturePad value={ownerSignature} onChange={setOwnerSignature} nameValue={ownerName} onNameChange={setOwnerName} label="Tanda Tangan Unit Pemilik Aset" />
+              <SignaturePad value={ownerSignature} onChange={setOwnerSignature} nameValue={ownerName} onNameChange={setOwnerName} label="" />
             </div>
           </div>
 
