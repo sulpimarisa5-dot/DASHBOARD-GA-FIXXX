@@ -2602,7 +2602,7 @@ export function VehicleMaintenanceModule({
                   required
                   disabled={Boolean(activeWashRealization.realization)}
                   value={realizationDriverName}
-                  onChange={(e) => setRealizationDriverName(e.target.value)}
+                  onChange={(e) => { setRealizationDriverName(e.target.value); setRealizationOfficerName(e.target.value); }}
                   placeholder="Masukkan nama driver"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
