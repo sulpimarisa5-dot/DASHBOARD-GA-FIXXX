@@ -887,13 +887,9 @@ export function CardsModule({
                 onChange={(e) => setActionType(e.target.value as typeof actionType)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               >
-                <option value="activate">Aktivasi Kartu (Active)</option>
-                <option value="deactivate">Nonaktifkan Kartu (Inactive)</option>
-                <option value="block">Blokir Kartu (Blocked)</option>
-                <option value="lost">Laporkan Hilang (Lost)</option>
-                <option value="return">Pengembalian Kartu (Returned)</option>
-                <option value="replace">Penggantian Kartu Baru (Replace)</option>
-                {kind === 'access' && <option value="update_level">Ubah Level & Lokasi Akses</option>}
+                <option value="activate">Aktif</option>
+                <option value="deactivate">Tidak Aktif</option>
+                <option value="lost">Hilang</option>
               </select>
             </div>
 
