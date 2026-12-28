@@ -793,12 +793,6 @@ export function VehicleMaintenanceModule({
   };
 
   const handleWashDateChange = (nextDate: string) => {
-    // Tanggal sebelumnya tidak bisa dipilih: hanya hari ini dan berikutnya.
-    if (nextDate && nextDate < getTodayIso()) {
-      setWashDate(getTodayIso());
-      setError('Tanggal pencucian tidak boleh tanggal sebelumnya, hanya hari ini dan tanggal berikutnya.');
-      return;
-    }
     setWashDate(nextDate);
     setError(null);
     if (
@@ -835,10 +829,6 @@ export function VehicleMaintenanceModule({
     }
     if (!washDate) {
       setError('Tanggal pencucian wajib diisi.');
-      return;
-    }
-    if (washDate < getTodayIso()) {
-      setError('Tanggal pencucian tidak boleh tanggal sebelumnya, hanya hari ini dan tanggal berikutnya.');
       return;
     }
     // Cegah double input: autolock jika jenis pencucian atau tanggal sudah terisi untuk kendaraan tersebut.
@@ -2381,7 +2371,6 @@ export function VehicleMaintenanceModule({
                 </label>
                 <input
                   type="date"
-                  min={getTodayIso()}
                   value={washDate}
                   onChange={(e) => handleWashDateChange(e.target.value)}
                   required

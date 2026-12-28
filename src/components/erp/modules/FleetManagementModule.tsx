@@ -2240,7 +2240,7 @@ export function FleetManagementModule({
               {cardTab === 'RFID' ? (
                 <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Catatan/Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
+                      Catatan Tambahan (Optional) / Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
                     </label>
                     <textarea
                       rows={2}
@@ -2253,7 +2253,7 @@ export function FleetManagementModule({
               ) : (
                 <>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Catatan/Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
+                    Catatan Tambahan (Optional) / Bukti Dokumentasi <span className="text-rose-600">*Wajib Ambil Foto dari Kamera</span>
                   </label>
                   <textarea
                     rows={2}

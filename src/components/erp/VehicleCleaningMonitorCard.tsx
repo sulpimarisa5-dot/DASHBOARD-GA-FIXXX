@@ -394,6 +394,11 @@ export function VehicleCleaningMonitorCard({
               </h3>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-[#00A859]" />Terisi/Selesai : Hijau</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-[#0077B6]" />Terjadwal : Biru</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-[#DC2626]" />Terlewat : Merah</span>
+          </div>
         </div>
 
         {/* C. GRID 2 KOLOM DAFTAR 8 KENDARAAN OPERASIONAL */}
