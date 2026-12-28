@@ -326,7 +326,7 @@ export function FleetManagementModule({
     const sync = () => {
       void load();
     };
-    const interval = window.setInterval(sync, 10000);
+    const interval = window.setInterval(sync, 2000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') sync();
     };
