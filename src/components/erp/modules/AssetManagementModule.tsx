@@ -835,7 +835,7 @@ export function AssetManagementModule({
           {
             id: 'active' as const,
             label: 'Total Aset Aktif',
-            value: assets.filter((a) => a.status !== 'Dihapuskan').length + transfers.length,
+            value: assets.filter((a) => a.status !== 'Dihapuskan').length,
             sub: `Dari ${assets.length} total aset terdaftar`,
             color: 'text-[#0077B6] dark:text-sky-400',
           },
