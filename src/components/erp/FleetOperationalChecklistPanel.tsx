@@ -1052,7 +1052,7 @@ export function FleetOperationalChecklistPanel({
               ) : isStaffGaEditOnly ? (
                 <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
               ) : (
-                <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib</span>
+                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
               )}
             </div>
             <div>
