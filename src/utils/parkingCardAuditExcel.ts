@@ -1,0 +1,530 @@
+import ExcelJS from 'exceljs';
+
+export interface ParkingCardAuditEntry {
+  id: string;
+  kind: 'fisik' | 'pasien';
+  vehicleType: 'Mobil' | 'Motor';
+  cardNumber: string; // e.g. 'RWI 1'
+  // Fisik fields
+  statusFisik?: 'Ada' | 'Rusak' | 'Hilang';
+  // Pasien fields
+  noRm?: string;
+  namaPasien?: string;
+  ruang?: string;
+  tanggalPeminjaman?: string;
+  returned?: string; // 'true' when completed/returned
+  tanggalKembali?: string;
+  // Shared metadata
+  tanggalAudit?: string;
+  petugas?: string;
+  keterangan?: string;
+  updatedAt?: string;
+}
+
+export const MOBIL_RWI_LIST = Array.from({ length: 85 }, (_, i) => `RWI ${i + 1}`);
+export const MOTOR_RWI_LIST = Array.from({ length: 30 }, (_, i) => `RWI ${i + 1}`);
+export const TOTAL_PARKING_RWI_CARDS = MOBIL_RWI_LIST.length + MOTOR_RWI_LIST.length; // 115
+
+export function makeCardKey(vehicleType: 'Mobil' | 'Motor', cardNumber: string): string {
+  return `${vehicleType.toUpperCase()}::${cardNumber.trim().toUpperCase()}`;
+}
+
+function fmtDdMmYyyy(iso?: string): string {
+  const clean = (iso || '').slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return clean || '-';
+}
+
+function fmtNowTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function calcLoanDays(borrowIso?: string): number {
+  const clean = (borrowIso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return 0;
+  const now = new Date();
+  const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const borrowMs = new Date(`${clean}T00:00:00`).getTime();
+  if (Number.isNaN(borrowMs)) return 0;
+  return Math.max(1, Math.round((todayMs - borrowMs) / 86_400_000) + 1);
+}
+
+const THIN_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+};
+
+const NO_BORDER: Partial<ExcelJS.Borders> = {};
+const WHITE_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFFFFFFF' },
+};
+
+const NAVY_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FF0A366C' },
+};
+
+export async function exportParkingCardAuditExcel(opts: {
+  entries: ParkingCardAuditEntry[];
+  userName?: string;
+}): Promise<void> {
+  const { entries, userName } = opts;
+
+  // Build lookup maps (latest record wins)
+  const fisikMap = new Map<string, ParkingCardAuditEntry>();
+  const pasienMap = new Map<string, ParkingCardAuditEntry>();
+
+  for (const e of entries) {
+    const key = makeCardKey(e.vehicleType, e.cardNumber);
+    if (e.kind === 'fisik') {
+      if (!fisikMap.has(key)) fisikMap.set(key, e);
+    } else if (e.kind === 'pasien' && e.returned !== 'true') {
+      if (!pasienMap.has(key)) pasienMap.set(key, e);
+    }
+  }
+
+  // Assemble all 115 registered RWI cards
+  const allCards: Array<{
+    no: number;
+    vehicleType: 'Mobil' | 'Motor';
+    cardNumber: string;
+    fisik?: ParkingCardAuditEntry;
+    pasien?: ParkingCardAuditEntry;
+  }> = [];
+
+  let no = 1;
+  for (const num of MOBIL_RWI_LIST) {
+    const key = makeCardKey('Mobil', num);
+    allCards.push({
+      no: no++,
+      vehicleType: 'Mobil',
+      cardNumber: num,
+      fisik: fisikMap.get(key),
+      pasien: pasienMap.get(key),
+    });
+  }
+  for (const num of MOTOR_RWI_LIST) {
+    const key = makeCardKey('Motor', num);
+    allCards.push({
+      no: no++,
+      vehicleType: 'Motor',
+      cardNumber: num,
+      fisik: fisikMap.get(key),
+      pasien: pasienMap.get(key),
+    });
+  }
+
+  const adaDiPosCount = allCards.filter((c) => c.fisik?.statusFisik === 'Ada').length;
+  const diPasienCount = allCards.filter((c) => Boolean(c.pasien)).length;
+  const rusakHilangCount = allCards.filter(
+    (c) => c.fisik?.statusFisik === 'Rusak' || c.fisik?.statusFisik === 'Hilang',
+  ).length;
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Mayapada Hospital Kuningan - General Affairs Operations';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Rekap Audit Kartu Parkir RWI', {
+    views: [{ showGridLines: true }],
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      horizontalCentered: true,
+      margins: {
+        left: 0.3,
+        right: 0.3,
+        top: 0.35,
+        bottom: 0.35,
+        header: 0.15,
+        footer: 0.15,
+      },
+      printTitlesRow: '8:8',
+    },
+  });
+
+  // Column widths A..M (13 columns) balanced for A4 Landscape
+  ws.columns = [
+    { width: 5.5 },  // A: NO
+    { width: 12 },   // B: JENIS KENDARAAN
+    { width: 12 },   // C: NAMA KARTU
+    { width: 16 },   // D: LOKASI / RUANG
+    { width: 12.5 }, // E: TANGGAL AUDIT
+    { width: 16 },   // F: PETUGAS PEMERIKSA
+    { width: 16 },   // G: STATUS FISIK KARTU (STOK DI POS/GA)
+    { width: 13 },   // H: KONDISI FISIK KARTU
+    { width: 15 },   // I: STATUS KARTU DI PASIEN
+    { width: 13 },   // J: NO. RM PASIEN
+    { width: 22 },   // K: NAMA PASIEN / RUANGAN
+    { width: 22 },   // L: KETERANGAN / TEMUAN
+    { width: 20 },   // M: PARAF VERIFIKASI
+  ];
+
+  // Row 1: Banner Title 1 (#0A366C)
+  ws.mergeCells('A1:M1');
+  const r1 = ws.getCell('A1');
+  r1.value = 'MAYAPADA HOSPITAL KUNINGAN — GENERAL AFFAIRS OPERATIONS';
+  r1.fill = NAVY_FILL;
+  r1.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  r1.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 28;
+
+  // Row 2: Banner Title 2 (#0A366C + thick bottom green line #00A859)
+  ws.mergeCells('A2:M2');
+  const r2 = ws.getCell('A2');
+  r2.value = 'REKAPITULASI AUDIT KARTU PARKIR RWI (MOBIL & MOTOR)';
+  r2.fill = NAVY_FILL;
+  r2.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  r2.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(2).height = 22;
+  for (let col = 1; col <= 13; col += 1) {
+    ws.getCell(2, col).border = {
+      bottom: { style: 'thick', color: { argb: 'FF00A859' } },
+    };
+  }
+
+  // Row 3: Meta subtitle strip
+  ws.mergeCells('A3:M3');
+  const r3 = ws.getCell('A3');
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: ${TOTAL_PARKING_RWI_CARDS} (Mobil RWI 1-85 & Motor RWI 1-30)`;
+  r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+  r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
+  r3.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(3).height = 17;
+
+  // Row 4: Spacer
+  ws.getRow(4).height = 8;
+
+  // Rows 5-6: 4 KPI Cards across A:M
+  const kpiCards: Array<{
+    range: string;
+    valRange: string;
+    label: string;
+    value: number;
+    bg: string;
+    accent: string;
+    valColor: string;
+  }> = [
+    {
+      range: 'A5:C5',
+      valRange: 'A6:C6',
+      label: 'TOTAL KARTU TERDAFTAR',
+      value: TOTAL_PARKING_RWI_CARDS,
+      bg: 'FFEFF6FF',
+      accent: 'FF0A366C',
+      valColor: 'FF0A366C',
+    },
+    {
+      range: 'D5:F5',
+      valRange: 'D6:F6',
+      label: 'FISIK KARTU ADA DI POS',
+      value: adaDiPosCount,
+      bg: 'FFECFDF5',
+      accent: 'FF00A859',
+      valColor: 'FF047857',
+    },
+    {
+      range: 'G5:J5',
+      valRange: 'G6:J6',
+      label: 'KARTU BERADA DI PASIEN',
+      value: diPasienCount,
+      bg: 'FFF0F9FF',
+      accent: 'FF0284C7',
+      valColor: 'FF0369A1',
+    },
+    {
+      range: 'K5:M5',
+      valRange: 'K6:M6',
+      label: 'KARTU RUSAK / HILANG',
+      value: rusakHilangCount,
+      bg: 'FFFFF1F2',
+      accent: 'FFE11D48',
+      valColor: 'FFBE123C',
+    },
+  ];
+
+  ws.getRow(5).height = 17;
+  ws.getRow(6).height = 24;
+
+  for (const card of kpiCards) {
+    ws.mergeCells(card.range);
+    ws.mergeCells(card.valRange);
+    const labelCell = ws.getCell(card.range.split(':')[0]);
+    const valCell = ws.getCell(card.valRange.split(':')[0]);
+
+    labelCell.value = card.label;
+    labelCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF475569' } };
+    labelCell.alignment = { horizontal: 'center', vertical: 'bottom' };
+
+    valCell.value = card.value;
+    valCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: card.valColor } };
+    valCell.alignment = { horizontal: 'center', vertical: 'top' };
+
+    // Apply unified card fill & crisp top accent border across merged range bounds
+    const startCol = ws.getCell(card.range.split(':')[0]).col as unknown as number;
+    const endCol = ws.getCell(card.range.split(':')[1]).col as unknown as number;
+    for (let c = startCol; c <= endCol; c += 1) {
+      const topC = ws.getCell(5, c);
+      const botC = ws.getCell(6, c);
+      topC.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: card.bg } };
+      botC.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: card.bg } };
+      topC.border = {
+        top: { style: 'medium', color: { argb: card.accent } },
+        left: c === startCol ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+        right: c === endCol ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+      };
+      botC.border = {
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: c === startCol ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+        right: c === endCol ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+      };
+    }
+  }
+
+  // Row 7: Spacer
+  ws.getRow(7).height = 10;
+
+  // Row 8: Table Header (13 columns A..M)
+  const headers = [
+    'NO',
+    'JENIS KENDARAAN',
+    'NAMA KARTU',
+    'LOKASI / RUANG',
+    'TANGGAL AUDIT',
+    'PETUGAS PEMERIKSA',
+    'STATUS FISIK KARTU (STOK DI POS/GA)',
+    'KONDISI FISIK KARTU',
+    'STATUS KARTU DI PASIEN',
+    'NO. RM PASIEN',
+    'NAMA PASIEN / RUANGAN',
+    'KETERANGAN / TEMUAN',
+    'PARAF VERIFIKASI (HK, REGIS, KASIR, KANIT GA, KANIT REGIS, KANIT KASIR)',
+  ];
+
+  const headerRow = ws.getRow(8);
+  headerRow.height = 38;
+  headers.forEach((title, idx) => {
+    const cell = headerRow.getCell(idx + 1);
+    cell.value = title;
+    cell.fill = NAVY_FILL;
+    cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF0A366C' } },
+      left: { style: 'thin', color: { argb: 'FF3B5F8C' } },
+      right: { style: 'thin', color: { argb: 'FF3B5F8C' } },
+      bottom: { style: 'medium', color: { argb: 'FF00A859' } },
+    };
+  });
+
+  // Rows 9..123: All 115 cards
+  let rowIdx = 9;
+  for (const item of allCards) {
+    const f = item.fisik;
+    const p = item.pasien;
+    const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
+    const isOverdue = Boolean(p && loanDays > 7);
+
+    const statusFisikLabel = f?.statusFisik
+      ? f.statusFisik === 'Ada'
+        ? 'Ada di Pos/GA'
+        : f.statusFisik
+      : p
+        ? 'Tidak di Pos (Di Pasien)'
+        : 'Belum Diaudit';
+
+    const kondisiFisikLabel = f?.statusFisik
+      ? f.statusFisik === 'Ada'
+        ? 'Baik'
+        : f.statusFisik
+      : '-';
+
+    const statusPasienLabel = p ? (isOverdue ? `Overdue (${loanDays} hr)` : `Aktif (${loanDays} hr)`) : '-';
+    const namaRuangLabel = p
+      ? [p.namaPasien || '-', p.ruang ? `Ruang ${p.ruang}` : ''].filter(Boolean).join(' / ')
+      : '-';
+    const lokasiRuang = p?.ruang ? p.ruang : f ? 'Pos / Unit GA' : '-';
+    const tanggalAudit = f?.tanggalAudit
+      ? fmtDdMmYyyy(f.tanggalAudit)
+      : p?.tanggalPeminjaman
+        ? fmtDdMmYyyy(p.tanggalPeminjaman)
+        : '-';
+    const petugas = f?.petugas || p?.petugas || userName || '-';
+    const keterangan = [f?.keterangan, p?.keterangan].filter(Boolean).join(' | ') || '-';
+
+    const row = ws.getRow(rowIdx);
+    row.height = 18;
+    const values = [
+      item.no,
+      item.vehicleType,
+      item.cardNumber,
+      lokasiRuang,
+      tanggalAudit,
+      petugas,
+      statusFisikLabel,
+      kondisiFisikLabel,
+      statusPasienLabel,
+      p?.noRm || '-',
+      namaRuangLabel,
+      keterangan,
+      '',
+    ];
+
+    const isAlt = item.no % 2 === 0;
+    values.forEach((v, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = v;
+      cell.border = THIN_BORDER;
+      cell.font = { name: 'Calibri', size: 9, color: { argb: 'FF1E293B' } };
+      cell.alignment = {
+        horizontal:
+          cIdx === 0 || cIdx === 1 || cIdx === 2 || cIdx === 4 || cIdx === 6 || cIdx === 7 || cIdx === 8 || cIdx === 9
+            ? 'center'
+            : 'left',
+        vertical: 'middle',
+        wrapText: true,
+      };
+      if (isAlt) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      }
+    });
+
+    // Subtle semantic tints for status cells
+    const statusFisikCell = row.getCell(7);
+    if (f?.statusFisik === 'Ada') {
+      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
+      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF166534' } };
+    } else if (f?.statusFisik === 'Rusak') {
+      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
+    } else if (f?.statusFisik === 'Hilang') {
+      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF991B1B' } };
+    }
+
+    if (p) {
+      const statusPasienCell = row.getCell(9);
+      statusPasienCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: isOverdue ? 'FFFEE2E2' : 'FFE0F2FE' },
+      };
+      statusPasienCell.font = {
+        name: 'Calibri',
+        size: 9,
+        bold: true,
+        color: { argb: isOverdue ? 'FF991B1B' : 'FF075985' },
+      };
+    }
+
+    rowIdx += 1;
+  }
+
+  // 2. Footer Pengesahan & Paraf Tanpa Kotak (Sejajar Kolom A–M)
+  // Sisakan 2 baris kosong setelah baris terakhir tabel (tanpa border, tanpa warna latar)
+  for (let i = 0; i < 2; i += 1) {
+    const blankRow = ws.getRow(rowIdx++);
+    blankRow.height = 16;
+    for (let c = 1; c <= 13; c += 1) {
+      const cell = blankRow.getCell(c);
+      cell.fill = WHITE_FILL;
+      cell.border = NO_BORDER;
+    }
+  }
+
+  // Helper to style borderless plain-white signature label row
+  const applySignatoryRow = (
+    rNum: number,
+    leadText: string,
+    col1Text: string,
+    col2Text: string,
+    col3Text: string,
+  ) => {
+    const row = ws.getRow(rNum);
+    row.height = 20;
+    for (let c = 1; c <= 13; c += 1) {
+      const cell = row.getCell(c);
+      cell.fill = WHITE_FILL;
+      cell.border = NO_BORDER;
+    }
+    ws.mergeCells(`A${rNum}:B${rNum}`);
+    ws.mergeCells(`D${rNum}:F${rNum}`);
+    ws.mergeCells(`H${rNum}:J${rNum}`);
+    ws.mergeCells(`L${rNum}:M${rNum}`);
+
+    const lead = ws.getCell(`A${rNum}`);
+    lead.value = leadText;
+    lead.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    lead.alignment = { horizontal: 'left', vertical: 'middle' };
+
+    const c1 = ws.getCell(`D${rNum}`);
+    c1.value = col1Text;
+    c1.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    c1.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    const c2 = ws.getCell(`H${rNum}`);
+    c2.value = col2Text;
+    c2.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    c2.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    const c3 = ws.getCell(`L${rNum}`);
+    c3.value = col3Text;
+    c3.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    c3.alignment = { horizontal: 'center', vertical: 'middle' };
+  };
+
+  // Baris Pertama (MEMBUAT)
+  applySignatoryRow(rowIdx++, 'MEMBUAT,', 'PARAF HK', 'PARAF REGIS', 'PARAF KASIR');
+
+  // Sisakan 3 baris kosong dengan tinggi cukup untuk ruang tanda tangan/paraf
+  for (let i = 0; i < 3; i += 1) {
+    const sigSpace = ws.getRow(rowIdx++);
+    sigSpace.height = 24;
+    for (let c = 1; c <= 13; c += 1) {
+      const cell = sigSpace.getCell(c);
+      cell.fill = WHITE_FILL;
+      cell.border = NO_BORDER;
+    }
+  }
+
+  // Baris Kedua (MENGETAHUI)
+  applySignatoryRow(rowIdx++, 'MENGETAHUI,', 'PARAF KANIT GA', 'PARAF KANIT REGIS', 'PARAF KANIT KASIR');
+
+  // 3 baris kosong tambahan untuk ruang tanda tangan baris kedua
+  for (let i = 0; i < 3; i += 1) {
+    const sigSpace = ws.getRow(rowIdx++);
+    sigSpace.height = 24;
+    for (let c = 1; c <= 13; c += 1) {
+      const cell = sigSpace.getCell(c);
+      cell.fill = WHITE_FILL;
+      cell.border = NO_BORDER;
+    }
+  }
+
+  // Download .xlsx
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const todayStr = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `Rekapitulasi-Audit-Kartu-Parkir-RWI-${todayStr}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

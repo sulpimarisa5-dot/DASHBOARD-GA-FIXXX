@@ -2,6 +2,11 @@ import { HeartHandshake } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
+import {
+  normalizePlateInput,
+  validateEvenPlate,
+  validateOddPlate,
+} from '../../../utils/plateValidation';
 
 const inputCls = 'w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs';
 
@@ -56,10 +61,7 @@ const formatNomorKartuSummary = (r: Record<string, string>) => {
   return parts.length > 0 ? parts.join(' | ') : '-';
 };
 
-const plateParity = (v: string) => {
-  const digits = v.replace(/\D/g, '');
-  return digits ? Number(digits[digits.length - 1]) % 2 : null;
-};
+
 
 const HISTORY_COLUMNS = [
   'Nomor Pendaftaran',
@@ -152,6 +154,15 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     setRealTimeDate(todayIso());
   };
 
+  const oddPlateError =
+    isRwi && hasParkingCard && jenisKendaraan === 'Mobil'
+      ? validateOddPlate(nopolGanjil)
+      : null;
+  const evenPlateError =
+    isRwi && hasParkingCard && jenisKendaraan === 'Mobil'
+      ? validateEvenPlate(nopolGenap)
+      : null;
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -159,11 +170,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       return setError('Data pasien RWI tidak ditemukan.');
     }
     if (hasParkingCard && jenisKendaraan === 'Mobil') {
-      if (plateParity(nopolGanjil) !== 1) {
-        return setError('Nopol Ganjil Kendaraan harus berangka terakhir ganjil.');
-      }
-      if (plateParity(nopolGenap) !== 0) {
-        return setError('Nopol Genap Kendaraan harus berangka terakhir genap.');
+      const oddErr = validateOddPlate(nopolGanjil);
+      const evenErr = validateEvenPlate(nopolGenap);
+      if (oddErr || evenErr) {
+        return;
       }
     }
     const cleanDeposit = deposit.replace(/\D/g, '');
@@ -459,9 +469,15 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                           type="text"
                           required
                           value={nopolGanjil}
-                          onChange={(e) => setNopolGanjil(e.target.value.toUpperCase())}
-                          className={inputCls}
+                          onChange={(e) => setNopolGanjil(normalizePlateInput(e.target.value))}
+                          placeholder="Contoh: B 1235 ABC"
+                          className={`${inputCls} ${oddPlateError ? 'border-rose-500 dark:border-rose-500' : ''}`}
                         />
+                        {oddPlateError && (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            {oddPlateError}
+                          </p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold mb-1">
@@ -471,9 +487,15 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                           type="text"
                           required
                           value={nopolGenap}
-                          onChange={(e) => setNopolGenap(e.target.value.toUpperCase())}
-                          className={inputCls}
+                          onChange={(e) => setNopolGenap(normalizePlateInput(e.target.value))}
+                          placeholder="Contoh: B 1234 ABC"
+                          className={`${inputCls} ${evenPlateError ? 'border-rose-500 dark:border-rose-500' : ''}`}
                         />
+                        {evenPlateError && (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            {evenPlateError}
+                          </p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold mb-1">
@@ -505,7 +527,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       </div>
                     </>
                   )}
-                  {(jenisKartu === 'Kartu Akses' || jenisKartu === 'Kartu Parkir dan Kartu Akses') && (
+                  {jenisKartu === 'Kartu Parkir dan Kartu Akses' && (
                   <div>
                     <label className="block text-xs font-semibold mb-1">No. Kamar</label>
                     <select disabled={!isRwi} required value={noRuangan} onChange={(e) => setNoRuangan(e.target.value)} className={inputCls}><option value="">-- Pilih No. Kamar --</option><option value="5001">5001</option><option value="5002">5002</option><option value="5003">5003</option><option value="5005">5005</option><option value="5006">5006</option><option value="5007">5007</option><option value="5008">5008</option><option value="5009">5009</option><option value="5010">5010</option><option value="5011-1">5011-1</option><option value="5011-2">5011-2</option><option value="5011-3">5011-3</option><option value="5011-5">5011-5</option><option value="5011-6">5011-6</option><option value="5012-1">5012-1</option><option value="5012-2">5012-2</option><option value="5012-3">5012-3</option><option value="5012-5">5012-5</option><option value="5012-6">5012-6</option><option value="5015">5015</option><option value="5016">5016</option><option value="5017">5017</option><option value="5018">5018</option><option value="5019">5019</option><option value="5020">5020</option><option value="5021">5021</option><option value="7001">7001</option><option value="7002">7002</option><option value="7003">7003</option><option value="7005">7005</option><option value="7006-1">7006-1</option><option value="7006-2">7006-2</option><option value="7007">7007</option><option value="7008-1">7008-1</option><option value="7008-2">7008-2</option><option value="7009-1">7009-1</option><option value="7009-2">7009-2</option><option value="7009-3">7009-3</option><option value="7010-1">7010-1</option><option value="7010-2">7010-2</option><option value="7010-3">7010-3</option><option value="7011-1">7011-1</option><option value="7011-2">7011-2</option><option value="7011-3">7011-3</option><option value="7011-5">7011-5</option><option value="7011-6">7011-6</option><option value="7012-1">7012-1</option><option value="7012-2">7012-2</option><option value="7015-1">7015-1</option><option value="7015-2">7015-2</option><option value="7015-3">7015-3</option><option value="7015-5">7015-5</option><option value="7015-6">7015-6</option><option value="7016-1">7016-1</option><option value="7016-2">7016-2</option><option value="7016-3">7016-3</option><option value="7016-5">7016-5</option><option value="7016-6">7016-6</option><option value="7017">7017</option><option value="8001">8001</option><option value="8002">8002</option><option value="8003">8003</option><option value="8004">8004</option><option value="8005">8005</option><option value="8006">8006</option><option value="8007">8007</option><option value="8008">8008</option><option value="8009">8009</option><option value="8010">8010</option><option value="8011-1">8011-1</option><option value="8011-2">8011-2</option><option value="8012-1">8012-1</option><option value="8012-2">8012-2</option><option value="8015-1">8015-1</option><option value="8015-2">8015-2</option><option value="8016-1">8016-1</option><option value="8016-2">8016-2</option><option value="8017-1">8017-1</option><option value="8017-2">8017-2</option><option value="8017-3">8017-3</option><option value="8018-1">8018-1</option><option value="8018-2">8018-2</option><option value="8019">8019</option></select>
@@ -546,7 +568,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer"
+                disabled={isRwi && Boolean(oddPlateError || evenPlateError)}
+                className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isRwi ? 'Simpan' : 'Next'}
               </button>

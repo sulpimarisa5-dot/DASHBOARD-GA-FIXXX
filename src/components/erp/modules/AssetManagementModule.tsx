@@ -25,8 +25,10 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { formatIdr, hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
+import { exportAssetMaintenancePdf } from '../../../utils/assetMaintenancePdf';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
+import { AssetAuditWorkspace } from '../AssetAuditWorkspace';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
@@ -119,8 +121,6 @@ export function AssetManagementModule({
   const [maintenance, setMaintenance] = useState<AssetMaintenanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [subMenu, setSubMenu] = useState<'rekap'|'audit'>('rekap');
-  const [auditForm, setAuditForm] = useState({ tanggal:'', hasil:'Sesuai', keterangan:'', assetCode:'' });
-  const [assetAudits, setAssetAudits] = useState<Array<Record<string,string>>>(() => loadLocalCollection<Record<string,string>>('assetAudits'));
   const [tab, setTab] = useState<'all' | 'active' | 'transfers' | 'maintenance' | 'nonactive' | null>(null);
 
   const [search, setSearch] = useState('');
@@ -661,17 +661,13 @@ export function AssetManagementModule({
   const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
   const exportAssetPdf = (code: string) => {
     const a = assets.find((x) => x.assetCode === code);
-    const cols = ['Nama Aset','Kode Aset','Merk','Tipe','Spesifikasi','Harga Beli','Supplier','Jenis Aset','Kondisi','Harga Beli','Lantai','Unit Ruang','Lokasi','PIC','Riwayat Perpindahan','Riwayat Pemeliharaan'];
-    const row: Record<string,string> = a ? {
-      'Nama Aset': a.name, 'Kode Aset': a.assetCode, Merk: a.categoryName||'-', Tipe: a.assetType||'-',
-      Spesifikasi: a.specification||'-', 'Harga Beli': a.purchaseValue?formatIdr(a.purchaseValue):'-',
-      Supplier: a.supplier||'-', 'Jenis Aset': (a.description||'').replace('Jenis Aset: ','').split(' | ')[0]||'-',
-      Kondisi: a.condition, Lantai: a.locationName, 'Unit Ruang': a.departmentName||'-',
-      Lokasi: a.locationNote||'-', PIC: a.responsiblePerson||'-',
-      'Riwayat Perpindahan': transfers.filter((t)=>t.assetCode===code).map((t)=>`${fmtDdMmYyyy(t.transferDate)}: ${t.fromLocation}/${t.fromDepartment} -> ${t.toLocation}/${t.toDepartment}`).join('; ')||'-',
-      'Riwayat Pemeliharaan': maintenance.filter((m)=>m.assetCode===code).map((m)=>`${fmtDdMmYyyy(m.maintenanceDate)}: ${m.maintenanceType} (${m.vendor||'-'}) ${formatIdr(m.cost)} Selesai`).join('; ')||'-',
-    } : { 'Nama Aset': code, 'Kode Aset': code };
-    exportRowsToPdf(`Aset-${code}`, `Data Aset ${code}`, cols, [row], { generatedBy: userName });
+    exportAssetMaintenancePdf({
+      assetCode: code,
+      asset: a,
+      maintenanceList: maintenance.filter((m) => m.assetCode === code),
+      transferList: transfers.filter((t) => t.assetCode === code),
+      generatedBy: userName,
+    });
   };
   const transferExportColumns = [
     'Kode Inventaris',
@@ -805,28 +801,13 @@ export function AssetManagementModule({
         <button type="button" onClick={() => setSubMenu('audit')} className={`px-4 py-2 rounded-full text-xs font-bold ${subMenu==='audit'?'bg-blue-600 text-white':'border border-slate-200 dark:border-slate-700'}`}>Audit Aset</button>
       </div>
       {subMenu === 'audit' ? (
-        <div className="space-y-3">
-          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <h2 className="text-sm font-bold">Audit Aset</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div><label className="block text-xs font-semibold mb-1">Kode Inventaris</label><select value={auditForm.assetCode} onChange={(e)=>setAuditForm({...auditForm,assetCode:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">Pilih aset</option>{assets.map((a)=><option key={a.id} value={a.assetCode}>{a.assetCode} - {a.name}</option>)}</select></div>
-              <div><label className="block text-xs font-semibold mb-1">Tanggal Audit</label><input type="date" value={auditForm.tanggal} onChange={(e)=>setAuditForm({...auditForm,tanggal:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-              <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" value={auditForm.keterangan} onChange={(e)=>setAuditForm({...auditForm,keterangan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={()=>setAuditForm({...auditForm,hasil:'Sesuai'})} className={`px-4 py-2 rounded-lg text-xs font-bold text-white ${auditForm.hasil==='Sesuai'?'bg-emerald-600 ring-2 ring-emerald-300':'bg-emerald-400'}`}>Sesuai</button>
-              <button type="button" onClick={()=>setAuditForm({...auditForm,hasil:'Tidak Sesuai'})} className={`px-4 py-2 rounded-lg text-xs font-bold text-white ${auditForm.hasil==='Tidak Sesuai'?'bg-red-600 ring-2 ring-red-300':'bg-red-400'}`}>Tidak Sesuai</button>
-              <button type="button" onClick={()=>{ if(!auditForm.assetCode||!auditForm.tanggal) return; const next=[{id:`audit-${Date.now()}`,...auditForm},...assetAudits]; setAssetAudits(next); saveLocalCollection('assetAudits',next); }} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Simpan Audit</button>
-            </div>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-            <table className="w-full text-left text-xs"><thead className="bg-slate-50 dark:bg-slate-900/70"><tr>
-              <th className="px-4 py-3 font-semibold">Kode Inventaris</th><th className="px-4 py-3 font-semibold">Nama Aset</th><th className="px-4 py-3 font-semibold">Merk</th><th className="px-4 py-3 font-semibold">Tipe</th><th className="px-4 py-3 font-semibold">Lokasi</th><th className="px-4 py-3 font-semibold">Unit</th><th className="px-4 py-3 font-semibold">Kondisi</th><th className="px-4 py-3 font-semibold">Status</th><th className="px-4 py-3 font-semibold">Tanggal Audit</th><th className="px-4 py-3 font-semibold">Hasil Audit</th><th className="px-4 py-3 font-semibold">Keterangan</th>
-            </tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {assets.map((a)=>{ const au=assetAudits.find((x)=>x.assetCode===a.assetCode); return (<tr key={a.id}><td className="px-4 py-3 font-mono font-semibold">{a.assetCode}</td><td className="px-4 py-3 font-semibold">{a.name}</td><td className="px-4 py-3">{a.categoryName||'-'}</td><td className="px-4 py-3">{a.assetType||'-'}</td><td className="px-4 py-3">{a.locationName}{a.locationNote?` — ${a.locationNote}`:''}</td><td className="px-4 py-3">{a.departmentName||'-'}</td><td className="px-4 py-3">{a.condition}</td><td className="px-4 py-3">{a.status}</td><td className="px-4 py-3">{au?.tanggal||'-'}</td><td className={`px-4 py-3 font-bold ${au?.hasil==='Tidak Sesuai'?'text-red-600':'text-emerald-600'}`}>{au?.hasil||'-'}</td><td className="px-4 py-3">{au?.keterangan||'-'}</td></tr>); })}
-            </tbody></table>
-          </div>
-        </div>
+        <AssetAuditWorkspace
+          assets={assets}
+          maintenance={maintenance}
+          transfers={transfers}
+          userName={userName}
+          onSyncAssets={load}
+        />
       ) : (<>
       {/* Highlight: klik untuk menampilkan daftar / riwayatnya */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
