@@ -293,7 +293,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'D6',
       label: 'TOTAL VOLUME BBM',
       color: COLORS.ocean,
-      formula: `=SUM(E${rfidDataStart}:E${rfidDataEnd})`,
+      formula: `=SUM(G${rfidDataStart}:G${rfidDataEnd})`,
       result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
       numFmt: '0.00 "L"',
     },
@@ -302,7 +302,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'H6',
       label: 'TOTAL BIAYA RFID (BBM)',
       color: COLORS.emerald,
-      formula: `=SUM(G${rfidDataStart}:G${rfidDataEnd})`,
+      formula: `=SUM(F${rfidDataStart}:F${rfidDataEnd})`,
       result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
       numFmt: '"Rp "#,##0',
     },
@@ -429,14 +429,14 @@ export async function exportVehicleCardUsageExcel({
   rfidTotalRow.height = 24;
   wsRfid.mergeCells(`A${rfidTotalRowNum}:D${rfidTotalRowNum}`);
   rfidTotalRow.getCell(1).value = 'TOTAL';
-  rfidTotalRow.getCell(5).value = {
-    formula: `=SUM(E${rfidDataStart}:E${rfidDataEnd})`,
-    result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
+  rfidTotalRow.getCell(5).value = '';
+  rfidTotalRow.getCell(6).value = {
+    formula: `=SUM(F${rfidDataStart}:F${rfidDataEnd})`,
+    result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
   };
-  rfidTotalRow.getCell(6).value = '';
   rfidTotalRow.getCell(7).value = {
     formula: `=SUM(G${rfidDataStart}:G${rfidDataEnd})`,
-    result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
+    result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
   };
   for (let c = 8; c <= 11; c++) rfidTotalRow.getCell(c).value = '';
   for (let c = 1; c <= 11; c++) {
