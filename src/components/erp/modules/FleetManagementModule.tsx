@@ -1334,6 +1334,7 @@ export function FleetManagementModule({
                       <th className="px-4 py-3 font-semibold">Keperluan &amp; Catatan/Bukti</th>
                       <th className="px-4 py-3 font-semibold">BBM (L)</th>
                       <th className="px-4 py-3 font-semibold">Saldo Awal</th>
+                      <th className="px-4 py-3 font-semibold">Pemakaian (Rp)</th>
                       <th className="px-4 py-3 font-semibold">Saldo Akhir</th>
                       <th className="px-4 py-3 font-semibold">User</th>
                       <th className="px-4 py-3 font-semibold">Portal</th>
@@ -1357,7 +1358,7 @@ export function FleetManagementModule({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {displayCardRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={cardTab === 'RFID' ? 11 : 12} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={cardTab === 'RFID' ? 12 : 12} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       Belum ada catatan pemakaian Kartu {cardTab}. Klik tombol &ldquo;Catat Pemakaian Kartu {cardTab}&rdquo; untuk menambahkan data.
                     </td>
                   </tr>
@@ -1413,6 +1414,9 @@ export function FleetManagementModule({
                             </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
                               {formatIdr(saldoAwal)}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold text-[#0077B6] dark:text-sky-400">
+                              {formatIdr(getUsageSpendAmount(r))}
                             </td>
                             <td className="px-4 py-3 font-mono font-semibold text-[#0D3B7A] dark:text-sky-300">
                               {formatIdr(r.balanceAfter)}
