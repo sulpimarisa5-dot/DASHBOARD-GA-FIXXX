@@ -490,16 +490,12 @@ export function VehicleMaintenanceModule({
     setSubTab('pencucian');
     setWashPlateFilter(unit.plateNumber);
     if (source === 'slot' && existingRecord) {
-      // Klik kolom M1/M2/M3/R: kartu realisasi hanya tampil pada tanggal
-      // jadwalnya; belum masuk tanggal / sudah terlewat tidak ditampilkan.
+      // Klik badge M1/M2/M3/R: muncul halaman Pembersihan Kendaraan per plat (Melihat/Mengisi).
       setCleaningUnit({
         plateNumber: unit.plateNumber,
         vehicleLabel: unit.vehicleLabel,
-        mode: 'mengisi',
+        mode: 'melihat',
       });
-      if ((existingRecord.washDate || '').slice(0, 10) === getTodayIso()) {
-        handleOpenWashRealization(existingRecord);
-      }
       return;
     }
     // Klik plat kendaraan: tampilkan sub menu Melihat / Mengisi.
