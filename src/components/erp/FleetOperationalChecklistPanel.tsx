@@ -233,7 +233,7 @@ export function FleetOperationalChecklistPanel({
   const [odometerTerbaru, setOdometerTerbaru] = useState<string>('');
   const [generalNotes, setGeneralNotes] = useState<string>('');
   const [driverName, setDriverName] = useState('');
-  const [staffGaName, setStaffGaName] = useState(userName);
+  const [staffGaName, setStaffGaName] = useState('');
   const [igdName, setIgdName] = useState('');
   const [driverSignature, setDriverSignature] = useState('');
   const [staffGaSignature, setStaffGaSignature] = useState('');
@@ -364,7 +364,7 @@ export function FleetOperationalChecklistPanel({
       );
       setGeneralNotes(activeLog.generalNotes ?? '');
       setDriverName(activeLog.driverParaf || activeLog.picName || '');
-      setStaffGaName(activeLog.staffGaParaf || userName);
+      setStaffGaName(activeLog.staffGaParaf || '');
       setIgdName(activeLog.igdParaf || '');
       setDriverSignature(activeLog.signatureData || '');
       setStaffGaSignature(activeLog.staffGaSignatureData || '');
@@ -376,7 +376,7 @@ export function FleetOperationalChecklistPanel({
       );
       setGeneralNotes('');
       setDriverName('');
-      setStaffGaName(userName);
+      setStaffGaName('');
       setIgdName('');
       setDriverSignature('');
       setStaffGaSignature('');
@@ -400,8 +400,10 @@ export function FleetOperationalChecklistPanel({
   const isIgdEditOnly = Boolean(
     isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData,
   );
-  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly || Boolean(savedActiveLog);
+  const isStaffGaEditOnly = Boolean(savedActiveLog && selectedShift === 'P' && !isSundayOrTanggalMerah(logDate) && !savedActiveLog.staffGaSignatureData);
+  const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly || isStaffGaEditOnly || Boolean(savedActiveLog);
   const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
+  const isStaffGaLocked = activeShiftStatus.locked || readOnlyMode;
   // Aturan TTD Dokumentasi & Validasi Pemeriksaan:
   // Senin-Sabtu: Driver (Pagi/Siang/Malam) + HK/Staff GA (Pagi saja);
   // Ambulance ditambah Kanit/PJ IGD (Pagi/Siang/Malam).
@@ -416,9 +418,9 @@ export function FleetOperationalChecklistPanel({
         staffGaSignature,
         isAmbulance && isIgdEditOnly,
         igdSignature,
-        staffGaRequired,
+        staffGaRequired && isStaffGaEditOnly,
       ),
-    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, staffGaRequired, selectedShift, isIgdEditOnly],
+    [items, driverSignature, staffGaSignature, isAmbulance, igdSignature, staffGaRequired, selectedShift, isIgdEditOnly, isStaffGaEditOnly],
   );
 
   const itemByKey = useMemo(() => {
@@ -527,7 +529,7 @@ export function FleetOperationalChecklistPanel({
   const currentShiftKey = `${selectedPlate}|${logDate}|${selectedShift}`;
 
   const handleSave = async () => {
-    if (isIgdEditOnly ? isIgdLocked : isLocked) {
+    if (isIgdEditOnly ? isIgdLocked : isStaffGaEditOnly ? isStaffGaLocked : isLocked) {
       setFeedback({
         type: 'err',
         text: activeShiftStatus.reason || `Shift ${selectedShift} (${formatIsoToDdMmYyyy(logDate)}) terkunci otomatis.`,
@@ -577,7 +579,7 @@ export function FleetOperationalChecklistPanel({
         shift: selectedShift,
         items,
         driverParaf: driverName.trim() || userName,
-        staffGaParaf: staffGaRequired ? staffGaName.trim() || userName : '',
+        staffGaParaf: staffGaRequired ? staffGaName.trim() : '',
         staffGaSignatureData: staffGaRequired ? staffGaSignature : '',
         igdParaf: isAmbulance ? igdName.trim() : '',
         igdSignatureData: isAmbulance ? igdSignature : '',
@@ -835,7 +837,10 @@ export function FleetOperationalChecklistPanel({
                         ? 'upcoming'
                         : getTransportationShiftPhase(sc.key, nowTick);
 
-                  const headerColorCls = isSaved
+                  const isDraft = Boolean(logByShift[sc.key] && sc.key === 'P' && !logByShift[sc.key]?.staffGaSignatureData);
+                  const headerColorCls = isDraft
+                    ? 'bg-blue-600 text-white'
+                    : isSaved
                     ? 'bg-[#00A859] text-white'
                     : colPhase === 'elapsed' || colPhase === 'active'
                       ? 'bg-[#DC2626] text-white'
@@ -855,7 +860,7 @@ export function FleetOperationalChecklistPanel({
                         <span>{sc.headerLabel}</span>
                       </div>
                       <div className="text-[10px] text-white/90 font-medium mt-0.5 whitespace-nowrap">
-                        {sc.windowLabel} {isSaved ? '· ✓' : colPhase === 'upcoming' ? '· Belum' : '· Belum Isi'}
+                        {sc.windowLabel} {isDraft ? '· Draft' : isSaved ? '· ✓' : colPhase === 'upcoming' ? '· Belum' : '· Belum Isi'}
                       </div>
                     </th>
                   );
@@ -1035,17 +1040,19 @@ export function FleetOperationalChecklistPanel({
             />
           </div>
 
-          {/* Card 2: TTD DIGITAL HK/STAFF GA (Senin-Sabtu, Pagi saja) */}
+          {/* Card 2: TTD STAFF GA (Senin-Sabtu, Pagi saja) */}
           {staffGaRequired && (
           <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/70 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#00A859] dark:text-emerald-400">
-                TTD DIGITAL HK/STAFF GA
+                TTD STAFF GA
               </span>
               {staffGaSignature ? (
                 <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Terisi</span>
-              ) : (
+              ) : isStaffGaEditOnly ? (
                 <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Wajib</span>
+              ) : (
+                <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">Tidak Wajib</span>
               )}
             </div>
             <div>
@@ -1054,7 +1061,7 @@ export function FleetOperationalChecklistPanel({
               </label>
               <input
                 type="text"
-                disabled={isLocked}
+                disabled={isStaffGaEditOnly ? isStaffGaLocked : isLocked}
                 value={staffGaName}
                 onChange={(e) => setStaffGaName(e.target.value)}
                 placeholder="Nama staff GA"
@@ -1065,7 +1072,7 @@ export function FleetOperationalChecklistPanel({
               label="Tanda Tangan Digital"
               value={staffGaSignature}
               onChange={setStaffGaSignature}
-              disabled={isLocked}
+              disabled={isStaffGaEditOnly ? isStaffGaLocked : isLocked}
             />
           </div>
           )}
@@ -1148,7 +1155,7 @@ export function FleetOperationalChecklistPanel({
 
             <button
               type="button"
-              disabled={saving || (isIgdEditOnly ? isIgdLocked : isLocked)}
+              disabled={saving || (isIgdEditOnly ? isIgdLocked : isStaffGaEditOnly ? isStaffGaLocked : isLocked)}
               onClick={handleSave}
               className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-bold shadow-lg transition-all disabled:opacity-50 ${
                 isButtonShowingSaved
