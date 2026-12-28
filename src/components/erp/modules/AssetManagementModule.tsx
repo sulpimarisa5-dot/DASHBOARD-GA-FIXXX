@@ -257,7 +257,7 @@ export function AssetManagementModule({
 
   const filtered = useMemo(() => {
     return assets.filter((a) => {
-      if (tab === 'active' && a.status === 'Dihapuskan') return false;
+      if ((tab === 'active' || tab === 'all') && a.status === 'Dihapuskan') return false;
       if (tab === 'nonactive' && a.status !== 'Dihapuskan') return false;
       const q = search.trim().toLowerCase();
       if (
@@ -989,7 +989,7 @@ export function AssetManagementModule({
                           <td className="px-4 py-3">
                             <div className="inline-flex items-center gap-1">
                               <button type="button" title="Lihat PDF" onClick={() => exportAssetPdf(a.assetCode, 'view')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Eye className="w-3.5 h-3.5" /></button>
-                              <button type="button" title="Download PDF" onClick={() => exportAssetPdf(a.assetCode, 'download')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Download className="w-3.5 h-3.5" /></button>
+                              {tab === 'all' && <button type="button" title="Download PDF" onClick={() => exportAssetPdf(a.assetCode, 'download')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Download className="w-3.5 h-3.5" /></button>}
                             </div>
                           </td>
                           <td className="px-4 py-3 text-right">
