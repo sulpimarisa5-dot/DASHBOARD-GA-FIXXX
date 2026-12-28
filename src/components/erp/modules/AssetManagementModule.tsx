@@ -914,6 +914,7 @@ export function AssetManagementModule({
                     <th className="px-4 py-3 font-semibold">Nama Aset</th>
                     <th className="px-4 py-3 font-semibold">Merk</th>
                     <th className="px-4 py-3 font-semibold">Tipe</th>
+                    <th className="px-4 py-3 font-semibold">No. Seri</th>
                     <th className="px-4 py-3 font-semibold">Lokasi</th>
                     <th className="px-4 py-3 font-semibold">Unit</th>
                     <th className="px-4 py-3 font-semibold">Kondisi</th>
@@ -923,9 +924,9 @@ export function AssetManagementModule({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
-                    <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
+                    <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
                   ) : paged.length === 0 ? (
-                    <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
+                    <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
                   ) : (
                     paged.map((a) => {
                       const photos = getAssetPhotoList(a);
@@ -944,6 +945,7 @@ export function AssetManagementModule({
                           </td>
                           <td className="px-4 py-3">{a.categoryName || '-'}</td>
                           <td className="px-4 py-3">{a.assetType || '-'}</td>
+                          <td className="px-4 py-3">{(a as any).serialNumber || '-'}</td>
                           <td className="px-4 py-3">
                             <div className="font-medium text-slate-800 dark:text-slate-100">
                               {a.locationName}
@@ -996,7 +998,7 @@ export function AssetManagementModule({
                                         code: a.assetCode,
                                         merk: a.categoryName || '',
                                         tipe: a.assetType || '',
-                                        serialNumber: '',
+                                        serialNumber: (a as any).serialNumber || '',
                                         condition: a.condition === 'Rusak' ? 'Rusak' : 'Baik',
                                         notes: '',
                                       });
