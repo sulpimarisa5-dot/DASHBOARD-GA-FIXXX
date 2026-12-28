@@ -1444,7 +1444,7 @@ export function AssetManagementModule({
                           required
                           disabled={mutasiLocked}
                           value={party[key]}
-                          onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); }}
+                          onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); if (title === 'Pihak Yang Menerima' && key === 'name') setReceiverSignName(e.target.value); }}
                           placeholder={placeholder}
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                         />
@@ -1490,7 +1490,7 @@ export function AssetManagementModule({
                 <div>
                   <label className="block text-xs font-semibold mb-1">Kondisi</label>
                   <select
-                    disabled={mutasiLocked || bAutolock}
+                    disabled={mutasiLocked}
                     value={serahTerimaItem.condition}
                     onChange={(e) =>
                       updateSerahTerimaItem({
