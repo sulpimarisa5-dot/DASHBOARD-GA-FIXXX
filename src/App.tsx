@@ -80,6 +80,7 @@ import {
   loadActiveSession,
   saveActiveSession,
 } from './utils/localErpStore';
+import { startRealtimeSync, stopRealtimeSync } from './utils/realtimeSync';
 
 const BREADCRUMBS: Record<ErpMenuId, string> = {
   dashboard: 'Dashboard',
@@ -421,6 +422,14 @@ export default function App() {
       loadMasterData(token);
     }
   }, [token, dateFrom, dateTo, meetingDate, loadDashboard, loadMasterData]);
+
+  // Start global Firestore onSnapshot + BroadcastChannel realtime sync once on mount
+  useEffect(() => {
+    startRealtimeSync();
+    return () => {
+      stopRealtimeSync();
+    };
+  }, []);
 
   // Hydrate dashboard & master data on initial mount if session was restored from localStorage
   useEffect(() => {

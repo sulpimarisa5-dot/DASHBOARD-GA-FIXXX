@@ -33,6 +33,12 @@ import type {
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
 import {
+  deleteVehicleWashRecord,
+  saveVehicleWashRecord,
+  sortVehicleWashRecords,
+  subscribeVehicleWashRecords,
+} from '../../../utils/fleetFirestoreSync';
+import {
   classifyTaxReminder,
   formatIdr,
   formatIndonesianMonthYear,
@@ -294,14 +300,12 @@ export function VehicleMaintenanceModule({
 
   const load = useCallback(async () => {
     try {
-      const [mRes, wRes, fRes, opsRes] = await Promise.all([
+      const [mRes, fRes, opsRes] = await Promise.all([
         erpApi.getVehicleMaintenance(token),
-        erpApi.getVehicleWash(token).catch(() => ({ records: [] })),
         erpApi.getFleet(token),
         erpApi.getFleetOperationalLogs(token).catch(() => ({ logs: [] as FleetOperationalLogRecord[] })),
       ]);
       setRecords(mRes.records);
-      setWashRecords(wRes.records);
       setVehicles(fRes.vehicles);
       setOperationalLogs(opsRes.logs ?? []);
       if (fRes.vehicles[0]) {
@@ -314,16 +318,27 @@ export function VehicleMaintenanceModule({
     }
   }, [token]);
 
+  // Firestore onSnapshot sebagai satu-satunya sumber data Monitoring Pembersihan Kendaraan
+  useEffect(() => {
+    const unsubscribe = subscribeVehicleWashRecords(
+      (records) => {
+        setWashRecords(records);
+      },
+      (msg) => setError(msg),
+    );
+    return unsubscribe;
+  }, []);
+
   useEffect(() => {
     load();
-    // Sinkron otomatis: riwayat yang dihapus/diinput langsung tercermin
-    // pada highlight (mis. Terjadwal menjadi 0) tanpa refresh.
-    const onMutated = () => { void load(); };
+    const onMutated = (e: Event) => {
+      const src = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (src.startsWith('vehicle-wash') || src === 'firestore-optimistic') return;
+      void load();
+    };
     window.addEventListener('mhkn-ga-data-mutated', onMutated);
-    const timer = window.setInterval(() => { void load(); }, 10000);
     return () => {
       window.removeEventListener('mhkn-ga-data-mutated', onMutated);
-      window.clearInterval(timer);
     };
   }, [load]);
 
@@ -536,38 +551,37 @@ export function VehicleMaintenanceModule({
       return;
     }
     setSavingRealization(true);
+    const prevSnapshot = washRecords;
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const realizationPayload: VehicleWashRealizationData = {
+      driverName: realizationDriverName.trim(),
+      photos: realizationPhotos,
+      officerName: realizationOfficerName.trim() || userName || '',
+      officerSignatureData: realizationOfficerSignature,
+      notes: realizationNotes.trim(),
+      updatedAt: nowIso,
+    };
+    const optimisticUpdated: VehicleWashScheduleRecord = {
+      ...activeWashRealization,
+      status: 'Selesai',
+      pic: realizationDriverName.trim(),
+      realization: realizationPayload,
+      updatedAtMs: nowMs,
+    };
+    // Optimistic UI: badge M1/M2/M3/R, KPI, riwayat, Export Excel & PDF langsung berubah
+    setWashRecords((prev) =>
+      sortVehicleWashRecords(
+        prev.map((w) => (w.id === optimisticUpdated.id ? optimisticUpdated : w)),
+      ),
+    );
+    setActiveWashRealization(null);
+    if (cleaningUnit) setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
     try {
-      const realizationPayload: VehicleWashRealizationData = {
-        driverName: realizationDriverName.trim(),
-        photos: realizationPhotos,
-        officerName: realizationOfficerName.trim() || userName || '',
-        officerSignatureData: realizationOfficerSignature,
-        notes: realizationNotes.trim(),
-        updatedAt: new Date().toISOString(),
-      };
-      await erpApi.updateVehicleWash(token, activeWashRealization.id, {
-        status: 'Selesai',
-        pic: realizationDriverName.trim(),
-        realization: realizationPayload,
-      });
-      // Riwayat langsung membaca status Selesai tanpa refresh.
-      setWashRecords((prev) =>
-        prev.map((w) =>
-          w.id === activeWashRealization.id
-            ? {
-                ...w,
-                status: 'Selesai' as const,
-                pic: realizationDriverName.trim(),
-                realization: realizationPayload,
-              }
-            : w,
-        ),
-      );
-      setActiveWashRealization(null);
-      if (cleaningUnit) setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
-      await load();
+      await saveVehicleWashRecord(optimisticUpdated, 'vehicle-wash-realization');
       await onChecklistChanged?.();
     } catch (err) {
+      setWashRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menyimpan realisasi pembersihan kendaraan.');
     } finally {
       setSavingRealization(false);
@@ -845,51 +859,41 @@ export function VehicleMaintenanceModule({
     const taggedNotes = new RegExp(`\\b${slot}\\b`, 'i').test(cleanNotes)
       ? cleanNotes
       : `[${slot}]${cleanNotes ? ` ${cleanNotes}` : ''}`;
+    const prevSnapshot = washRecords;
+    const nowMs = Date.now();
+    const createdId = `vw-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const createdVehicle = vehicles.find((v) => v.id === washVehicleId);
+    const createdRecord: VehicleWashScheduleRecord = {
+      id: createdId,
+      washCode: `WSH-${String(washRecords.length + 1).padStart(3, '0')}`,
+      vehicleId: washVehicleId,
+      vehicleCode: createdVehicle?.vehicleCode ?? '',
+      vehicleName: createdVehicle?.name ?? '',
+      plateNumber: createdVehicle?.plateNumber ?? '',
+      washDate,
+      washType: slot,
+      location: derivedLocation,
+      pic: washPic.trim(),
+      status: 'Terjadwal',
+      notes: taggedNotes,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+    // Optimistic UI: langsung tampil di badge M1/M2/M3/R, KPI, riwayat, Excel & PDF
+    setWashRecords((prev) =>
+      sortVehicleWashRecords([createdRecord, ...prev.filter((w) => w.id !== createdRecord.id)]),
+    );
+    setSelectedCleaningSlot(slot);
+    setOpenWashModal(false);
+    setCleaningUnit(null);
+    setWashPlateFilter(null);
+    autoOpenedCleaningRef.current = '';
+    setSubTab('pencucian');
     try {
-      const created = await erpApi.createVehicleWash(token, {
-        vehicleId: washVehicleId,
-        washDate,
-        washType: slot,
-        location: derivedLocation,
-        pic: washPic.trim(),
-        status: 'Terjadwal',
-        notes: taggedNotes,
-      });
-      setSelectedCleaningSlot(slot);
-      setOpenWashModal(false);
-      // Sistem langsung membaca & tersinkronisasi tanpa refresh portal:
-      // record baru langsung masuk state, lalu kembali ke halaman utama Pembersihan Kendaraan.
-      const createdId = (created as { id?: string })?.id;
-      const createdVehicle = vehicles.find((v) => v.id === washVehicleId);
-      const createdRecord: VehicleWashScheduleRecord | undefined = createdId
-        ? {
-            id: createdId,
-            washCode: (created as { washCode?: string })?.washCode ?? '',
-            vehicleId: washVehicleId,
-            vehicleCode: createdVehicle?.vehicleCode ?? '',
-            vehicleName: createdVehicle?.name ?? '',
-            plateNumber: createdVehicle?.plateNumber ?? '',
-            washDate,
-            washType: slot,
-            location: derivedLocation,
-            pic: washPic.trim(),
-            status: 'Terjadwal',
-            notes: taggedNotes,
-          }
-        : undefined;
-      if (createdRecord) {
-        setWashRecords((prev) =>
-          prev.some((w) => w.id === createdRecord.id) ? prev : [createdRecord, ...prev],
-        );
-      }
-      // Setelah klik Simpan Jadwal Pencucian, langsung kembali ke halaman utama "Pembersihan Kendaraan".
-      setCleaningUnit(null);
-      setWashPlateFilter(null);
-      autoOpenedCleaningRef.current = '';
-      setSubTab('pencucian');
-      await load();
+      await saveVehicleWashRecord(createdRecord, 'vehicle-wash-create');
       await onChecklistChanged?.();
     } catch (err) {
+      setWashRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menyimpan jadwal pencucian kendaraan.');
     }
   };
@@ -897,11 +901,14 @@ export function VehicleMaintenanceModule({
 
   const handleDeleteWash = async (id: string) => {
     setError(null);
+    const prevSnapshot = washRecords;
+    // Optimistic UI: langsung hilang dari badge M1/M2/M3/R, KPI, riwayat, Excel & PDF
+    setWashRecords((prev) => prev.filter((w) => w.id !== id));
     try {
-      await erpApi.deleteVehicleWash(token, id);
-      await load();
+      await deleteVehicleWashRecord(id, 'vehicle-wash-delete');
       await onChecklistChanged?.();
     } catch (err) {
+      setWashRecords(prevSnapshot);
       setError(err instanceof Error ? err.message : 'Gagal menghapus jadwal pencucian.');
     }
   };

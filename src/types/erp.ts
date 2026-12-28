@@ -750,6 +750,8 @@ export interface VehicleWashScheduleRecord {
   status: 'Terjadwal' | 'Selesai' | 'Belum Terlaksana' | 'Tidak Sesuai';
   notes: string;
   realization?: VehicleWashRealizationData;
+  createdAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export interface VehicleCardUsageRecord {
@@ -779,6 +781,8 @@ export interface VehicleCardUsageRecord {
   status: 'Selesai' | 'Belum Terlaksana' | 'Tidak Sesuai';
   notes: string;
   evidencePhotos?: MortuaryDocumentationPhoto[];
+  createdAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export type DriverSimType =

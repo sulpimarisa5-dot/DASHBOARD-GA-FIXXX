@@ -149,7 +149,16 @@ export function buildUnitCleaningMap(
   const pickSlot = (slot: CleaningSlotKey): VehicleWashScheduleRecord | undefined => {
     const candidates = unitMonthRecords
       .filter((w) => getCleaningSlotKeyForRecord(w) === slot)
-      .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
+      .sort((a, b) => {
+        const d = (a.washDate || '').localeCompare(b.washDate || '');
+        if (d !== 0) return d;
+        const doneA = a.status === 'Selesai' || Boolean(a.realization) ? 1 : 0;
+        const doneB = b.status === 'Selesai' || Boolean(b.realization) ? 1 : 0;
+        if (doneA !== doneB) return doneA - doneB;
+        const msA = Number(a.updatedAtMs ?? a.createdAtMs ?? (a.realization?.updatedAt ? Date.parse(a.realization.updatedAt) : 0));
+        const msB = Number(b.updatedAtMs ?? b.createdAtMs ?? (b.realization?.updatedAt ? Date.parse(b.realization.updatedAt) : 0));
+        return msA - msB;
+      });
     return candidates[candidates.length - 1];
   };
 
