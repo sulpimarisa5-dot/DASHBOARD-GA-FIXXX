@@ -50,7 +50,6 @@ interface LinenLaundryModuleProps {
 }
 
 const LINEN_TABS: Array<{ id: ErpMenuId; label: string; icon: React.ReactNode }> = [
-  { id: 'div-linen-stock', label: 'Kartu Stok Linen', icon: <Package className="w-3.5 h-3.5" /> },
   {
     id: 'div-linen-cleanroom',
     label: 'Checklist Kebersihan Ruang Linen Bersih',
@@ -309,7 +308,7 @@ export function LinenLaundryModule({
       ? 'div-linen-cleanroom'
       : LINEN_TABS.some((t) => t.id === menuId)
         ? menuId
-        : 'div-linen-stock';
+        : 'div-linen-cleanroom';
 
   const canCreate = hasGranularModulePermission(roleCode, permissions, 'linen', 'create', 'division-ops');
   const canEdit = hasGranularModulePermission(roleCode, permissions, 'linen', 'edit', 'division-ops');
@@ -1079,7 +1078,7 @@ export function LinenLaundryModule({
           <div>
             <h1 className="text-xl font-bold text-[#0B2C5F] dark:text-white">Linen &amp; Laundry</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Kartu Stok Linen, Checklist Kebersihan Ruang Linen Bersih, Checklist Vendor Laundry, Temuan Linen, dan Evaluasi SLA Laundry.
+              Checklist Kebersihan Ruang Linen Bersih, Checklist Vendor Laundry, Temuan Linen, dan Evaluasi SLA Laundry.
             </p>
           </div>
         </div>
