@@ -386,7 +386,7 @@ export async function exportVehicleCardUsageExcel({
       const fuelL = Number(r.fuelLiters) || 0;
       const saldoAwal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
       const fuelRp = getRfidFuelCost(r);
-      const saldoAkhir = Number(r.balanceAfter) || 0;
+      const saldoAkhir = (Number(r.topUp) || 0) > 0 ? saldoAwal + (Number(r.topUp) || 0) : Number(r.balanceAfter) || 0;
 
       row.getCell(1).value = parseIsoDateToExcelDate(r.usageDate);
       row.getCell(2).value = vehicleLabel;
@@ -798,7 +798,7 @@ export async function exportVehicleCardUsageExcel({
         .slice(0, display.entryIndex)
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
       const saldoAwal = saldoAwalRecord - spentBefore;
-      const balAfter = saldoAwal - nominal;
+      const balAfter = (Number(r.topUp) || 0) > 0 ? saldoAwalRecord + (Number(r.topUp) || 0) : saldoAwal - nominal;
 
       row.getCell(1).value = isFirstEntry ? parseIsoDateToExcelDate(r.usageDate) : '';
       row.getCell(2).value = isFirstEntry ? vehicleLabel : '';

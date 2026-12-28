@@ -1304,7 +1304,7 @@ export function FleetManagementModule({
                         Keperluan: r.purpose || '-',
                         'Saldo Awal': formatIdr(typeof r.initialBalance === 'number' ? r.initialBalance : 0),
                         'Pemakaian BBM (Rp)': formatIdr(r.fuelCost || r.amount || 0),
-                        'Saldo Akhir': formatIdr(Number(r.balanceAfter) || 0),
+                        'Saldo Akhir': formatIdr((Number(r.topUp) || 0) > 0 ? (Number(r.initialBalance) || 0) + (Number(r.topUp) || 0) : Number(r.balanceAfter) || 0),
                         Driver: r.driver || '-',
                         User: r.user || '-',
                         Portal: r.portal || '-',
