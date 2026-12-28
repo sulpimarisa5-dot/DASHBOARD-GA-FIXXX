@@ -561,7 +561,6 @@ export function FleetManagementModule({
     if (!cPurpose) missing.push('Keperluan');
     if (!cTujuan.trim()) missing.push('Tujuan');
     if (cardTab === 'RFID') {
-      if (!cKeterangan.trim()) missing.push('Keterangan');
       if (!cFuelType) missing.push('Jenis BBM');
       if (!((Number(String(cFuelLiters).replace(',', '.')) || 0) > 0)) missing.push('BBM (L)');
       if (!((Number(cFuelCost) || 0) > 0)) missing.push('BBM (Rp)');
@@ -964,6 +963,7 @@ export function FleetManagementModule({
           />
         )}
       </div>
+      {cPurpose && (
       <div>
         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
           Tujuan
@@ -977,6 +977,7 @@ export function FleetManagementModule({
           className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
         />
       </div>
+      )}
     </>
   );
 
@@ -1983,18 +1984,6 @@ export function FleetManagementModule({
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {purposeField}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Keterangan
-                    </label>
-                    <input
-                      type="text"
-                      value={cKeterangan}
-                      onChange={(e) => setCKeterangan(e.target.value)}
-                      placeholder="Keterangan"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
                   <div>
                     <label
                       htmlFor="rfid-fuel-type-select"
