@@ -245,6 +245,10 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setFeedback({ type: 'err', text: 'Nama Driver wajib diisi.' });
       return;
     }
+    if (!portal.trim() || !tripDetail || !destination.trim() || !tripUser.trim() || !kmStart.trim() || !kmEnd.trim()) {
+      setFeedback({ type: 'err', text: 'Semua kolom wajib terisi baru bisa disimpan.' });
+      return;
+    }
     if ((Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)) {
       setFeedback({ type: 'err', text: 'KM Akhir tidak boleh kurang dari KM Awal.' });
       return;
@@ -736,7 +740,8 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               <tr>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
                 <th className="px-4 py-3 font-semibold">Kendaraan</th>
-                <th className="px-4 py-3 font-semibold">Driver &amp; Portal</th>
+                <th className="px-4 py-3 font-semibold">Portal</th>
+                <th className="px-4 py-3 font-semibold">Driver</th>
                 <th className="px-4 py-3 font-semibold">Detail Perjalanan</th>
                 <th className="px-4 py-3 font-semibold">Tujuan &amp; User</th>
                 <th className="px-4 py-3 font-semibold">KM Awal / Akhir</th>
@@ -747,7 +752,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                     Belum ada catatan in out kendaraan. Isi formulir di atas untuk menyimpan log baru.
                   </td>
                 </tr>
@@ -761,9 +766,9 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
                       <div className="font-bold text-[#0D3B7A] dark:text-white">{rec.plateNumber}</div>
                       <div className="text-[11px] text-slate-500">{rec.vehicleName}</div>
                     </td>
+                    <td className="px-4 py-3 font-mono text-slate-800 dark:text-slate-100">{rec.portal || '-'}</td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-800 dark:text-slate-100">{rec.driverName}</div>
-                      <div className="text-[11px] text-slate-500">{rec.portal || '-'}</div>
                     </td>
                     <td className="px-4 py-3">
                       <span
