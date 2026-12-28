@@ -28,6 +28,7 @@ import {
   type SyncStatusSnapshot,
 } from '../../utils/realtimeSync';
 import { MAYAPADA_LOGO_URL } from '../../utils/pdfBrandLogo';
+import { SignaturePad } from './SignaturePad';
 
 interface AssetAuditWorkspaceProps {
   assets: AssetRecord[];
@@ -45,6 +46,10 @@ interface AuditEntry {
   kondisi?: string;
   keterangan: string;
   auditor?: string;
+  inspectorName?: string;
+  inspectorSignature?: string;
+  ownerName?: string;
+  ownerSignature?: string;
   updatedAt?: string;
 }
 
@@ -88,6 +93,10 @@ export function AssetAuditWorkspace({
   const [hasil, setHasil] = useState<'Sesuai' | 'Tidak Sesuai'>('Sesuai');
   const [kondisi, setKondisi] = useState<'Baik' | 'Rusak'>('Baik');
   const [keterangan, setKeterangan] = useState('');
+  const [inspectorName, setInspectorName] = useState('');
+  const [inspectorSignature, setInspectorSignature] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [ownerSignature, setOwnerSignature] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
@@ -213,6 +222,10 @@ export function AssetAuditWorkspace({
       kondisi,
       keterangan: keterangan.trim(),
       auditor: userName || 'GA Operations',
+      inspectorName: inspectorName.trim(),
+      inspectorSignature,
+      ownerName: ownerName.trim(),
+      ownerSignature,
       updatedAt: new Date().toISOString(),
     };
 
@@ -481,6 +494,17 @@ export function AssetAuditWorkspace({
               placeholder="Catatan hasil pencocokan fisik aset..."
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 resize-y"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Petugas Inspeksi</label>
+              <SignaturePad value={inspectorSignature} onChange={setInspectorSignature} nameValue={inspectorName} onNameChange={setInspectorName} label="Tanda Tangan Petugas Inspeksi" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Unit Pemilik Aset</label>
+              <SignaturePad value={ownerSignature} onChange={setOwnerSignature} nameValue={ownerName} onNameChange={setOwnerName} label="Tanda Tangan Unit Pemilik Aset" />
+            </div>
           </div>
 
           {formError && (
