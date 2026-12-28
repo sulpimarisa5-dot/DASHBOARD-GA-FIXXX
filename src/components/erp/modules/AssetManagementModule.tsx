@@ -1579,18 +1579,7 @@ export function AssetManagementModule({
               </div>
               <div className="space-y-2">
                 {serahTerimaNotes.map((note, idx) => (
-                  <div key={idx} className="grid grid-cols-[1fr_2fr_auto] gap-2 items-center">
-                    <input
-                      type="text"
-                      value={note.no}
-                      onChange={(e) =>
-                        setSerahTerimaNotes((prev) =>
-                          prev.map((n, i) => (i === idx ? { ...n, no: e.target.value } : n)),
-                        )
-                      }
-                      placeholder="No / Kode aset"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
+                  <div key={idx} className="grid grid-cols-[1fr_auto] gap-2 items-center">
                     <input
                       type="text"
                       value={note.text}
