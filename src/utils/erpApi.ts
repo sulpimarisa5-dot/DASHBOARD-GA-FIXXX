@@ -963,7 +963,7 @@ export const erpApi = {
     const actor = getActorFromToken(db, token);
     const card = db.parkingCards.find((c) => c.id === id);
     if (card) {
-      if (body.status) card.status = body.status as ParkingCardRecord['status'];
+      const statusMap: Record<string,string> = { activate:'Active', deactivate:'Inactive', lost:'Lost', block:'Blocked', return:'Returned' }; if (body.status || statusMap[String(body.action)]) card.status = (body.status || statusMap[String(body.action)]) as ParkingCardRecord['status'];
       db.cardHistory.unshift({
         id: uid('ch'),
         cardKind: 'parking',
@@ -1015,7 +1015,7 @@ export const erpApi = {
     const actor = getActorFromToken(db, token);
     const card = db.accessCards.find((c) => c.id === id);
     if (card) {
-      if (body.status) card.status = body.status as AccessCardRecord['status'];
+      const statusMap: Record<string,string> = { activate:'Active', deactivate:'Inactive', lost:'Lost', block:'Blocked', return:'Returned' }; if (body.status || statusMap[String(body.action)]) card.status = (body.status || statusMap[String(body.action)]) as AccessCardRecord['status'];
       db.cardHistory.unshift({
         id: uid('ch'),
         cardKind: 'access',
