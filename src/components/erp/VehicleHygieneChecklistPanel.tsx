@@ -218,7 +218,7 @@ export function VehicleHygieneChecklistPanel({
     buildDefaultHygieneCheckItems(category),
   );
   const [driverName, setDriverName] = useState('');
-  const [staffGaName, setStaffGaName] = useState(userName);
+  const [staffGaName, setStaffGaName] = useState('');
   const [igdName, setIgdName] = useState('');
   const [driverSignature, setDriverSignature] = useState('');
   const [staffGaSignature, setStaffGaSignature] = useState('');
@@ -291,7 +291,7 @@ export function VehicleHygieneChecklistPanel({
         }),
       );
       setDriverName(activeLog.driverParaf || activeLog.picName || '');
-      setStaffGaName(activeLog.staffGaName || userName);
+      setStaffGaName(activeLog.staffGaName || '');
       setDriverSignature(activeLog.signatureData || '');
       setStaffGaSignature(activeLog.staffGaSignatureData || '');
       setIgdName(activeLog.igdParaf || '');
@@ -482,7 +482,7 @@ export function VehicleHygieneChecklistPanel({
         photoName: firstFindingPhoto?.findingPhotoName ?? '',
         signatureData: driverSignature,
         driverParaf: driverName.trim() || userName,
-        staffGaName: staffGaName.trim() || userName,
+        staffGaName: staffGaName.trim(),
         staffGaSignatureData: staffGaSignature,
         igdParaf: isAmbulance ? igdName.trim() : '',
         igdSignatureData: isAmbulance ? igdSignature : '',
