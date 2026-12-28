@@ -340,7 +340,7 @@ export function CardsModule({
           accessLevel,
           accessLocation: unitName,
           expirationDate,
-          notes: [variant === 'visitor' ? '[Kartu Visitor]' : '[Kartu Akses]', registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan', `Unit: ${unitName}`, ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []), `Pihak Serah: ${namaSerah}`, `Penerima: ${namaTerima}`].join(' | '),
+          notes: [variant === 'visitor' ? '[Kartu Visitor]' : '[Kartu Akses]', registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan', `Unit: ${unitName}`, `Tanggal Serah Terima: ${new Date().toISOString().slice(0,10)}`, ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []), `Pihak Serah: ${namaSerah}`, `Penerima: ${namaTerima}`].join(' | '),
         });
       }
       setCreateOpen(false);
@@ -445,16 +445,15 @@ export function CardsModule({
       exportRowsToExcel(
         'Laporan-Access-Card',
         'Laporan Manajemen Kartu Akses (Access Card)',
-        ['No Kartu', 'Pemegang', 'ID Pegawai', 'Departemen', 'Level Akses', 'Lokasi Akses', 'Masa Berlaku', 'Status'],
+        ['Tanggal Serah Terima', 'Unit', 'No. Kartu', 'Nama Pihak Serah', 'Nama Pihak Penerima', 'Status', 'Catatan'],
         (filtered as AccessCardRecord[]).map((c) => ({
-          'No Kartu': c.cardNumber,
-          Pemegang: c.holderName,
-          'ID Pegawai': c.employeeId,
-          Departemen: c.departmentName,
-          'Level Akses': c.accessLevel,
-          'Lokasi Akses': c.accessLocation,
-          'Masa Berlaku': c.expirationDate,
+          'Tanggal Serah Terima': fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate),
+          Unit: parseNote(c.notes, 'Unit') || c.accessLocation,
+          'No. Kartu': c.cardNumber,
+          'Nama Pihak Serah': parseNote(c.notes, 'Pihak Serah'),
+          'Nama Pihak Penerima': parseNote(c.notes, 'Penerima') || c.holderName,
           Status: c.status,
+          Catatan: kehilanganNotes(c.notes),
         })),
         { generatedBy: userName },
       );
@@ -693,14 +692,15 @@ export function CardsModule({
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Catatan</th>
                   </>) : (<>
+                  <th className="px-4 py-3 font-semibold">Tanggal Serah Terima</th>
+                  <th className="px-4 py-3 font-semibold">Unit</th>
                   <th className="px-4 py-3 font-semibold">No. Kartu</th>
-                  <th className="px-4 py-3 font-semibold">Pemegang & ID</th>
-                  <th className="px-4 py-3 font-semibold">Departemen</th>
-                  <th className="px-4 py-3 font-semibold">Level & Lokasi Akses</th>
-                  <th className="px-4 py-3 font-semibold">Berlaku s/d</th>
+                  <th className="px-4 py-3 font-semibold">Nama Pihak Serah</th>
+                  <th className="px-4 py-3 font-semibold">Nama Pihak Penerima</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Catatan</th>
                   </>)}
-                  <th className="px-4 py-3 font-semibold text-right">Aksi Siklus Kartu</th>
+                  <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -720,12 +720,13 @@ export function CardsModule({
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
                       <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
                       </>) : (<>
+                      <td className="px-4 py-3">{fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate)}</td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Unit') || (c as AccessCardRecord).accessLocation || '-'}</td>
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
-                      <td className="px-4 py-3"><div className="font-semibold text-slate-900 dark:text-white">{c.holderName}</div><div className="text-[11px] text-slate-500 font-mono">{c.employeeId}</div></td>
-                      <td className="px-4 py-3">{c.departmentName}</td>
-                      <td className="px-4 py-3"><div className="font-medium text-slate-900 dark:text-white">{(c as AccessCardRecord).accessLevel}</div><div className="text-[11px] text-slate-500">{(c as AccessCardRecord).accessLocation}</div></td>
-                      <td className="px-4 py-3 font-mono">{formatExpirationDisplay(c.expirationDate)}</td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Pihak Serah') || '-'}</td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Penerima') || c.holderName || '-'}</td>
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
+                      <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
                       </>)}
                       <td className="px-4 py-3 text-right">
                         <button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>
