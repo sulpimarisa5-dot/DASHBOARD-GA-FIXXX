@@ -310,7 +310,7 @@ export function CardsModule({
     try {
       if (kind === 'parking') {
         const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
-        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, namaSerah, ttdSerah, namaTerima, ttdTerima, tanggalSerahTerima }, ...sigs]);
+        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, namaSerah, ttdSerah, namaTerima, ttdTerima, tanggalSerahTerima: new Date().toISOString().slice(0,10) }, ...sigs]);
         await erpApi.createParkingCard(token, {
           cardNumber,
           holderName: namaTerima || holderName,
@@ -319,11 +319,11 @@ export function CardsModule({
           departmentName: jenisKendaraan,
           vehiclePlate: '-',
           cardType: registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
-          expirationDate: tanggalSerahTerima ? `${tanggalSerahTerima}T23:59` : expirationDate,
+          expirationDate: `${new Date().toISOString().slice(0,10)}T23:59`,
           notes: [
             registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
             `Jenis Kendaraan: ${jenisKendaraan}`,
-            `Tanggal Serah Terima: ${tanggalSerahTerima}`,
+            `Tanggal Serah Terima: ${new Date().toISOString().slice(0,10)}`,
             ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []),
             `Pihak Serah: ${namaSerah}`,
             `Penerima: ${namaTerima}`,
@@ -819,7 +819,7 @@ export function CardsModule({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
-                    <input type="date" required value={tanggalSerahTerima} onChange={(e) => setTanggalSerahTerima(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                    <input type="date" required readOnly value={new Date().toISOString().slice(0,10)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" />
                   </div>
                 </div>
                 {registrasiMode === 'kehilangan' && (
@@ -835,12 +835,12 @@ export function CardsModule({
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Nama dan Tanda Tangan Digital Pihak Serah</label>
+                    <label className="block text-xs font-semibold mb-1">Nama Pihak Serah</label>
                     <input type="text" required value={namaSerah} onChange={(e) => setNamaSerah(e.target.value)} placeholder="Nama Pihak Serah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
                     <SignaturePad value={ttdSerah} onChange={setTtdSerah} label="Tanda Tangan Digital Pihak Serah" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Nama dan Tanda Tangan Penerima</label>
+                    <label className="block text-xs font-semibold mb-1">Nama Penerima</label>
                     <input type="text" required value={namaTerima} onChange={(e) => setNamaTerima(e.target.value)} placeholder="Nama Penerima" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
                     <SignaturePad value={ttdTerima} onChange={setTtdTerima} label="Tanda Tangan Penerima" />
                   </div>
