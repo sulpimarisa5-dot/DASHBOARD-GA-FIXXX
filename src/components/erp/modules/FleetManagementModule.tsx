@@ -1269,7 +1269,7 @@ export function FleetManagementModule({
                       entries.forEach((entry, idx) => {
                         const nominal = Number(entry.amount) || 0;
                         const saldoAwal = running;
-                        running = saldoAwal - nominal;
+                        running = (Number(r.topUp) || 0) > 0 ? saldoAwalRecord + (Number(r.topUp) || 0) : saldoAwal - nominal;
                         rows.push({
                           Tanggal: idx === 0 ? fmtDate(r.usageDate) : '',
                           Kendaraan: idx === 0 ? `${r.plateNumber} - ${r.vehicleName}` : '',
