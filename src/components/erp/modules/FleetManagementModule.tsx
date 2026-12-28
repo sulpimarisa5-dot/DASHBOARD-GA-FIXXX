@@ -583,7 +583,6 @@ export function FleetManagementModule({
     }
     if (!tDate) missing.push('Tanggal');
     if (!((Number(tTopUpAmount) || 0) > 0)) missing.push('Nominal Top Up');
-    if (cardTab === 'Elektronik' && !tNotes.trim()) missing.push('Keterangan');
     if (tEvidencePhotos.length === 0) missing.push('Foto Bukti Dokumentasi');
     return missing;
   };
@@ -1769,7 +1768,7 @@ export function FleetManagementModule({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Keterangan
+                Keterangan (Optional)
               </label>
               <input
                 type="text"
