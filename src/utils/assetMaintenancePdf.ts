@@ -460,6 +460,7 @@ export interface ExportAssetMaintenancePdfInput {
   maintenanceList: AssetMaintenanceRecord[];
   transferList: AssetTransferRecord[];
   generatedBy?: string;
+  mode?: 'download' | 'view';
 }
 
 export function exportAssetMaintenancePdf({
@@ -468,6 +469,7 @@ export function exportAssetMaintenancePdf({
   maintenanceList,
   transferList,
   generatedBy,
+  mode = 'download',
 }: ExportAssetMaintenancePdfInput): void {
   withMayapadaLogo((logoDataUrl) => {
     const doc = new jsPDF({
@@ -737,6 +739,6 @@ export function exportAssetMaintenancePdf({
     }
 
     const safeCode = assetCode.replace(/[^a-zA-Z0-9_-]+/g, '-');
-    doc.save(`Riwayat-Pemeliharaan-Aset-${safeCode}.pdf`);
+    if (mode === 'view') { window.open(doc.output('bloburl'), '_blank'); } else { doc.save(`Riwayat-Pemeliharaan-Aset-${safeCode}.pdf`); }
   });
 }

@@ -672,7 +672,7 @@ export function AssetManagementModule({
       'Nomor Berita Acara': (a as any).disposalData?.nomorBeritaAcara || '-',
     }));
   const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
-  const exportAssetPdf = (code: string) => {
+  const exportAssetPdf = (code: string, mode: 'download' | 'view' = 'download') => {
     const a = assets.find((x) => x.assetCode === code);
     exportAssetMaintenancePdf({
       assetCode: code,
@@ -680,6 +680,7 @@ export function AssetManagementModule({
       maintenanceList: maintenance.filter((m) => m.assetCode === code),
       transferList: transfers.filter((t) => t.assetCode === code),
       generatedBy: userName,
+      mode,
     });
   };
   const transferExportColumns = [
@@ -932,14 +933,15 @@ export function AssetManagementModule({
                     <th className="px-4 py-3 font-semibold">Unit</th>
                     <th className="px-4 py-3 font-semibold">Kondisi</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold">Export PDF</th>
                     <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
-                    <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
+                    <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">Memuat aset...</td></tr>
                   ) : paged.length === 0 ? (
-                    <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
+                    <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">Belum ada data aset terdaftar.</td></tr>
                   ) : (
                     paged.map((a) => {
                       const photos = getAssetPhotoList(a);
@@ -983,6 +985,12 @@ export function AssetManagementModule({
                             >
                               {a.status}
                             </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="inline-flex items-center gap-1">
+                              <button type="button" title="Lihat PDF" onClick={() => exportAssetPdf(a.assetCode, 'view')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Eye className="w-3.5 h-3.5" /></button>
+                              <button type="button" title="Download PDF" onClick={() => exportAssetPdf(a.assetCode, 'download')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Download className="w-3.5 h-3.5" /></button>
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
