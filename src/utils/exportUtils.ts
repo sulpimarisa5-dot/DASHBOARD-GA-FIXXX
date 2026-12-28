@@ -1073,7 +1073,7 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
     drawFooter('Sheet 2 / 2 · Form Logbook Informasi Petugas Kamar Jenazah');
 
     const safeRm = noRm.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 24) || 'pasien';
-    doc.save(`Logbook-Mortuary-${safeRm}-${record.registrationId}.pdf`);
+    doc.save(`Logbook-Mortuary-${safeRm}.pdf`);
   });
 }
 

@@ -622,11 +622,11 @@ export function MortuaryModule({
         resetWizardForm();
         if (isComplete) {
           setFormSuccess(
-            `Form Logbook & Informasi Petugas (${created.registrationId}) berhasil disimpan dengan lengkap.`,
+            `Form Logbook & Informasi Petugas berhasil disimpan dengan lengkap.`,
           );
         } else {
           setFormWarningNotice(
-            `Form ${created.registrationId} tersimpan dengan ${missingAfterBuild.length} kolom belum lengkap dan otomatis masuk ke Warning List di menu Dashboard hingga dilengkapi.`,
+            `Form tersimpan dengan ${missingAfterBuild.length} kolom belum lengkap dan otomatis masuk ke Warning List di menu Dashboard hingga dilengkapi.`,
           );
         }
       }
@@ -756,7 +756,6 @@ export function MortuaryModule({
       .filter((r) => {
         const name = (r.details?.patientName || '').toLowerCase();
         const rm = (r.details?.noRm || r.referenceNumber || '').toLowerCase();
-        const reg = (r.registrationId || '').toLowerCase();
         return name.includes(q) || rm.includes(q) || reg.includes(q);
       })
       .slice(0, 10);
@@ -850,7 +849,6 @@ export function MortuaryModule({
       `Riwayat-Mortuary-GA-${fileSuffix}`,
       `Riwayat Pencatatan Mortuary — ${periodLabel}`,
       [
-        'No Registrasi',
         'Tanggal',
         'Nama Pasien',
         'No. RM',
@@ -876,7 +874,6 @@ export function MortuaryModule({
         'Status',
       ],
       exportList.map((r) => ({
-        'No Registrasi': r.registrationId,
         Tanggal: r.recordDate,
         'Nama Pasien': r.details?.patientName || '-',
         'No. RM': r.details?.noRm || r.referenceNumber,
@@ -1004,7 +1001,7 @@ export function MortuaryModule({
                                     {r.details?.patientName || 'Tanpa Nama'}
                                   </div>
                                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                                    No. RM: {r.details?.noRm || r.referenceNumber || '-'} · {r.registrationId}
+                                    No. RM: {r.details?.noRm || r.referenceNumber || '-'}
                                   </div>
                                 </div>
                                 <span className="text-[10px] font-mono text-slate-400 shrink-0">
@@ -2063,7 +2060,7 @@ export function MortuaryModule({
                                     <button
                                       type="button"
                                       onClick={() => openCompleteForm(rec)}
-                                      aria-label={`Ubah / Lengkapi ${rec.registrationId}`}
+                                      aria-label="Ubah / Lengkapi"
                                       title="Edit & lengkapi form logbook"
                                       className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-[#0E5A8A]/25 dark:border-slate-700 text-[#00A859] hover:bg-white dark:hover:bg-slate-800"
                                     >
@@ -2074,7 +2071,7 @@ export function MortuaryModule({
                                     <button
                                       type="button"
                                       onClick={() => setDeleteTarget(rec)}
-                                      aria-label={`Hapus ${rec.registrationId}`}
+                                      aria-label="Hapus"
                                       className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -2131,7 +2128,6 @@ export function MortuaryModule({
             <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
               <div>
                 <div className="text-xs font-mono font-bold text-[#1D63B8] dark:text-sky-400">
-                  {detailTarget.registrationId}
                 </div>
                 <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
                   Detail Logbook &amp; Informasi Petugas — {detailTarget.details?.patientName || detailTarget.referenceNumber}
@@ -2294,7 +2290,7 @@ export function MortuaryModule({
             className="w-full max-w-lg rounded-2xl glass-raised bg-white/95 dark:bg-[#0B1528]/95 border border-white/80 dark:border-slate-700 p-5 shadow-xl space-y-4"
           >
             <h2 className="text-base font-bold text-[#0B2C5F] dark:text-white">
-              Perbarui {editing.registrationId}
+              Perbarui
             </h2>
 
             <div className="grid grid-cols-2 gap-3">
@@ -2395,7 +2391,7 @@ export function MortuaryModule({
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Hapus Catatan Mortuary"
-        description={`Apakah Anda yakin ingin menghapus catatan ${deleteTarget?.registrationId}? Tindakan ini tidak dapat dibatalkan.`}
+        description="Apakah Anda yakin ingin menghapus catatan ini? Tindakan ini tidak dapat dibatalkan."
         confirmLabel="Ya, Hapus"
         danger
         onConfirm={handleDelete}
