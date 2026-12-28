@@ -16,6 +16,7 @@ import {
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import { DonutStatusChart, HorizontalBarBreakdown, RevenueBarChart } from '../ErpCharts';
+import { CameraCaptureModal } from '../CameraCaptureModal';
 
 interface ParkingRevenueModuleProps {
   section?: 'member' | 'bulanan';
@@ -165,9 +166,12 @@ export function ParkingRevenueModule({
     }
   };
 
-  const [members, setMembers] = useState<Array<{ nama: string; nik: string; unit: string; plat: string }>>(() => loadLocalCollection('parkingMembers'));
+  const [members, setMembers] = useState<Array<Record<string,string>>>(() => loadLocalCollection('parkingMembers'));
+  const [memberChoiceOpen, setMemberChoiceOpen] = useState(false);
+  const [memberMode, setMemberMode] = useState<'baru'|'hilang'>('baru');
+  const [memberCameraOpen, setMemberCameraOpen] = useState(false);
   const [memberFormOpen, setMemberFormOpen] = useState(false);
-  const [memberForm, setMemberForm] = useState({ nama: '', nik: '', unit: '', plat: '' });
+  const [memberForm, setMemberForm] = useState<Record<string,string>>({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'' });
   if (section === 'member') {
     return (
       <div className="space-y-5">
@@ -176,23 +180,40 @@ export function ParkingRevenueModule({
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
           </div>
-          <button type="button" onClick={() => setMemberFormOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
+          <button type="button" onClick={() => setMemberChoiceOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
         </div>
+        {memberChoiceOpen && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">Baru</button>
+            <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">Hilang</button>
+          </div>
+        )}
         {memberFormOpen && (
-        <form className="grid grid-cols-1 sm:grid-cols-4 gap-3" onSubmit={(e) => { e.preventDefault(); const next = [memberForm, ...members]; setMembers(next); saveLocalCollection('parkingMembers', next); setMemberForm({ nama: '', nik: '', unit: '', plat: '' }); setMemberFormOpen(false); }}>
-          {(['nama','nik','unit','plat'] as const).map((k) => (
-            <div key={k}>
-              <label className="block text-xs font-semibold mb-1">{k === 'nama' ? 'Nama Karyawan' : k === 'nik' ? 'NIK' : k === 'unit' ? 'Unit' : 'Plat Nomor'}</label>
-              <input required value={memberForm[k]} onChange={(e) => setMemberForm({ ...memberForm, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            </div>
-          ))}
-          <div className="sm:col-span-4 flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan Member</button></div>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); const next = [{...memberForm, mode: memberMode}, ...members]; setMembers(next); saveLocalCollection('parkingMembers', next); setMemberForm({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'' }); setMemberFormOpen(false); }}>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><input type="date" required value={memberForm.tanggal} onChange={(e)=>setMemberForm({...memberForm,tanggal:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">ID Karyawan</label><input required value={memberForm.idKaryawan} onChange={(e)=>setMemberForm({...memberForm,idKaryawan:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Nama Karyawan</label><input required value={memberForm.nama} onChange={(e)=>setMemberForm({...memberForm,nama:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label><select required value={memberForm.jenisKendaraan} onChange={(e)=>setMemberForm({...memberForm,jenisKendaraan:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option>Mobil</option><option>Motor</option></select></div>
+            {memberForm.jenisKendaraan === 'Mobil' ? (<>
+              <div><label className="block text-xs font-semibold mb-1">NOPOL Ganjil</label><input required value={memberForm.nopolGanjil} onChange={(e)=>setMemberForm({...memberForm,nopolGanjil:e.target.value.toUpperCase()})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Nopol Genap</label><input required value={memberForm.nopolGenap} onChange={(e)=>setMemberForm({...memberForm,nopolGenap:e.target.value.toUpperCase()})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            </>) : (
+              <div><label className="block text-xs font-semibold mb-1">NOPOL</label><input required value={memberForm.nopol} onChange={(e)=>setMemberForm({...memberForm,nopol:e.target.value.toUpperCase()})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            )}
+            <div><label className="block text-xs font-semibold mb-1">NOMOR KARTU</label><input type="text" inputMode="numeric" required value={memberForm.nomorKartu} onChange={(e)=>setMemberForm({...memberForm,nomorKartu:e.target.value.replace(/\D/g,'')})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1.5">STNK</label><button type="button" onClick={()=>setMemberCameraOpen(true)} className="px-3 py-2 rounded-xl bg-[#0B2C5F] text-white text-xs font-semibold">Ambil Foto STNK (Kamera)</button>{memberForm.stnk && <span className="ml-2 text-[11px] text-emerald-600">Foto STNK terlampir (autocompress)</span>}</div>
+          </div>
+          <div className="flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Simpan Member</button></div>
         </form>
         )}
+        {memberCameraOpen && <CameraCaptureModal open={memberCameraOpen} title="Foto STNK" onClose={()=>setMemberCameraOpen(false)} onCapture={(photo)=>{ setMemberForm((prev)=>({...prev,stnk:photo.dataUrl})); setMemberCameraOpen(false); }} />}
         {members.length === 0 ? (
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">Belum ada data member karyawan tercatat.</div>
         ) : (
-          <div className="space-y-2">{members.map((m, i) => (<div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">{m.nama} · NIK {m.nik} · {m.unit} · {m.plat}</div>))}</div>
+          <div className="space-y-2">{members.map((m, i) => (<div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">{m.mode ? `${m.mode === 'hilang' ? 'Hilang' : 'Baru'} · ` : ''}{m.nama} · ID {m.idKaryawan || m.nik || '-'} · {m.jenisKendaraan || ''} · {m.nopol || [m.nopolGanjil,m.nopolGenap].filter(Boolean).join(' / ') || m.plat || '-'} · Kartu {m.nomorKartu || '-'}</div>))}</div>
         )}
       </div>
     );
