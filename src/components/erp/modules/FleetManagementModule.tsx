@@ -1293,7 +1293,7 @@ export function FleetManagementModule({
                       'Rekap Pemakaian Kartu Elektronik',
                       ['Tanggal', 'Kendaraan', 'Nomor Kartu', 'Keperluan', 'Gerbang Tol/Parkir', 'Saldo Awal', 'Pemakaian (Rp)', 'Saldo Akhir', 'Driver', 'User', 'Portal'],
                       rows,
-                      { generatedBy: userName },
+                      { generatedBy: userName, signatureFooter: true },
                     );
                   } else {
                     exportRfidUsagePdf(

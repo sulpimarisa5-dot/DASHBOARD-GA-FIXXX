@@ -245,7 +245,7 @@ export function exportRowsToPdf(
   title: string,
   columns: string[],
   rows: Array<Record<string, string | number>>,
-  metadata?: { companyName?: string; subtitle?: string; generatedBy?: string },
+  metadata?: { companyName?: string; subtitle?: string; generatedBy?: string; signatureFooter?: boolean },
 ): void {
   withMayapadaLogo((logoDataUrl) => {
     const orientation = columns.length >= 6 ? 'landscape' : 'portrait';
@@ -316,6 +316,25 @@ export function exportRowsToPdf(
       margin: { left: 32, right: 32, bottom: 32 },
     });
 
+    if (metadata?.signatureFooter) {
+      let y = ((doc as any).lastAutoTable?.finalY ?? 94) + 24;
+      if (y > doc.internal.pageSize.getHeight() - 140) { doc.addPage(); y = 48; }
+      const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+      doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      doc.text(`Jakarta, ${today}`, 32, y);
+      const sig: Array<[string, string, string]> = [
+        ['Membuat,', 'Diah Novita Sari', 'Staff GA'],
+        ['Mengetahui,', 'Uly Puspita Sari', 'Kanit GA'],
+        ['Menyetujui,', 'Suwari', 'KADEPT FMSGA'],
+      ];
+      sig.forEach(([label, name, role], i) => {
+        const cx = 32 + (i + 0.5) * ((pageWidth - 64) / 3);
+        doc.setFont('helvetica', 'bold'); doc.text(label, cx, y + 20, { align: 'center' });
+        doc.text(name, cx, y + 78, { align: 'center' });
+        const w = doc.getTextWidth(name); doc.line(cx - w / 2, y + 81, cx + w / 2, y + 81);
+        doc.text(role, cx, y + 94, { align: 'center' });
+      });
+    }
     doc.save(`${filenameBase}-${new Date().toISOString().slice(0, 10)}.pdf`);
   });
 }
