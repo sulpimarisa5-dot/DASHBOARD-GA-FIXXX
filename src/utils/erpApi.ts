@@ -1288,7 +1288,8 @@ export const erpApi = {
       : [];
     const locationStr = String(body.location || '').trim() || locations.join(' • ');
     const initialBalance = Number(body.initialBalance ?? body.amount) || 0;
-    const balanceAfter = Number(body.balanceAfter) || 0;
+    const topUpAmount = Number(body.topUp) || 0;
+    const balanceAfter = topUpAmount > 0 ? initialBalance + topUpAmount : Number(body.balanceAfter) || 0;
     const computedAmount =
       body.amount !== undefined
         ? Number(body.amount) || 0
