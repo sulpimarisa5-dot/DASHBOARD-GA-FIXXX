@@ -184,9 +184,12 @@ export function ParkingRevenueModule({
           <button type="button" onClick={() => setMemberChoiceOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
         </div>
         {memberChoiceOpen && (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Baru</button>
-            <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold">Hilang</button>
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-4 space-y-3">
+              <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Baru</button>
+              <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-red-600 text-white text-sm font-bold">Hilang</button>
+              <button type="button" onClick={() => setMemberChoiceOpen(false)} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold">Batal</button>
+            </div>
           </div>
         )}
         {memberFormOpen && (
