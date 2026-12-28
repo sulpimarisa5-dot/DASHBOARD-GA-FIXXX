@@ -121,6 +121,8 @@ export function getCleaningSlotKeyForRecord(
   ) {
     return upperType;
   }
+  const typeSlot = upperType.match(/^(M1|M2|M3|M4|R)\b/)?.[1];
+  if (typeSlot) return typeSlot as CleaningSlotKey;
   if (/rutin|bulanan/i.test(rawType)) return 'R';
   const tag = (record.notes || '').match(/\b(M1|M2|M3|M4|R)\b/i)?.[1]?.toUpperCase();
   if (tag === 'M1' || tag === 'M2' || tag === 'M3' || tag === 'M4' || tag === 'R') {
@@ -136,10 +138,10 @@ export function buildUnitCleaningMap(
   monthKey: string,
   todayIso: string = getLocalIsoDate(),
 ): UnitCleaningSlotMap {
-  const normPlate = plateNumber.trim().toUpperCase();
+  const normPlate = plateNumber.replace(/[^A-Z0-9]/gi,'').toUpperCase();
   const unitMonthRecords = washRecords.filter(
     (w) =>
-      w.plateNumber.trim().toUpperCase() === normPlate &&
+      w.plateNumber.replace(/[^A-Z0-9]/gi,'').toUpperCase() === normPlate &&
       (!monthKey || (w.washDate || '').slice(0, 7) === monthKey),
   );
 
