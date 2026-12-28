@@ -251,20 +251,18 @@ export async function exportVehicleCardUsageExcel({
 
   wsRfid.columns = [
     { key: 'date', width: 13 },
-    { key: 'vehicle', width: 26 },
-    { key: 'cardNumber', width: 19 },
-    { key: 'purposeNotes', width: 32 },
+    { key: 'vehicle', width: 28 },
+    { key: 'kredit', width: 18 },
+    { key: 'debit', width: 18 },
+    { key: 'balanceAfter', width: 18 },
     { key: 'fuelLiters', width: 12 },
-    { key: 'initialBalance', width: 16 },
-    { key: 'fuelCost', width: 16 },
-    { key: 'balanceAfter', width: 16 },
     { key: 'driver', width: 16 },
     { key: 'user', width: 16 },
+    { key: 'purposeNotes', width: 28 },
     { key: 'portal', width: 12 },
-    { key: 'topUp', width: 16 },
   ];
 
-  applyLetterhead(wsRfid, 'L', periodLabel, 'Kartu RFID / BBM');
+  applyLetterhead(wsRfid, 'J', periodLabel, 'Kartu RFID / BBM');
 
   const rfidDataStart = 9;
   const rfidDataEnd = sortedRfid.length > 0 ? rfidDataStart + sortedRfid.length - 1 : rfidDataStart;
@@ -276,8 +274,8 @@ export async function exportVehicleCardUsageExcel({
   wsRfid.mergeCells('A6:C6');
   wsRfid.mergeCells('D5:G5');
   wsRfid.mergeCells('D6:G6');
-  wsRfid.mergeCells('H5:L5');
-  wsRfid.mergeCells('H6:L6');
+  wsRfid.mergeCells('H5:J5');
+  wsRfid.mergeCells('H6:J6');
 
   const rfidKpis = [
     {
@@ -285,7 +283,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'A6',
       label: 'TOTAL TRANSAKSI RFID',
       color: COLORS.navy,
-      formula: `=COUNTA(C${rfidDataStart}:C${rfidDataEnd})`,
+      formula: `=COUNTA(B${rfidDataStart}:B${rfidDataEnd})`,
       result: sortedRfid.length,
       numFmt: '#,##0 "Transaksi"',
     },
@@ -294,7 +292,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'D6',
       label: 'TOTAL VOLUME BBM',
       color: COLORS.ocean,
-      formula: `=SUM(H${rfidDataStart}:H${rfidDataEnd})`,
+      formula: `=SUM(F${rfidDataStart}:F${rfidDataEnd})`,
       result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
       numFmt: '0.00 "L"',
     },
@@ -303,7 +301,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'H6',
       label: 'TOTAL BIAYA RFID (BBM)',
       color: COLORS.emerald,
-      formula: `=SUM(G${rfidDataStart}:G${rfidDataEnd})`,
+      formula: `=SUM(D${rfidDataStart}:D${rfidDataEnd})`,
       result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
       numFmt: '"Rp "#,##0',
     },
@@ -334,15 +332,13 @@ export async function exportVehicleCardUsageExcel({
   const rfidHeaders = [
     'Tanggal',
     'Kendaraan',
-    'Nomor Kartu',
-    'Keperluan & Catatan',
-    'Saldo Awal',
-    'Top Up',
-    'BBM (Rp)',
-    'BBM (L)',
+    'Kredit',
+    'Debit',
     'Saldo Akhir',
+    'BBM (L)',
     'Driver',
     'User',
+    'Keperluan & Catatan',
     'Portal',
   ];
   const rfidHeaderRow = wsRfid.getRow(8);
@@ -362,15 +358,15 @@ export async function exportVehicleCardUsageExcel({
     emptyRow.height = 22;
     emptyRow.getCell(1).value = '-';
     emptyRow.getCell(2).value = 'Belum ada transaksi Kartu RFID pada periode ini';
+    emptyRow.getCell(3).value = 0;
+    emptyRow.getCell(4).value = 0;
     emptyRow.getCell(5).value = 0;
     emptyRow.getCell(6).value = 0;
-    emptyRow.getCell(7).value = 0;
-    emptyRow.getCell(8).value = 0;
+    emptyRow.getCell(3).numFmt = '"Rp "#,##0';
+    emptyRow.getCell(4).numFmt = '"Rp "#,##0';
     emptyRow.getCell(5).numFmt = '"Rp "#,##0';
-    emptyRow.getCell(6).numFmt = '"Rp "#,##0';
-    emptyRow.getCell(7).numFmt = '0.00';
-    emptyRow.getCell(8).numFmt = '"Rp "#,##0';
-    for (let c = 1; c <= 12; c++) {
+    emptyRow.getCell(6).numFmt = '0.00';
+    for (let c = 1; c <= 10; c++) {
       const cell = emptyRow.getCell(c);
       cell.fill = solidFill(COLORS.zebraBg);
       cell.border = THIN_BORDER;
@@ -392,38 +388,34 @@ export async function exportVehicleCardUsageExcel({
 
       row.getCell(1).value = parseIsoDateToExcelDate(r.usageDate);
       row.getCell(2).value = vehicleLabel;
-      row.getCell(3).value = r.cardNumber || '-';
-      row.getCell(4).value = formatPurposeAndNotes(r, true);
-      row.getCell(5).value = saldoAwal;
-      row.getCell(6).value = (Number(r.topUp) || 0) > 0 ? Number(r.topUp) : '';
-      row.getCell(7).value = fuelRp;
-      row.getCell(8).value = fuelL;
-      row.getCell(9).value = saldoAkhir;
-      row.getCell(10).value = r.driver || '-';
-      row.getCell(11).value = r.user || '-';
-      row.getCell(12).value = r.portal || '-';
+      row.getCell(3).value = (Number(r.topUp) || 0) > 0 ? Number(r.topUp) : '';
+      row.getCell(4).value = fuelRp;
+      row.getCell(5).value = saldoAkhir;
+      row.getCell(6).value = fuelL;
+      row.getCell(7).value = r.driver || '-';
+      row.getCell(8).value = r.user || '-';
+      row.getCell(9).value = formatPurposeAndNotes(r, true);
+      row.getCell(10).value = r.portal || '-';
 
-      for (let c = 1; c <= 12; c++) {
+      for (let c = 1; c <= 10; c++) {
         const cell = row.getCell(c);
         cell.border = THIN_BORDER;
         cell.fill = rowFill;
         cell.font = { name: 'Calibri', size: 9.5, color: { argb: COLORS.textDark } };
-        if (c === 1 || c === 3 || c === 12) {
+        if (c === 1 || c === 10) {
           cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-        } else if (c >= 5 && c <= 9) {
+        } else if (c >= 3 && c <= 6) {
           cell.alignment = { vertical: 'middle', horizontal: 'right' };
         } else {
-          cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: c === 2 || c === 4 };
+          cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: c === 2 || c === 9 };
         }
       }
 
       row.getCell(1).numFmt = 'dd/mm/yyyy';
-      row.getCell(3).numFmt = '@';
+      row.getCell(3).numFmt = '"Rp "#,##0';
+      row.getCell(4).numFmt = '"Rp "#,##0';
       row.getCell(5).numFmt = '"Rp "#,##0';
-      row.getCell(6).numFmt = '"Rp "#,##0';
-      row.getCell(7).numFmt = '"Rp "#,##0';
-      row.getCell(8).numFmt = '0.00';
-      row.getCell(9).numFmt = '"Rp "#,##0';
+      row.getCell(6).numFmt = '0.00';
     });
   }
 
@@ -431,7 +423,7 @@ export async function exportVehicleCardUsageExcel({
   const rfidTotalRowNum = rfidDataEnd + 1;
   const rfidTotalRow = wsRfid.getRow(rfidTotalRowNum);
   rfidTotalRow.height = 24;
-  wsRfid.mergeCells(`A${rfidTotalRowNum}:D${rfidTotalRowNum}`);
+  wsRfid.mergeCells(`A${rfidTotalRowNum}:B${rfidTotalRowNum}`);
   rfidTotalRow.getCell(1).value = 'TOTAL';
   rfidTotalRow.getCell(5).value = '';
   rfidTotalRow.getCell(6).value = '';
@@ -440,7 +432,7 @@ export async function exportVehicleCardUsageExcel({
     result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
   };
   rfidTotalRow.getCell(8).value = {
-    formula: `=SUM(H${rfidDataStart}:H${rfidDataEnd})`,
+    formula: `=SUM(F${rfidDataStart}:F${rfidDataEnd})`,
     result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
   };
   for (let c = 9; c <= 12; c++) rfidTotalRow.getCell(c).value = '';
@@ -451,14 +443,16 @@ export async function exportVehicleCardUsageExcel({
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.accentBlueText } };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: c === 5 || c === 7 || c === 1 ? 'right' : 'center',
+      horizontal: c >= 3 && c <= 6 || c === 1 ? 'right' : 'center',
     };
   }
-  rfidTotalRow.getCell(5).numFmt = '0.00';
-  rfidTotalRow.getCell(7).numFmt = '"Rp "#,##0';
+  rfidTotalRow.getCell(3).numFmt = '"Rp "#,##0';
+  rfidTotalRow.getCell(4).numFmt = '"Rp "#,##0';
+  rfidTotalRow.getCell(5).numFmt = '"Rp "#,##0';
+  rfidTotalRow.getCell(6).numFmt = '0.00';
 
   // AutoFilter & Freeze Panes
-  wsRfid.autoFilter = `A8:L${rfidDataEnd}`;
+  wsRfid.autoFilter = `A8:J${rfidDataEnd}`;
   setupPrintA4Landscape(wsRfid, '1:8');
 
   // Mini-tabel Bawah: "Rekap per Nomor Kartu RFID" (=SUMIF)
@@ -533,18 +527,9 @@ export async function exportVehicleCardUsageExcel({
       row.getCell(1).value = idx + 1;
       row.getCell(2).value = cardNo;
       row.getCell(3).value = stats.vehicle;
-      row.getCell(4).value = {
-        formula: `=COUNTIF($C$${rfidDataStart}:$C$${rfidDataEnd},B${rowNum})`,
-        result: stats.count,
-      };
-      row.getCell(5).value = {
-        formula: `=SUMIF($C$${rfidDataStart}:$C$${rfidDataEnd},B${rowNum},$E$${rfidDataStart}:$E$${rfidDataEnd})`,
-        result: stats.liters,
-      };
-      row.getCell(6).value = {
-        formula: `=SUMIF($C$${rfidDataStart}:$C$${rfidDataEnd},B${rowNum},$G$${rfidDataStart}:$G$${rfidDataEnd})`,
-        result: stats.cost,
-      };
+      row.getCell(4).value = stats.count;
+      row.getCell(5).value = stats.liters;
+      row.getCell(6).value = stats.cost;
 
       for (let c = 1; c <= 6; c++) {
         const cell = row.getCell(c);
