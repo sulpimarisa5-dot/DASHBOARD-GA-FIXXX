@@ -180,14 +180,28 @@ function parseRupiahInput(raw: string): number {
  * Selesai (sudah dilaksanakan), Terjadwal (belum lewat tanggalnya),
  * Terlewat (sudah lewat tanggalnya dan belum dilaksanakan).
  */
+function normalizePlate(raw?: string): string {
+  return (raw || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+}
+
 function getWashStatusLabel(
   record: Pick<VehicleWashScheduleRecord, 'status' | 'washDate' | 'realization'>,
   todayIso: string = getTodayIso(),
 ): 'Selesai' | 'Terjadwal' | 'Terlewat' {
   if (record.status === 'Selesai' || record.realization) return 'Selesai';
-  const washDateIso = (record.washDate || '').slice(0, 10);
+  const washDateIso = (record.washDate || '').trim().slice(0, 10);
   if (washDateIso && washDateIso < todayIso) return 'Terlewat';
   return 'Terjadwal';
+}
+
+function getWashBadgeClass(status: 'Selesai' | 'Terjadwal' | 'Terlewat'): string {
+  if (status === 'Selesai') {
+    return 'bg-[#00A859] text-white border-[#00A859]';
+  }
+  if (status === 'Terlewat') {
+    return 'bg-[#DC2626] text-white border-[#DC2626]';
+  }
+  return 'bg-[#0077B6] text-white border-[#0077B6]';
 }
 
 function formatDdMmYy(iso: string): string {
@@ -471,10 +485,16 @@ export function VehicleMaintenanceModule({
 
   const handleOpenWashModal = () => {
     setError(null);
-    if (!washVehicleId && vehicles[0]) setWashVehicleId(vehicles[0].id);
-    setWashDate(getTodayIso());
-    setWashType('M1');
-    setWashLocation('Cuci RS');
+    const todayIso = getTodayIso();
+    const matchedFromUnit = cleaningUnit
+      ? vehicles.find((v) => normalizePlate(v.plateNumber) === normalizePlate(cleaningUnit.plateNumber))
+      : undefined;
+    const targetVehId = matchedFromUnit?.id || washVehicleId || vehicles[0]?.id || '';
+    if (targetVehId) setWashVehicleId(targetVehId);
+    setWashDate(todayIso);
+    const nextSlot = findFirstUnlockedSlot(targetVehId, todayIso);
+    setWashType(nextSlot);
+    setWashLocation(nextSlot === 'R' ? 'Car Wash' : nextSlot ? 'Cuci RS' : '');
     setWashPic('');
     setWashNotes('');
     setOpenWashModal(true);
@@ -576,6 +596,7 @@ export function VehicleMaintenanceModule({
       ),
     );
     setActiveWashRealization(null);
+    setWashStatusFilter('Semua');
     if (cleaningUnit) setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
     try {
       await saveVehicleWashRecord(optimisticUpdated, 'vehicle-wash-realization');
@@ -739,18 +760,18 @@ export function VehicleMaintenanceModule({
     }
   };
 
-  const washModalMonthKey = (washDate || getTodayIso()).slice(0, 7);
+  const washModalMonthKey = (washDate || getTodayIso()).trim().slice(0, 7);
   const selectedWashVehicle = useMemo(
     () => vehicles.find((v) => v.id === washVehicleId),
     [vehicles, washVehicleId],
   );
   const washModalVehicleMonthRecords = useMemo(() => {
-    const normPlate = (selectedWashVehicle?.plateNumber || '').trim().toUpperCase();
+    const normPlate = normalizePlate(selectedWashVehicle?.plateNumber);
     return washRecords.filter((w) => {
       const sameVehicle =
         (washVehicleId && w.vehicleId === washVehicleId) ||
-        (normPlate && w.plateNumber.trim().toUpperCase() === normPlate);
-      return sameVehicle && (w.washDate || '').slice(0, 7) === washModalMonthKey;
+        (normPlate && normalizePlate(w.plateNumber) === normPlate);
+      return sameVehicle && (w.washDate || '').trim().slice(0, 7) === washModalMonthKey;
     });
   }, [washRecords, washVehicleId, selectedWashVehicle, washModalMonthKey]);
 
@@ -764,10 +785,10 @@ export function VehicleMaintenanceModule({
   }, [washModalVehicleMonthRecords]);
 
   const washModalOccupiedByDate = useMemo(() => {
-    const targetDate = (washDate || '').slice(0, 10);
+    const targetDate = (washDate || '').trim().slice(0, 10);
     if (!targetDate) return undefined;
     return washModalVehicleMonthRecords.find(
-      (w) => (w.washDate || '').slice(0, 10) === targetDate,
+      (w) => (w.washDate || '').trim().slice(0, 10) === targetDate,
     );
   }, [washModalVehicleMonthRecords, washDate]);
 
@@ -782,27 +803,37 @@ export function VehicleMaintenanceModule({
     targetDateIso: string,
   ): VehicleWashScheduleRecord | undefined => {
     const veh = vehicles.find((v) => v.id === targetVehicleId);
-    const normPlate = (veh?.plateNumber || '').trim().toUpperCase();
-    const targetMonth = (targetDateIso || '').slice(0, 7);
+    const normPlate = normalizePlate(veh?.plateNumber);
+    const targetMonth = (targetDateIso || '').trim().slice(0, 7);
     return washRecords.find((w) => {
       const sameVehicle =
         (targetVehicleId && w.vehicleId === targetVehicleId) ||
-        (normPlate && w.plateNumber.trim().toUpperCase() === normPlate);
+        (normPlate && normalizePlate(w.plateNumber) === normPlate);
       if (!sameVehicle) return false;
-      if ((w.washDate || '').slice(0, 7) !== targetMonth) return false;
+      if ((w.washDate || '').trim().slice(0, 7) !== targetMonth) return false;
       return getCleaningSlotKeyForRecord(w) === slot;
     });
+  };
+
+  const findFirstUnlockedSlot = (targetVehicleId: string, targetDateIso: string): CleaningSlotKey | '' => {
+    for (const sl of CLEANING_SLOTS) {
+      if (!isSlotLockedForVehicleMonth(sl.key, targetVehicleId, targetDateIso)) {
+        return sl.key;
+      }
+    }
+    return '';
   };
 
   const handleWashVehicleChange = (nextVehId: string) => {
     setWashVehicleId(nextVehId);
     setError(null);
     if (
-      washType &&
+      !washType ||
       isSlotLockedForVehicleMonth(washType as CleaningSlotKey, nextVehId, washDate)
     ) {
-      setWashType('');
-      setWashLocation('');
+      const nextSlot = findFirstUnlockedSlot(nextVehId, washDate);
+      setWashType(nextSlot);
+      setWashLocation(nextSlot === 'R' ? 'Car Wash' : nextSlot ? 'Cuci RS' : '');
     }
   };
 
@@ -810,11 +841,12 @@ export function VehicleMaintenanceModule({
     setWashDate(nextDate);
     setError(null);
     if (
-      washType &&
+      !washType ||
       isSlotLockedForVehicleMonth(washType as CleaningSlotKey, washVehicleId, nextDate)
     ) {
-      setWashType('');
-      setWashLocation('');
+      const nextSlot = findFirstUnlockedSlot(washVehicleId, nextDate);
+      setWashType(nextSlot);
+      setWashLocation(nextSlot === 'R' ? 'Car Wash' : nextSlot ? 'Cuci RS' : '');
     }
   };
 
@@ -863,14 +895,19 @@ export function VehicleMaintenanceModule({
     const nowMs = Date.now();
     const createdId = `vw-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const createdVehicle = vehicles.find((v) => v.id === washVehicleId);
+    if (!createdVehicle || !createdVehicle.plateNumber.trim()) {
+      setError('Kendaraan belum dipilih atau data plat kendaraan tidak ditemukan.');
+      return;
+    }
+    const cleanWashDate = washDate.trim().slice(0, 10);
     const createdRecord: VehicleWashScheduleRecord = {
       id: createdId,
       washCode: `WSH-${String(washRecords.length + 1).padStart(3, '0')}`,
       vehicleId: washVehicleId,
-      vehicleCode: createdVehicle?.vehicleCode ?? '',
-      vehicleName: createdVehicle?.name ?? '',
-      plateNumber: createdVehicle?.plateNumber ?? '',
-      washDate,
+      vehicleCode: createdVehicle.vehicleCode ?? '',
+      vehicleName: createdVehicle.name ?? '',
+      plateNumber: createdVehicle.plateNumber.trim(),
+      washDate: cleanWashDate,
       washType: slot,
       location: derivedLocation,
       pic: washPic.trim(),
@@ -885,8 +922,21 @@ export function VehicleMaintenanceModule({
     );
     setSelectedCleaningSlot(slot);
     setOpenWashModal(false);
-    setCleaningUnit(null);
-    setWashPlateFilter(null);
+    setWashStatusFilter('Semua');
+    const createdMonthKey = cleanWashDate.slice(0, 7);
+    setUpcomingWashMonth(createdMonthKey);
+    const stayOnUnitView =
+      Boolean(cleaningUnit) &&
+      normalizePlate(cleaningUnit?.plateNumber) === normalizePlate(createdRecord.plateNumber) &&
+      createdMonthKey === getLocalIsoDate(new Date()).slice(0, 7);
+    if (stayOnUnitView && cleaningUnit) {
+      setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
+      setWashPlateFilter(cleaningUnit.plateNumber);
+    } else {
+      setCleaningUnit(null);
+      setWashPlateFilter(null);
+      setShowUpcomingWash(true);
+    }
     autoOpenedCleaningRef.current = '';
     setSubTab('pencucian');
     try {
@@ -998,11 +1048,11 @@ export function VehicleMaintenanceModule({
   // berikutnya, riwayat otomatis diperbarui untuk bulan tersebut.
   const filteredWashRecords = useMemo(() => {
     const currentMonth = washRecords.filter(
-      (w) => (w.washDate || '').slice(0, 7) === currentMonthKey,
+      (w) => (w.washDate || '').trim().slice(0, 7) === currentMonthKey,
     );
     if (!washPlateFilter) return currentMonth;
-    const norm = washPlateFilter.trim().toUpperCase();
-    return currentMonth.filter((w) => w.plateNumber.trim().toUpperCase() === norm);
+    const norm = normalizePlate(washPlateFilter);
+    return currentMonth.filter((w) => normalizePlate(w.plateNumber) === norm);
   }, [washRecords, washPlateFilter, currentMonthKey]);
 
   // Mengisi: hanya tab kartu sesuai tanggal yang sedang berjalan (hari ini).
@@ -1068,12 +1118,19 @@ export function VehicleMaintenanceModule({
   const upcomingWashRecords = (() => {
     return washRecords
       .filter((w) => {
-        const d = (w.washDate || '').slice(0, 10);
+        const d = (w.washDate || '').trim().slice(0, 10);
         if (!d) return false;
         if (upcomingWashMonth && d.slice(0, 7) !== upcomingWashMonth) return false;
         return true;
       })
-      .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''));
+      .sort((a, b) => {
+        const dateCmp = (a.washDate || '').localeCompare(b.washDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        const msA = Number(a.updatedAtMs ?? a.createdAtMs ?? 0);
+        const msB = Number(b.updatedAtMs ?? b.createdAtMs ?? 0);
+        if (msB !== msA) return msB - msA;
+        return (b.id || '').localeCompare(a.id || '');
+      });
   })();
   // Highlight Terlewat & Selesai: total akumulasi dalam 1 bulan berjalan.
   const inCurrentMonth = (w: (typeof washRecords)[number]) => {
@@ -1398,10 +1455,10 @@ export function VehicleMaintenanceModule({
                 setShowUpcomingWash((v) => !v);
               }}
               title="Klik untuk melihat seluruh jadwal pencucian dalam 1 bulan"
-              className="glass-raised rounded-2xl p-3 h-full text-left cursor-pointer hover:ring-2 hover:ring-amber-400/60 transition"
+              className="glass-raised rounded-2xl p-3 h-full text-left cursor-pointer hover:ring-2 hover:ring-[#0077B6]/50 transition"
             >
               <div className="text-xs text-slate-500 dark:text-slate-400">Terjadwal</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 mt-1">
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#0077B6] dark:text-sky-400 mt-1">
                 {washPendingCount}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1496,20 +1553,29 @@ export function VehicleMaintenanceModule({
                     ) : (
                       upcomingWashRecords.map((w) => {
                         const st = getWashStatusLabel(w);
-                        const stClass =
-                          st === 'Selesai'
-                            ? 'text-[#00A859]'
-                            : st === 'Terlewat'
-                              ? 'text-rose-600'
-                              : 'text-amber-600';
+                        const slot = getCleaningSlotKeyForRecord(w);
+                        const badgeCls = getWashBadgeClass(st);
                         return (
                           <tr key={w.id}>
                             <td className="px-4 py-3 font-mono">{formatDdMmYy((w.washDate || '').slice(0, 10))}</td>
                             <td className="px-4 py-3 font-semibold">{w.plateNumber} · {w.vehicleName}</td>
-                            <td className="px-4 py-3">{formatWashTypeDisplay(w.washType)}</td>
+                            <td className="px-4 py-3">
+                              <span className="inline-flex items-center gap-1.5">
+                                {slot && (
+                                  <span className={`min-w-[24px] h-5 px-1 inline-flex items-center justify-center rounded-md border text-[10px] font-mono font-bold ${badgeCls}`}>
+                                    {slot}
+                                  </span>
+                                )}
+                                <span>{formatWashTypeDisplay(w.washType)}</span>
+                              </span>
+                            </td>
                             <td className="px-4 py-3">{w.location || '-'}</td>
-                            <td className="px-4 py-3">{w.pic || '-'}</td>
-                            <td className={`px-4 py-3 font-semibold ${stClass}`}>{st}</td>
+                            <td className="px-4 py-3">{w.realization?.driverName || w.pic || '-'}</td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold ${badgeCls}`}>
+                                {st}
+                              </span>
+                            </td>
                             <td className="px-4 py-3">
                               <button
                                 type="button"
@@ -1738,13 +1804,13 @@ export function VehicleMaintenanceModule({
                           <div className="text-[11px] text-slate-500">{w.vehicleName}</div>
                         </td>
                         <td className="px-4 py-3 max-w-xs">
-                          <div className="text-slate-800 dark:text-slate-100 font-medium">
-                            {formatWashTypeDisplay(w.washType)}
+                          <div className="text-slate-800 dark:text-slate-100 font-medium inline-flex items-center gap-2">
                             {washSlot && (
-                              <span className="ml-2 inline-flex px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-[#0D3B7A] dark:text-sky-300 font-mono text-[10px] font-bold">
+                              <span className={`min-w-[24px] h-5 px-1 inline-flex items-center justify-center rounded-md border font-mono text-[10px] font-bold ${getWashBadgeClass(washStatusLabel)}`}>
                                 {washSlot}
                               </span>
                             )}
+                            <span>{formatWashTypeDisplay(w.washType)}</span>
                           </div>
                           {w.realization && (
                             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -1757,13 +1823,7 @@ export function VehicleMaintenanceModule({
                         <td className="px-4 py-3">{w.realization?.driverName || w.pic || '-'}</td>
                         <td className="px-4 py-3">
                           <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                              washStatusLabel === 'Selesai'
-                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                : washStatusLabel === 'Terlewat'
-                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                                : 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                            }`}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${getWashBadgeClass(washStatusLabel)}`}
                           >
                             {washStatusLabel}
                           </span>
@@ -1843,17 +1903,13 @@ export function VehicleMaintenanceModule({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-xs font-extrabold text-[#0B2C5F] dark:text-sky-300">
+                              <span
+                                className={`min-w-[26px] h-6 px-1.5 inline-flex items-center justify-center rounded-lg border font-mono text-[11px] font-bold ${getWashBadgeClass(status)}`}
+                              >
                                 {slot ?? '-'}
                               </span>
                               <span
-                                className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                                  status === 'Selesai'
-                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                    : status === 'Terlewat'
-                                      ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                                      : 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                                }`}
+                                className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-bold ${getWashBadgeClass(status)}`}
                               >
                                 {status}
                               </span>

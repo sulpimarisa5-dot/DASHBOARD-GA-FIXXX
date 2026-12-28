@@ -142,7 +142,7 @@ function parseCurrencyInputDigits(input: string): string {
 }
 
 function normalizePlate(plate: string): string {
-  return (plate || '').replace(/\s+/g, '').toUpperCase();
+  return (plate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 }
 
 function findPresetCardByPlate(plateNumber: string): PresetVehicleCard | undefined {
@@ -333,7 +333,7 @@ export function FleetManagementModule({
   }, []);
 
   const isNewerUsageRecord = (a: VehicleCardUsageRecord, b: VehicleCardUsageRecord): boolean => {
-    const dCmp = (a.usageDate || '').localeCompare(b.usageDate || '');
+    const dCmp = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
     if (dCmp !== 0) return dCmp > 0;
     const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
     const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
@@ -384,11 +384,11 @@ export function FleetManagementModule({
     setError(null);
     const filteredOpt =
       cardVehicleFilter !== 'ALL'
-        ? cardVehicleOptions.find(
+        ? visibleCardVehicleOptions.find(
             (o) => normalizePlate(o.plateNumber) === normalizePlate(cardVehicleFilter),
           )
         : undefined;
-    const defaultOpt = filteredOpt ?? cardVehicleOptions[0];
+    const defaultOpt = filteredOpt ?? visibleCardVehicleOptions[0];
     if (defaultOpt) {
       setCVehicleId(defaultOpt.id);
       setCDriver('');
@@ -678,16 +678,28 @@ export function FleetManagementModule({
     };
 
     // Optimistic UI: langsung mengubah KPI, riwayat, analitik, Export Excel & Export PDF
+    const cleanDate = (cDate || '').trim().slice(0, 10);
+    const normalizedRecord: VehicleCardUsageRecord = {
+      ...newRecord,
+      usageDate: cleanDate || newRecord.usageDate,
+    };
     setCardRecords((prev) =>
-      sortVehicleCardUsageRecords([newRecord, ...prev.filter((r) => r.id !== newRecord.id)]),
+      sortVehicleCardUsageRecords([
+        normalizedRecord,
+        ...prev.filter((r) => r.id !== normalizedRecord.id),
+      ]),
     );
     setCardVehicleFilter('ALL');
-    if (cDate) setRiwayatMonthKey(cDate.slice(0, 7));
+    if (cleanDate) {
+      setRiwayatMonthKey(cleanDate.slice(0, 7));
+      if (usageExportFrom && cleanDate < usageExportFrom) setUsageExportFrom('');
+      if (usageExportTo && cleanDate > usageExportTo) setUsageExportTo('');
+    }
     setCardModalOpen(false);
     setUsageSaveAttempted(false);
 
     try {
-      await saveVehicleCardUsageRecord(newRecord, 'vehicle-card-usage-create');
+      await saveVehicleCardUsageRecord(normalizedRecord, 'vehicle-card-usage-create');
       await onChecklistChanged?.();
     } catch (err) {
       setCardRecords(prevSnapshot);
@@ -802,16 +814,28 @@ export function FleetManagementModule({
     };
 
     // Optimistic UI: saldo, KPI, riwayat, Export Excel & Export PDF langsung berubah
+    const cleanTopUpDate = (tDate || '').trim().slice(0, 10);
+    const normalizedTopUp: VehicleCardUsageRecord = {
+      ...newRecord,
+      usageDate: cleanTopUpDate || newRecord.usageDate,
+    };
     setCardRecords((prev) =>
-      sortVehicleCardUsageRecords([newRecord, ...prev.filter((r) => r.id !== newRecord.id)]),
+      sortVehicleCardUsageRecords([
+        normalizedTopUp,
+        ...prev.filter((r) => r.id !== normalizedTopUp.id),
+      ]),
     );
     setCardVehicleFilter('ALL');
-    if (tDate) setRiwayatMonthKey(tDate.slice(0, 7));
+    if (cleanTopUpDate) {
+      setRiwayatMonthKey(cleanTopUpDate.slice(0, 7));
+      if (usageExportFrom && cleanTopUpDate < usageExportFrom) setUsageExportFrom('');
+      if (usageExportTo && cleanTopUpDate > usageExportTo) setUsageExportTo('');
+    }
     setTopUpModalOpen(false);
     setTopUpSaveAttempted(false);
 
     try {
-      await saveVehicleCardUsageRecord(newRecord, 'vehicle-card-topup-create');
+      await saveVehicleCardUsageRecord(normalizedTopUp, 'vehicle-card-topup-create');
       await onChecklistChanged?.();
     } catch (err) {
       setCardRecords(prevSnapshot);
@@ -832,9 +856,10 @@ export function FleetManagementModule({
 
   // Riwayat yang ditampilkan: data tanggal 1-akhir bulan berjalan
   // (angka tanggal mengikuti keseluruhan 1 bulan Januari-Desember).
-  const displayCardRecords = activeCardRecords.filter(
-    (r) => !(r.usageDate || '') || (r.usageDate || '').slice(0, 7) === riwayatMonthKey,
-  );
+  const displayCardRecords = activeCardRecords.filter((r) => {
+    const clean = (r.usageDate || '').trim();
+    return !clean || clean.slice(0, 7) === riwayatMonthKey;
+  });
 
   const activeTabSpendTotal = activeCardRecords.reduce(
     (s, r) => s + getUsageSpendAmount(r),
@@ -1096,7 +1121,12 @@ export function FleetManagementModule({
             <div className="glass-sunken p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-white/80 dark:border-slate-700/60">
               <button
                 type="button"
-                onClick={() => setCardTab('RFID')}
+                onClick={() => {
+                  setCardTab('RFID');
+                  if (normalizePlate(cardVehicleFilter) === 'KURIR') {
+                    setCardVehicleFilter('ALL');
+                  }
+                }}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                   cardTab === 'RFID'
                     ? 'btn-ocean shadow-sm'
@@ -1149,7 +1179,7 @@ export function FleetManagementModule({
               className="ml-auto px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-semibold text-[#0B2C5F] dark:text-slate-100"
             >
               <option value="ALL">Semua Kendaraan</option>
-              {cardVehicleOptions.map((opt) => (
+              {visibleCardVehicleOptions.map((opt) => (
                 <option key={opt.id} value={opt.plateNumber}>
                   {opt.plateNumber === opt.displayName ? opt.plateNumber : `${opt.plateNumber} — ${opt.displayName}`}
                 </option>
@@ -1215,7 +1245,7 @@ export function FleetManagementModule({
                     return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso;
                   };
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').slice(0, 10);
+                    const d = (r.usageDate || '').trim().slice(0, 10);
                     if (usageExportFrom && d < usageExportFrom) return false;
                     if (usageExportTo && d > usageExportTo) return false;
                     return true;
@@ -1270,7 +1300,7 @@ export function FleetManagementModule({
                 type="button"
                 onClick={() => {
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').slice(0, 10);
+                    const d = (r.usageDate || '').trim().slice(0, 10);
                     if (usageExportFrom && d < usageExportFrom) return false;
                     if (usageExportTo && d > usageExportTo) return false;
                     return true;
@@ -1418,7 +1448,14 @@ export function FleetManagementModule({
                         {cardTab === 'RFID' ? (
                           <>
                             <td className="px-4 py-3 max-w-xs">
-                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                                {(Number(r.topUp) || 0) > 0 && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#00A859] text-white text-[10px] font-bold">
+                                    + Top Up {formatIdr(Number(r.topUp))}
+                                  </span>
+                                )}
+                                <span>{r.purpose || '-'}</span>
+                              </div>
                               {locList.length > 0 && (
                                 <div className="text-[11px] text-slate-500 mt-0.5">{locList.join(' • ')}</div>
                               )}
@@ -1458,7 +1495,14 @@ export function FleetManagementModule({
                         ) : (
                           <>
                             <td className="px-4 py-3 max-w-xs">
-                              <div className="text-slate-800 dark:text-slate-100">{r.purpose || '-'}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                                {(Number(r.topUp) || 0) > 0 && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#00A859] text-white text-[10px] font-bold">
+                                    + Top Up {formatIdr(Number(r.topUp))}
+                                  </span>
+                                )}
+                                <span>{r.purpose || '-'}</span>
+                              </div>
                               {r.notes && <div className="text-[11px] text-slate-500 mt-0.5">{r.notes}</div>}
                               {r.evidencePhotos && r.evidencePhotos.length > 0 && (
                                 <button

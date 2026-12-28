@@ -95,7 +95,7 @@ function getSlotStatusFromRecord(
 ): CleaningSlotStatus {
   if (!rec) return 'empty';
   if (rec.status === 'Selesai' || rec.realization) return 'done';
-  const washDateIso = (rec.washDate || '').slice(0, 10);
+  const washDateIso = (rec.washDate || '').trim().slice(0, 10);
   // Terjadwal (biru) selama belum lewat tanggalnya; Terlewat (merah) setelahnya.
   if (washDateIso && washDateIso < todayIso) {
     return 'overdue';
@@ -142,7 +142,7 @@ export function buildUnitCleaningMap(
   const unitMonthRecords = washRecords.filter(
     (w) =>
       w.plateNumber.replace(/[^A-Z0-9]/gi,'').toUpperCase() === normPlate &&
-      (!monthKey || (w.washDate || '').slice(0, 7) === monthKey),
+      (!monthKey || (w.washDate || '').trim().slice(0, 7) === monthKey),
   );
 
   // Setiap slot M1/M2/M3/M4/R dibaca langsung dari jenis jadwalnya (bebas tanggal).

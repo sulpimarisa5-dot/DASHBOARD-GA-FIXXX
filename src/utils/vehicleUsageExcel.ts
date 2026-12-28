@@ -234,13 +234,17 @@ export async function exportVehicleCardUsageExcel({
   wb.created = new Date();
   wb.modified = new Date();
 
-  // Sort chronological ascending for clean report ordering
-  const sortedRfid = [...rfidRecords].sort((a, b) =>
-    (a.usageDate || '').localeCompare(b.usageDate || ''),
-  );
-  const sortedElec = [...electronicRecords].sort((a, b) =>
-    (a.usageDate || '').localeCompare(b.usageDate || ''),
-  );
+  // Sort chronological ascending deterministically for clean report ordering
+  const compareChronological = (a: VehicleCardUsageRecord, b: VehicleCardUsageRecord) => {
+    const d = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
+    if (d !== 0) return d;
+    const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
+    const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
+    if (msA !== msB) return msA - msB;
+    return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
+  };
+  const sortedRfid = [...rfidRecords].sort(compareChronological);
+  const sortedElec = [...electronicRecords].sort(compareChronological);
 
   // =========================================================================
   // SHEET 1: "Rekap Pemakaian RFID" (Khusus BBM)
@@ -425,25 +429,28 @@ export async function exportVehicleCardUsageExcel({
   rfidTotalRow.height = 24;
   wsRfid.mergeCells(`A${rfidTotalRowNum}:B${rfidTotalRowNum}`);
   rfidTotalRow.getCell(1).value = 'TOTAL';
-  rfidTotalRow.getCell(5).value = '';
-  rfidTotalRow.getCell(6).value = '';
-  rfidTotalRow.getCell(7).value = {
-    formula: `=SUM(G${rfidDataStart}:G${rfidDataEnd})`,
+  rfidTotalRow.getCell(3).value = {
+    formula: `=SUM(C${rfidDataStart}:C${rfidDataEnd})`,
+    result: sortedRfid.reduce((s, r) => s + (Number(r.topUp) || 0), 0),
+  };
+  rfidTotalRow.getCell(4).value = {
+    formula: `=SUM(D${rfidDataStart}:D${rfidDataEnd})`,
     result: sortedRfid.reduce((s, r) => s + getRfidFuelCost(r), 0),
   };
-  rfidTotalRow.getCell(8).value = {
+  rfidTotalRow.getCell(5).value = '';
+  rfidTotalRow.getCell(6).value = {
     formula: `=SUM(F${rfidDataStart}:F${rfidDataEnd})`,
     result: sortedRfid.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0),
   };
-  for (let c = 9; c <= 12; c++) rfidTotalRow.getCell(c).value = '';
-  for (let c = 1; c <= 12; c++) {
+  for (let c = 7; c <= 10; c++) rfidTotalRow.getCell(c).value = '';
+  for (let c = 1; c <= 10; c++) {
     const cell = rfidTotalRow.getCell(c);
     cell.fill = solidFill(COLORS.lightBlueBg);
     cell.border = TOTAL_BORDER;
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.accentBlueText } };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: c >= 3 && c <= 6 || c === 1 ? 'right' : 'center',
+      horizontal: (c >= 3 && c <= 6) || c === 1 ? 'right' : 'center',
     };
   }
   rfidTotalRow.getCell(3).numFmt = '"Rp "#,##0';
