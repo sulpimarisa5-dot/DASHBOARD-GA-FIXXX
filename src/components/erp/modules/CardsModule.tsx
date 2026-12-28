@@ -391,6 +391,15 @@ export function CardsModule({
     return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
   };
 
+
+  const parseNote = (notes: string | undefined, label: string) => {
+    const m = (notes || '').match(new RegExp(label + ': ([^|]+)'));
+    return m ? m[1].trim() : '';
+  };
+  const kehilanganNotes = (notes: string | undefined) => {
+    const matches = (notes || '').match(/Kehilangan \d+: [^|]+/g);
+    return matches ? matches.map((x) => x.trim()).join(', ') : '-';
+  };
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
       exportRowsToExcel(
@@ -418,17 +427,15 @@ export function CardsModule({
       exportRowsToExcel(
         'Laporan-Parking-Card',
         'Laporan Manajemen Kartu Parkir (Parking Card)',
-        ['No Kartu', 'Pemegang', 'ID Pegawai / Ruangan', 'Unit', 'Plat Nomor', 'Tipe Kartu', 'Berlaku Sampai', 'Catatan', 'Status'],
+        ['Tanggal Serah Terima', 'Jenis Kendaraan', 'No. Kartu', 'Nama Pihak Serah', 'Nama Pihak Penerima', 'Status', 'Catatan'],
         (filtered as ParkingCardRecord[]).map((c) => ({
-          'No Kartu': c.cardNumber,
-          Pemegang: c.holderName,
-          'ID Pegawai / Ruangan': c.employeeId,
-          Unit: c.departmentName,
-          'Plat Nomor': c.vehiclePlate,
-          'Tipe Kartu': c.cardType,
-          'Berlaku Sampai': formatExpirationDisplay(c.expirationDate),
-          Catatan: c.notes,
+          'Tanggal Serah Terima': parseNote(c.notes, 'Tanggal Serah Terima'),
+          'Jenis Kendaraan': parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName,
+          'No. Kartu': c.cardNumber,
+          'Nama Pihak Serah': parseNote(c.notes, 'Pihak Serah'),
+          'Nama Pihak Penerima': parseNote(c.notes, 'Penerima') || c.holderName,
           Status: c.status,
+          Catatan: kehilanganNotes(c.notes),
         })),
         { generatedBy: userName },
       );
@@ -675,48 +682,49 @@ export function CardsModule({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
                 <tr>
+                  {kind === 'parking' ? (<>
+                  <th className="px-4 py-3 font-semibold">Tanggal Serah Terima</th>
+                  <th className="px-4 py-3 font-semibold">Jenis Kendaraan</th>
                   <th className="px-4 py-3 font-semibold">No. Kartu</th>
-                  <th className="px-4 py-3 font-semibold">{kind === 'parking' ? 'Pemegang & ID / Ruangan' : 'Pemegang & ID'}</th>
-                  <th className="px-4 py-3 font-semibold">{kind === 'parking' ? 'Unit' : 'Departemen'}</th>
-                  <th className="px-4 py-3 font-semibold">{kind === 'parking' ? 'Plat & Tipe' : 'Level & Lokasi Akses'}</th>
+                  <th className="px-4 py-3 font-semibold">Nama Pihak Serah</th>
+                  <th className="px-4 py-3 font-semibold">Nama Pihak Penerima</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Catatan</th>
+                  </>) : (<>
+                  <th className="px-4 py-3 font-semibold">No. Kartu</th>
+                  <th className="px-4 py-3 font-semibold">Pemegang & ID</th>
+                  <th className="px-4 py-3 font-semibold">Departemen</th>
+                  <th className="px-4 py-3 font-semibold">Level & Lokasi Akses</th>
                   <th className="px-4 py-3 font-semibold">Berlaku s/d</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  </>)}
                   <th className="px-4 py-3 font-semibold text-right">Aksi Siklus Kartu</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Memuat data kartu...</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Memuat data kartu...</td></tr>
                 ) : filtered.length === 0 ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Belum ada data kartu tercatat.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Belum ada data kartu tercatat.</td></tr>
                 ) : (
                   filtered.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                      {kind === 'parking' ? (<>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Tanggal Serah Terima') || formatExpirationDisplay(c.expirationDate).slice(0,10)}</td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName || '-'}</td>
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">{c.holderName}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">{c.employeeId}</div>
-                      </td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Pihak Serah') || '-'}</td>
+                      <td className="px-4 py-3">{parseNote(c.notes, 'Penerima') || c.holderName || '-'}</td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
+                      <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
+                      </>) : (<>
+                      <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
+                      <td className="px-4 py-3"><div className="font-semibold text-slate-900 dark:text-white">{c.holderName}</div><div className="text-[11px] text-slate-500 font-mono">{c.employeeId}</div></td>
                       <td className="px-4 py-3">{c.departmentName}</td>
-                      <td className="px-4 py-3">
-                        {kind === 'parking' ? (
-                          <>
-                            <div className="font-mono font-semibold">{(c as ParkingCardRecord).vehiclePlate}</div>
-                            <div className="text-[11px] text-slate-500">{(c as ParkingCardRecord).cardType}</div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="font-medium text-slate-900 dark:text-white">{(c as AccessCardRecord).accessLevel}</div>
-                            <div className="text-[11px] text-slate-500">{(c as AccessCardRecord).accessLocation}</div>
-                          </>
-                        )}
-                      </td>
+                      <td className="px-4 py-3"><div className="font-medium text-slate-900 dark:text-white">{(c as AccessCardRecord).accessLevel}</div><div className="text-[11px] text-slate-500">{(c as AccessCardRecord).accessLocation}</div></td>
                       <td className="px-4 py-3 font-mono">{formatExpirationDisplay(c.expirationDate)}</td>
-                      <td className="px-4 py-3">
-                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>
-                          {c.status}
-                        </span>
-                      </td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
+                      </>)}
                       <td className="px-4 py-3 text-right">
                         <button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>
                         {canEdit && (
