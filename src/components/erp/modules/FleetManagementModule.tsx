@@ -764,7 +764,7 @@ export function FleetManagementModule({
         vehicleId: isRfidPool ? '' : tVehicleId,
         vehicleName: isRfidPool ? 'Semua Kendaraan' : (opt?.displayName ?? ''),
         plateNumber: isRfidPool ? 'SEMUA KENDARAAN' : (opt?.plateNumber ?? ''),
-        driver: isRfidPool ? '' : (opt?.driver ?? ''),
+        driver: 'GA',
         user: '',
         usageDate: tDate,
         location: '',
