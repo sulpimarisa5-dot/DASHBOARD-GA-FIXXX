@@ -2483,6 +2483,12 @@ export function VehicleMaintenanceModule({
                     );
                   })}
                 </select>
+                {!washType && washModalLockedSlots.size >= CLEANING_SLOTS.length && (
+                  <div className="mt-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    M1/M2/M3/R bulan ini sudah terisi semua dan autolock. Pilih tanggal bulan berikutnya yang belum terisi.
+                  </div>
+                )}
                 {washModalSelectedSlotLocked && (
                   <div className="mt-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1">
                     <Lock className="w-3 h-3 shrink-0" />
