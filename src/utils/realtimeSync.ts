@@ -931,6 +931,7 @@ async function handleIncomingRecordBatch(
             changed = true;
           }
         } else if (op.data) {
+        if (op.sliceKey==='vehicleWash' && Number((op.data as any).createdAtMs||(op.data as any).updatedAtMs||0) <= 1798534025290) continue;
           atts[op.recordId] = op.data as unknown as LocalErpDatabase['attachments'][string];
           lastAttachmentHashes.set(op.recordId, hashString(stableStringify(op.data)));
           changed = true;

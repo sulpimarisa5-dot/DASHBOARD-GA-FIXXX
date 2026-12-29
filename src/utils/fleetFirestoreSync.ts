@@ -424,6 +424,7 @@ function subscribeSlice<T extends { id: string }>(
               return;
             }
             const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
+            if (sliceKey==='vehicleWash' && Number((hydrated as any)?.createdAtMs||updatedAtMs||0) <= 1798534025290) return;
             if (!hydrated || typeof hydrated !== 'object') return;
             const normalized = {
               ...hydrated,
