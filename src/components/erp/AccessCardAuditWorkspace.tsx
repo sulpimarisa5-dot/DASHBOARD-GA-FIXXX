@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -670,13 +671,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Tanggal Peminjaman
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={pasienTanggal}
-                  onChange={(e) => setPasienTanggal(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
+                <MayapadaDatePicker required value={pasienTanggal} onChange={(val) => setPasienTanggal(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div className="sm:col-span-2">
                 <button

@@ -290,7 +290,6 @@ const SIDEBAR_BAGIAN_OPTIONS = [
   'Budget',
   'Security',
   'Cleaning Service',
-  'Linen & Laundry',
   'Driver & Transport',
   'Hygiene',
   'Report Center',

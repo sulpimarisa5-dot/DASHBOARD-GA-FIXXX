@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Ambulance,
@@ -1311,14 +1312,7 @@ export function MortuaryModule({
                       </label>
                       <div className="relative">
                         <Calendar className="w-3.5 h-3.5 text-[#0D3B7A] dark:text-[#00A859] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="date"
-                          disabled={!formEditable}
-                          value={birthDate}
-                          onChange={(e) => setBirthDate(e.target.value)}
-                          aria-label="Tanggal Lahir"
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark]"
-                        />
+                        <MayapadaDatePicker disabled={!formEditable} value={birthDate} onChange={(val) => setBirthDate(val)} aria-label="Tanggal Lahir" className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-sunken border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono dark:[color-scheme:dark]" hideIcon />
                       </div>
                     </div>
                   </div>
@@ -1923,16 +1917,10 @@ export function MortuaryModule({
                   ))}
                 </select>
                 <div className="relative flex items-center">
-                  <input
-                    type="date"
-                    aria-label="Filter tanggal mortuary"
-                    value={filterDate}
-                    onChange={(e) => {
-                      setFilterDate(e.target.value);
+                  <MayapadaDatePicker aria-label="Filter tanggal mortuary" value={filterDate} onChange={(val) => {
+                      setFilterDate(val);
                       setPage(1);
-                    }}
-                    className="px-3 py-2 rounded-xl bg-white/95 dark:bg-slate-900/90 text-[#0B2C5F] dark:text-white border border-white/70 dark:border-slate-700 text-xs font-mono font-semibold shadow-sm focus:outline-none focus:ring-2 focus:ring-white/60"
-                  />
+                    }} className="px-3 py-2 rounded-xl bg-white/95 dark:bg-slate-900/90 text-[#0B2C5F] dark:text-white border border-white/70 dark:border-slate-700 text-xs font-mono font-semibold shadow-sm focus:outline-none focus:ring-2 focus:ring-white/60" />
                   {filterDate && (
                     <button
                       type="button"

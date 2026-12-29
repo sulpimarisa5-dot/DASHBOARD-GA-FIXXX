@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { HeartHandshake } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
@@ -381,12 +382,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               {jenisKartu && (
                 <div>
                   <label className="block text-xs font-semibold mb-1">Tanggal Penyerahan</label>
-                  <input disabled={!isRwi}
-                    readOnly
-                    value={realTimeDate}
-                    type="date"
-                    className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`}
-                  />
+                  <MayapadaDatePicker disabled={!isRwi} value={realTimeDate} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} clearable={false} onChange={() => {}} />
                 </div>
               )}
               {jenisKartu && (
@@ -587,7 +583,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
             const next = [record, ...saved]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
           }}>
-            <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><input required type="date" min={realTimeDate} value={tglKembali} onChange={(e) => setTglKembali(e.target.value < realTimeDate ? realTimeDate : e.target.value)} className={inputCls} /></div>
+            <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><MayapadaDatePicker required min={realTimeDate} value={tglKembali} onChange={(val) => setTglKembali(val < realTimeDate ? realTimeDate : val)} className={inputCls} /></div>
             <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={Math.max(0, Math.round((new Date(`${tglKembali}T00:00:00`).getTime() - new Date(`${realTimeDate}T00:00:00`).getTime()) / 86400000)) + 1} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>
             <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input value={ketPulang} onChange={(e) => setKetPulang(e.target.value)} className={inputCls} /></div>
             <div><label className="block text-xs font-semibold mb-1">Nama Petugas Kasir</label><input required value={petugasKasir} onChange={(e) => setPetugasKasir(e.target.value)} className={inputCls} /></div>
@@ -606,19 +602,9 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
           </h3>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex items-center gap-1">
-              <input
-                type="date"
-                value={exportFrom}
-                onChange={(e) => setExportFrom(e.target.value)}
-                className={inputCls}
-              />
+              <MayapadaDatePicker value={exportFrom} onChange={(val) => setExportFrom(val)} className={inputCls} />
               <span className="text-xs">-</span>
-              <input
-                type="date"
-                value={exportTo}
-                onChange={(e) => setExportTo(e.target.value)}
-                className={inputCls}
-              />
+              <MayapadaDatePicker value={exportTo} onChange={(val) => setExportTo(val)} className={inputCls} />
             </div>
             <button
               type="button"

@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Camera,
@@ -665,13 +666,7 @@ export function DriverSimModule({
                 <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Terbit
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={issueDate} onChange={(val) => setIssueDate(val)} className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
@@ -683,13 +678,7 @@ export function DriverSimModule({
                     Auto Lock
                   </span>
                 </div>
-                <input
-                  type="date"
-                  readOnly
-                  aria-readonly="true"
-                  value={computedExpiryDate}
-                  className="w-full px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed"
-                />
+                <MayapadaDatePicker value={computedExpiryDate} className="w-full px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-mono font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed" disabled clearable={false} onChange={() => {}} />
               </div>
             </div>
 

@@ -892,6 +892,7 @@ export const erpApi = {
         transferDate: String(body.transferDate || getLocalIsoDate()),
         transferredBy: String(body.transferredBy || actor?.name || 'Admin GA'),
         notes: String(body.notes || ''),
+        photos: Array.isArray(body.photos) ? (body.photos as MortuaryDocumentationPhoto[]) : undefined,
       };
       db.assetTransfers.unshift(tr);
       asset.locationName = toLoc;
@@ -917,6 +918,7 @@ export const erpApi = {
         cost: Number(body.cost) || 0,
         status: (body.status as AssetMaintenanceRecord['status']) || 'Selesai',
         notes: String(body.notes || ''),
+        photos: Array.isArray(body.photos) ? (body.photos as MortuaryDocumentationPhoto[]) : undefined,
       };
       db.assetMaintenance.unshift(rec);
       saveLocalErpDb(db, 'asset-maintenance');

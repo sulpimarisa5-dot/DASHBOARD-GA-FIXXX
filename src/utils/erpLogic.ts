@@ -685,7 +685,6 @@ export function getDefaultPermissionForRoleModule(
     'inspections',
     'security',
     'cleaning',
-    'linen',
     'hygiene',
     'division-ops',
     'perizinan',
@@ -765,7 +764,7 @@ export function syncDerivedModulePermissions(
       }),
     );
   }
-  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'linen', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log']));
+  map.set('division-ops', combineOr('division-ops', ['security', 'cleaning', 'hygiene', 'fleet', 'fleet-usage', 'fleet-log']));
 
   return Array.from(map.values());
 }

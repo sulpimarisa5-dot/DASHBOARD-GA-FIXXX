@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   ArrowLeft,
   CalendarClock,
@@ -212,13 +213,7 @@ export function PublicMeetingBookingView({
             </span>
             <div className="flex items-center gap-2">
               <CalendarClock className="w-4 h-4 text-[#1D63B8] dark:text-sky-400" />
-              <input
-                type="date"
-                aria-label="Tanggal pemesanan ruang meeting"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
-              />
+              <MayapadaDatePicker aria-label="Tanggal pemesanan ruang meeting" value={selectedDate} onChange={(val) => setSelectedDate(val)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono" />
               <button
                 type="button"
                 onClick={() => loadSchedule(selectedDate)}
@@ -426,13 +421,7 @@ export function PublicMeetingBookingView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">Tanggal *</label>
-                  <input
-                    type="date"
-                    required
-                    value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono"
-                  />
+                  <MayapadaDatePicker required value={selectedDate} onChange={(val) => setSelectedDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 text-xs font-mono" />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">Jam Pemakaian *</label>

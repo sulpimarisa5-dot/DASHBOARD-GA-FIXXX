@@ -1,9 +1,11 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   ArrowRightLeft,
   Camera,
   Download,
   Eye,
   ImagePlus,
+  Lock,
   Plus,
   Search,
   Trash2,
@@ -70,6 +72,7 @@ interface SerahTerimaParty {
   name: string;
   nik: string;
   jabatan: string;
+  lantai: string;
   unit: string;
 }
 
@@ -88,7 +91,7 @@ interface SerahTerimaNoteRow {
   text: string;
 }
 
-const emptyParty = (): SerahTerimaParty => ({ name: '', nik: '', jabatan: '', unit: '' });
+const emptyParty = (): SerahTerimaParty => ({ name: '', nik: '', jabatan: '', lantai: '', unit: '' });
 const emptySerahTerimaItem = (): SerahTerimaItem => ({
   name: '',
   code: '',
@@ -115,6 +118,7 @@ export function AssetManagementModule({
   roleCode,
   permissions,
   userName,
+  onChecklistChanged,
 }: AssetManagementModuleProps) {
   const [assets, setAssets] = useState<AssetRecord[]>([]);
   const [transfers, setTransfers] = useState<AssetTransferRecord[]>([]);
@@ -128,7 +132,21 @@ export function AssetManagementModule({
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [wrenchChoiceTarget, setWrenchChoiceTarget] = useState<AssetRecord | null>(null);
   const [pemusnahanTarget, setPemusnahanTarget] = useState<AssetRecord | null>(null);
-  const [pemusnahan, setPemusnahan] = useState({ keterangan:'', tanggalPemeriksaan:'', tanggalPemusnahan:'', unitPemilik:'', lokasi:'', penanggungJawab:'', nomorBeritaAcara:'', alasan:'', beritaAcaraPdf:'' });
+  const [pemusnahan, setPemusnahan] = useState({
+    keterangan: '',
+    tanggalPemeriksaan: '',
+    tanggalPemusnahan: '',
+    unitPemilik: '',
+    lokasi: '',
+    penanggungJawab: '',
+    nomorBeritaAcara: '',
+    alasan: '',
+    beritaAcaraPdf: '',
+    senderSignName: '',
+    senderSignature: '',
+    receiverSignName: '',
+    receiverSignature: '',
+  });
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
@@ -187,19 +205,30 @@ export function AssetManagementModule({
   const [approverName, setApproverName] = useState('');
   const [approverSignature, setApproverSignature] = useState('');
   const [mutasiLocked, setMutasiLocked] = useState(false);
+  const [mutasiFullyLocked, setMutasiFullyLocked] = useState(false);
   const [mutasiSnapshotId, setMutasiSnapshotId] = useState('');
   const [signDate, setSignDate] = useState(() => getTodayIso());
   const [savingMutasi, setSavingMutasi] = useState(false);
 
   // Maint form
-  const [maintType, setMaintType] = useState('Perawatan Berkala');
+  const [maintType, setMaintType] = useState('');
   const [maintVendor, setMaintVendor] = useState('');
-  const [maintCost, setMaintCost] = useState('1000000');
+  const [maintCost, setMaintCost] = useState('');
   const [maintNotes, setMaintNotes] = useState('');
+  const [maintPhotos, setMaintPhotos] = useState<MortuaryDocumentationPhoto[]>([]);
+  const [maintCameraOpen, setMaintCameraOpen] = useState(false);
+
+  // In-app PDF preview (supports merged Berita Acara draft pages)
+  const [pdfPreview, setPdfPreview] = useState<{ url: string; fileName: string } | null>(null);
+  const closePdfPreview = () => {
+    setPdfPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
 
   const canCreate = hasModulePermission(roleCode, permissions, 'assets', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'assets', 'edit');
-  const canDelete = hasModulePermission(roleCode, permissions, 'assets', 'delete');
 
   const unitOptions = useMemo(() => {
     const set = new Set<string>();
@@ -257,7 +286,7 @@ export function AssetManagementModule({
 
   const filtered = useMemo(() => {
     return assets.filter((a) => {
-      if ((tab === 'active' || tab === 'all') && a.status === 'Dihapuskan') return false;
+      if (tab === 'active' && a.status === 'Dihapuskan') return false;
       if (tab === 'nonactive' && a.status !== 'Dihapuskan') return false;
       const q = search.trim().toLowerCase();
       if (
@@ -441,17 +470,27 @@ export function AssetManagementModule({
   const handleMaint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!maintTarget) return;
+    setError(null);
+    const parsedCost = parseRupiahInput(maintCost);
+    if (!maintType.trim() || !maintVendor.trim() || !maintCost.trim() || parsedCost <= 0 || !maintNotes.trim()) {
+      setError('Semua kolom Pemeliharaan Aset Non Medis wajib terisi.');
+      return;
+    }
     try {
       await erpApi.addAssetMaintenance(token, maintTarget.id, {
-        maintenanceType: maintType,
-        vendor: maintVendor,
-        cost: Number(maintCost) || 0,
+        maintenanceType: maintType.trim(),
+        vendor: maintVendor.trim(),
+        cost: parsedCost,
         status: 'Proses',
-        notes: maintNotes,
+        notes: maintNotes.trim(),
+        photos: maintPhotos,
       });
       setMaintTarget(null);
+      setMaintType('');
       setMaintVendor('');
+      setMaintCost('');
       setMaintNotes('');
+      setMaintPhotos([]);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mencatat pemeliharaan.');
@@ -471,7 +510,7 @@ export function AssetManagementModule({
 
   const openMutasiModal = () => {
     setError(null);
-    setSenderParty({ name: '', nik: '', jabatan: '', unit: '' });
+    setSenderParty(emptyParty());
     setReceiverParty(emptyParty());
     setSerahTerimaItem(emptySerahTerimaItem());
     setMutasiPhotos([]);
@@ -482,13 +521,23 @@ export function AssetManagementModule({
     setReceiverSignName('');
     setApproverName('');
     setApproverSignature('');
-    setMutasiLocked(false); setMutasiSnapshotId('');
+    setMutasiLocked(false);
+    setMutasiFullyLocked(false);
+    setMutasiSnapshotId('');
     setSignDate(getTodayIso());
     setMutasiOpen(true);
   };
 
   const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
     if (patch.code !== undefined) {
+      const codeFilled = patch.code.trim().length > 0;
+      if (codeFilled) {
+        setSenderParty((prev) => ({
+          ...prev,
+          unit: 'GA',
+          lantai: 'Basement',
+        }));
+      }
       const found = assets.find((a) => a.assetCode.trim().toUpperCase() === patch.code!.trim().toUpperCase());
       if (found) {
         setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: (found as any).brand || found.categoryName || '', tipe: (found as any).model || found.assetType || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
@@ -510,14 +559,40 @@ export function AssetManagementModule({
   const handleSaveMutasi = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const item = serahTerimaItem;
-    const partyFields = [senderParty, receiverParty].flatMap((pt) => [pt.name, pt.nik, pt.jabatan, pt.unit]);
-    if (partyFields.some((v) => !v.trim())) {
-      setError('Kolom A. Pihak Serah - Terima wajib terisi semuanya.');
+    if (mutasiFullyLocked) return;
+    if (mutasiLocked) {
+      if (!approverName.trim() || !approverSignature) {
+        setError('Nama dan Tanda Tangan Mengetahui wajib dilengkapi untuk mengunci draft mutasi.');
+        return;
+      }
+      setSavingMutasi(true);
+      try {
+        const all = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+        const next = all.map((x) =>
+          x.id === mutasiSnapshotId
+            ? { ...x, approverName: approverName.trim(), approverSignature }
+            : x,
+        );
+        saveLocalCollection('parkingCardSignatures', next);
+        setMutasiFullyLocked(true);
+        setMutasiOpen(false);
+        await load();
+        await onChecklistChanged?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan Mengetahui.');
+      } finally {
+        setSavingMutasi(false);
+      }
       return;
     }
+    const item = serahTerimaItem;
     if (!signDate || !item.name.trim() || !item.code.trim() || !item.merk.trim() || !item.tipe.trim() || !item.serialNumber.trim() || !item.notes.trim()) {
-      setError('Kolom B. Rincian Aset Non-Medis wajib terisi semuanya.');
+      setError('Kolom A. Rincian Aset Non-Medis wajib terisi semuanya.');
+      return;
+    }
+    const partyFields = [senderParty, receiverParty].flatMap((pt) => [pt.name, pt.nik, pt.jabatan, pt.lantai, pt.unit]);
+    if (partyFields.some((v) => !v.trim())) {
+      setError('Kolom B. Pihak Serah - Terima wajib terisi semuanya (termasuk Lantai dan Unit).');
       return;
     }
     if (!senderSignName.trim() || !senderSignature || !receiverSignName.trim() || !receiverSignature) {
@@ -534,12 +609,6 @@ export function AssetManagementModule({
       .join('; ');
     setSavingMutasi(true);
     try {
-      if (mutasiLocked) {
-        const all = loadLocalCollection<Record<string,string>>('parkingCardSignatures');
-        const next = all.map((x)=> x.id===mutasiSnapshotId ? { ...x, approverName, approverSignature } : x);
-        saveLocalCollection('parkingCardSignatures', next);
-        setMutasiOpen(false); await load(); return;
-      }
       const snapshotId = `mutasi-${Date.now()}`;
       const snap = { id: snapshotId, kind:'mutasi', senderParty: JSON.stringify(senderParty), receiverParty: JSON.stringify(receiverParty), item: JSON.stringify(serahTerimaItem), notesList: JSON.stringify(serahTerimaNotes), signDate, senderSignName, senderSignature, receiverSignName, receiverSignature, approverName, approverSignature, photos: JSON.stringify(mutasiPhotos) };
       saveLocalCollection('parkingCardSignatures', [snap, ...loadLocalCollection<Record<string,string>>('parkingCardSignatures')]);
@@ -604,6 +673,7 @@ export function AssetManagementModule({
         transferredBy: senderParty.name.trim(),
         transferDate: signDate,
         notes,
+        photos: mutasiPhotos,
       });
       const existingPhotos = asset.photos ?? [];
       await erpApi.updateAsset(token, asset.id, {
@@ -619,6 +689,7 @@ export function AssetManagementModule({
       setMutasiOpen(false);
       setTab('transfers');
       await load();
+      await onChecklistChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan mutasi aset.');
     } finally {
@@ -681,6 +752,12 @@ export function AssetManagementModule({
       transferList: transfers.filter((t) => t.assetCode === code),
       generatedBy: userName,
       mode,
+      onPreviewPdf: (blobUrl, fileName) => {
+        setPdfPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { url: blobUrl, fileName };
+        });
+      },
     });
   };
   const transferExportColumns = [
@@ -788,7 +865,7 @@ export function AssetManagementModule({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
-              Tambah Aset
+              Aset
             </button>
           )}
           {canCreate && (
@@ -798,7 +875,7 @@ export function AssetManagementModule({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
-              Tambah Mutasi Aset
+              Mutasi Aset
             </button>
           )}
         </div>
@@ -824,78 +901,94 @@ export function AssetManagementModule({
         />
       ) : (<>
       {/* Highlight: klik untuk menampilkan daftar / riwayatnya */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        {[
-          {
-            id: 'all' as const,
-            label: 'Total Seluruh Aset',
-            value: assets.length,
-            sub: 'Total semua aset aktif dan non aktif',
-            color: 'text-[#0077B6] dark:text-sky-400',
-          },
-          {
-            id: 'active' as const,
-            label: 'Total Aset Aktif',
-            value: assets.filter((a) => a.status !== 'Dihapuskan').length,
-            sub: `Dari ${assets.length} total aset terdaftar`,
-            color: 'text-[#0077B6] dark:text-sky-400',
-          },
-          {
-            id: 'nonactive' as const,
-            label: 'Total Aset Nonaktif',
-            value: assets.filter((a) => a.status === 'Dihapuskan').length,
-            sub: 'Total aset non aktif',
-            color: 'text-rose-600 dark:text-rose-400',
-          },
-          {
-            id: 'transfers' as const,
-            label: 'Riwayat Mutasi Aset',
-            value: transfers.filter((t) => (t.transferDate || '').startsWith(getTodayIso().slice(0, 7))).length,
-            sub: 'Klik untuk melihat riwayat mutasi',
-            color: 'text-emerald-600 dark:text-emerald-400',
-          },
-          {
-            id: 'maintenance' as const,
-            label: 'Riwayat Pemeliharaan Aset',
-            value: maintenance.filter((m) => (m.maintenanceDate || '').startsWith(getTodayIso().slice(0, 7))).length,
-            sub: 'Klik untuk melihat riwayat pemeliharaan',
-            color: 'text-amber-600 dark:text-amber-400',
-          },
-        ].map((h) => (
-          <button
-            key={h.label}
-            type="button"
-            onClick={() => {
-              setTab(h.id);
-              setPage(1);
-            }}
-            aria-pressed={tab === h.id}
-            className={`glass-raised rounded-2xl p-4 text-left cursor-pointer transition-all hover:brightness-[1.02] ${
-              tab === h.id ? 'ring-2 ring-blue-500 dark:ring-sky-400' : ''
-            }`}
-          >
-            <div className="text-xs text-slate-500 dark:text-slate-400">{h.label}</div>
-            <div className={`text-3xl font-bold font-mono tabular-nums mt-1 ${h.color}`}>
-              {h.value}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{h.sub}</div>
-          </button>
-        ))}
-      </div>
+      {(() => {
+        const activeAssetCount = assets.filter((a) => a.status !== 'Dihapuskan').length;
+        const nonActiveAssetCount = assets.filter((a) => a.status === 'Dihapuskan').length;
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            {[
+              {
+                id: 'all' as const,
+                label: 'Total Seluruh Aset',
+                value: assets.length,
+                sub: `${activeAssetCount} Aktif · ${nonActiveAssetCount} Nonaktif`,
+                color: 'text-[#0077B6] dark:text-sky-400',
+              },
+              {
+                id: 'active' as const,
+                label: 'Total Aset Aktif',
+                value: activeAssetCount,
+                sub: `Dari ${assets.length} total aset terdaftar`,
+                color: 'text-[#0077B6] dark:text-sky-400',
+              },
+              {
+                id: 'nonactive' as const,
+                label: 'Total Aset Nonaktif',
+                value: nonActiveAssetCount,
+                sub: 'Total aset non aktif',
+                color: 'text-rose-600 dark:text-rose-400',
+              },
+              {
+                id: 'transfers' as const,
+                label: 'Riwayat Mutasi Aset',
+                value: transfers.filter((t) => (t.transferDate || '').startsWith(getTodayIso().slice(0, 7))).length,
+                sub: 'Klik untuk melihat riwayat mutasi',
+                color: 'text-emerald-600 dark:text-emerald-400',
+              },
+              {
+                id: 'maintenance' as const,
+                label: 'Riwayat Pemeliharaan Aset',
+                value: maintenance.filter((m) => (m.maintenanceDate || '').startsWith(getTodayIso().slice(0, 7))).length,
+                sub: 'Klik untuk melihat riwayat pemeliharaan',
+                color: 'text-amber-600 dark:text-amber-400',
+              },
+            ].map((h) => (
+              <button
+                key={h.label}
+                type="button"
+                onClick={() => {
+                  setTab(h.id);
+                  setPage(1);
+                }}
+                aria-pressed={tab === h.id}
+                className={`glass-raised rounded-2xl p-4 text-left cursor-pointer transition-all hover:brightness-[1.02] ${
+                  tab === h.id ? 'ring-2 ring-blue-500 dark:ring-sky-400' : ''
+                }`}
+              >
+                <div className="text-xs text-slate-500 dark:text-slate-400">{h.label}</div>
+                <div className={`text-3xl font-bold font-mono tabular-nums mt-1 ${h.color}`}>
+                  {h.value}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{h.sub}</div>
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       {(tab === 'all' || tab === 'active' || tab === 'nonactive') && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              {tab === 'all' ? 'Daftar Seluruh Aset' : tab === 'active' ? 'Daftar Aset Aktif' : 'Daftar Aset Non Aktif'}
+              {tab === 'all'
+                ? `Daftar Seluruh Aset (${assets.filter((a) => a.status !== 'Dihapuskan').length} Aktif · ${assets.filter((a) => a.status === 'Dihapuskan').length} Nonaktif)`
+                : tab === 'active'
+                  ? 'Daftar Aset Aktif'
+                  : 'Daftar Aset Non Aktif'}
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {renderFloorUnitDropdowns()}
               {renderExportButtons(
-                tab === 'active' ? 'Daftar-Aset-Aktif-GA' : 'Daftar-Aset-Non-Aktif-GA',
-                tab === 'active'
-                  ? 'Daftar Aset Aktif Unit GA'
-                  : 'Daftar Aset Non Aktif Unit GA',
+                tab === 'all'
+                  ? 'Daftar-Seluruh-Aset-GA'
+                  : tab === 'active'
+                    ? 'Daftar-Aset-Aktif-GA'
+                    : 'Daftar-Aset-Non-Aktif-GA',
+                tab === 'all'
+                  ? 'Daftar Seluruh Aset Unit GA (Aktif & Nonaktif)'
+                  : tab === 'active'
+                    ? 'Daftar Aset Aktif Unit GA'
+                    : 'Daftar Aset Non Aktif Unit GA',
                 assetExportColumns,
                 assetExportRows(filtered),
                 true,
@@ -988,23 +1081,12 @@ export function AssetManagementModule({
                           </td>
                           <td className="px-4 py-3">
                             <div className="inline-flex items-center gap-1">
-                              <button type="button" title="Lihat PDF" onClick={() => exportAssetPdf(a.assetCode, 'view')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Eye className="w-3.5 h-3.5" /></button>
-                              {tab === 'all' && <button type="button" title="Download PDF" onClick={() => exportAssetPdf(a.assetCode, 'download')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"><Download className="w-3.5 h-3.5" /></button>}
+                              <button type="button" title="Lihat PDF" onClick={() => exportAssetPdf(a.assetCode, 'view')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"><Eye className="w-3.5 h-3.5" /></button>
+                              <button type="button" title="Download PDF" onClick={() => exportAssetPdf(a.assetCode, 'download')} className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"><Download className="w-3.5 h-3.5" /></button>
                             </div>
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
-                              {photos.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setPhotoViewerPhotos(photos)}
-                                  title="Lihat Foto Aset"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  {photos.length}
-                                </button>
-                              )}
                               {a.status === 'Dihapuskan' && (a as any).disposalData && (
                                 <button type="button" onClick={() => setDisposalView(a)} className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat Pemusnahan</button>
                               )}
@@ -1014,6 +1096,11 @@ export function AssetManagementModule({
                                     type="button"
                                     onClick={() => {
                                       openMutasiModal();
+                                      setSenderParty((prev) => ({
+                                        ...prev,
+                                        unit: 'GA',
+                                        lantai: 'Basement',
+                                      }));
                                       setSerahTerimaItem({
                                         name: a.name,
                                         code: a.assetCode,
@@ -1038,16 +1125,6 @@ export function AssetManagementModule({
                                     <Wrench className="w-3.5 h-3.5" />
                                   </button>
                                 </>
-                              )}
-                              {canDelete && a.status !== 'Dihapuskan' && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDisposeTarget(a)}
-                                  title="Hapuskan Aset (Disposal)"
-                                  className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
                               )}
                             </div>
                           </td>
@@ -1138,7 +1215,12 @@ export function AssetManagementModule({
                     <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
                     <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
                     <td className="px-4 py-3 text-slate-500">{formatMutasiCatatan(t)}</td>
-                    <td className="px-4 py-3"><button type="button" onClick={() => { const m=(t.notes||'').match(/Snapshot: ([^ ·]+)/); const snap=loadLocalCollection<Record<string,string>>('parkingCardSignatures').find((x)=>x.id===m?.[1]); if(!snap) return; setSenderParty(JSON.parse(snap.senderParty)); setReceiverParty(JSON.parse(snap.receiverParty)); setSerahTerimaItem(JSON.parse(snap.item)); setSerahTerimaNotes(JSON.parse(snap.notesList)); setSignDate(snap.signDate); setSenderSignName(snap.senderSignName); setSenderSignature(snap.senderSignature); setReceiverSignName(snap.receiverSignName); setReceiverSignature(snap.receiverSignature); setApproverName(snap.approverName||''); setApproverSignature(snap.approverSignature||''); setMutasiPhotos(JSON.parse(snap.photos||'[]')); setMutasiSnapshotId(snap.id); setMutasiLocked(true); setMutasiOpen(true); }} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Buka</button></td>
+                    <td className="px-4 py-3">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button type="button" onClick={() => { const m=(t.notes||'').match(/Snapshot: ([^ ·]+)/); const snap=loadLocalCollection<Record<string,string>>('parkingCardSignatures').find((x)=>x.id===m?.[1]); if(!snap) return; setSenderParty({ ...emptyParty(), ...JSON.parse(snap.senderParty || '{}') }); setReceiverParty({ ...emptyParty(), ...JSON.parse(snap.receiverParty || '{}') }); setSerahTerimaItem(JSON.parse(snap.item)); setSerahTerimaNotes(JSON.parse(snap.notesList)); setSignDate(snap.signDate); setSenderSignName(snap.senderSignName||''); setSenderSignature(snap.senderSignature||''); setReceiverSignName(snap.receiverSignName||''); setReceiverSignature(snap.receiverSignature||''); setApproverName(snap.approverName||''); setApproverSignature(snap.approverSignature||''); setMutasiPhotos(JSON.parse(snap.photos||'[]')); setMutasiSnapshotId(snap.id); const isFullyComplete = Boolean((snap.senderSignName||'').trim() && (snap.senderSignature||'').trim() && (snap.receiverSignName||'').trim() && (snap.receiverSignature||'').trim() && (snap.approverName||'').trim() && (snap.approverSignature||'').trim()); setMutasiLocked(true); setMutasiFullyLocked(isFullyComplete); setMutasiOpen(true); }} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Buka</button>
+                        <button type="button" onClick={() => exportAssetPdf(t.assetCode, 'download')} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold whitespace-nowrap">Export PDF</button>
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -1266,8 +1348,7 @@ export function AssetManagementModule({
               <div><label className="block text-xs font-semibold mb-1">Jenis Aset</label><select required value={jenisAset} onChange={(e) => setJenisAset(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Moving">Moving</option><option value="Permanen">Permanen</option></select></div>
               <div><label className="block text-xs font-semibold mb-1">Kondisi</label><select required value={condition} onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Baik">Baik</option><option value="Rusak">Rusak</option></select></div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div><label className="block text-xs font-semibold mb-1">Harga Beli</label><input type="text" required inputMode="numeric" value={purchaseValue} onChange={(e) => setPurchaseValue(formatRupiahInput(e.target.value))} placeholder="Rp 0" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><label className="block text-xs font-semibold mb-1">Lantai</label><select required value={locationName} onChange={(e) => setLocationName(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{ASSET_FLOOR_LOCATIONS.map((floor) => (<option key={floor} value={floor}>{floor}</option>))}</select></div>
               <div><label className="block text-xs font-semibold mb-1">Unit Ruang</label><input type="text" required value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} placeholder="Masukkan unit ruang" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             </div>
@@ -1392,10 +1473,15 @@ export function AssetManagementModule({
             onSubmit={handleSaveMutasi}
             className="w-full max-w-4xl rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-4 my-auto max-h-[92vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Tambah Mutasi Aset
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Tambah Mutasi Aset</span>
+                  {mutasiFullyLocked && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <Lock className="w-3 h-3" /> Auto-Lock Lengkap
+                    </span>
+                  )}
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Form Serah Terima Aset Non-Medis
@@ -1410,10 +1496,127 @@ export function AssetManagementModule({
               </button>
             </div>
 
-            {/* A. Pihak Serah - Terima */}
+            {mutasiFullyLocked && (
+              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200 font-semibold flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0" />
+                Seluruh tanda tangan (Yang Menyerahkan, Yang Menerima, dan Mengetahui) sudah lengkap. Data telah terkunci otomatis dan tidak dapat diubah kembali.
+              </div>
+            )}
+
+            {/* A. Rincian Aset Non-Medis (dipindahkan ke baris pertama) */}
             <div>
               <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
-                A. Pihak Serah - Terima
+                A. Rincian Aset Non-Medis
+              </h3>
+              <div className="grid grid-cols-[110px_1fr] items-center gap-2 mb-3 max-w-sm">
+                <label className="text-xs font-semibold">Tanggal</label>
+                <MayapadaDatePicker required disabled={mutasiLocked || mutasiFullyLocked} value={signDate} onChange={(val) => setSignDate(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    ['code', 'Kode Inventaris', 'Masukkan kode inventaris'],
+                    ['name', 'Nama Aset', 'Masukkan nama aset'],
+                    ['merk', 'Merk', 'Masukkan merk aset'],
+                    ['tipe', 'Tipe', 'Masukkan tipe aset'],
+                    ['serialNumber', 'No. Seri', 'Masukkan no. seri aset'],
+                  ] as const
+                ).map(([key, label, placeholder]) => (
+                  <div key={key}>
+                    <label className="block text-xs font-semibold mb-1">{label}</label>
+                    <input
+                      type="text"
+                      required
+                      disabled={mutasiLocked || mutasiFullyLocked || (bAutolock && key !== 'code')}
+                      value={serahTerimaItem[key]}
+                      onChange={(e) => updateSerahTerimaItem({ [key]: e.target.value })}
+                      placeholder={placeholder}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Kondisi</label>
+                  <select
+                    disabled={mutasiLocked || mutasiFullyLocked}
+                    value={serahTerimaItem.condition}
+                    onChange={(e) =>
+                      updateSerahTerimaItem({
+                        condition: e.target.value as SerahTerimaItem['condition'],
+                      })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"
+                  >
+                    <option value="Baik">Baik</option>
+                    <option value="Rusak">Rusak</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Keterangan</label>
+                  <input
+                    type="text"
+                    required
+                    disabled={mutasiLocked || mutasiFullyLocked}
+                    value={serahTerimaItem.notes}
+                    onChange={(e) => updateSerahTerimaItem({ notes: e.target.value })}
+                    placeholder="Keterangan aset"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"
+                  />
+                </div>
+                {/* Bukti Dokumentasi di sebelah kanan Keterangan */}
+                <div>
+                  <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi <span className="text-rose-600">*Wajib</span></label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={mutasiLocked || mutasiFullyLocked}
+                      onClick={() => setMutasiCameraOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A] disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      Tambah Foto (Kamera)
+                    </button>
+                    <span className="text-[11px] text-slate-500">
+                      {mutasiPhotos.length} foto terlampir (auto-compress)
+                    </span>
+                  </div>
+                  {mutasiPhotos.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2.5 max-h-40 overflow-y-auto pr-1">
+                      {mutasiPhotos.map((photo, idx) => (
+                        <div
+                          key={`${photo.fileName}-${idx}`}
+                          className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square bg-slate-100 dark:bg-slate-900"
+                        >
+                          <img
+                            src={photo.dataUrl}
+                            alt={photo.fileName}
+                            onClick={() => setPhotoViewerPhotos([photo])}
+                            className="w-full h-full object-cover cursor-pointer"
+                          />
+                          {!mutasiLocked && !mutasiFullyLocked && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMutasiPhotos((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              title="Hapus foto"
+                              className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* B. Pihak Serah - Terima (dipindahkan ke baris kedua) */}
+            <div>
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                B. Pihak Serah - Terima
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {(
@@ -1442,7 +1645,8 @@ export function AssetManagementModule({
                         ['name', 'Nama', 'Masukkan nama'],
                         ['nik', 'NIK/NIP', 'Masukkan NIK/NIP'],
                         ['jabatan', 'Jabatan', 'Masukkan jabatan'],
-                        ['unit', 'Unit/Departemen', 'Masukkan unit/departemen'],
+                        ['lantai', 'Lantai', 'Masukkan lantai'],
+                        ['unit', 'Unit', 'Masukkan unit'],
                       ] as const
                     ).map(([key, label, placeholder]) => (
                       <div key={key} className="grid grid-cols-[110px_1fr] items-center gap-2">
@@ -1450,121 +1654,16 @@ export function AssetManagementModule({
                         <input
                           type="text"
                           required
-                          disabled={mutasiLocked}
+                          disabled={mutasiLocked || mutasiFullyLocked}
                           value={party[key]}
                           onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); if (title === 'Pihak Yang Menerima' && key === 'name') setReceiverSignName(e.target.value); }}
                           placeholder={placeholder}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"
                         />
                       </div>
                     ))}
                   </div>
                 ))}
-              </div>
-            </div>
-
-            {/* B. Rincian Aset Non-Medis (1x input) */}
-            <div>
-              <h3 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
-                B. Rincian Aset Non-Medis
-              </h3>
-              <div className="grid grid-cols-[110px_1fr] items-center gap-2 mb-3 max-w-sm">
-                <label className="text-xs font-semibold">Tanggal</label>
-                <input type="date" required disabled={mutasiLocked} value={signDate} onChange={(e) => setSignDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {(
-                  [
-                    ['code', 'Kode Inventaris', 'Masukkan kode inventaris'],
-                    ['name', 'Nama Aset', 'Masukkan nama aset'],
-                    ['merk', 'Merk', 'Masukkan merk aset'],
-                    ['tipe', 'Tipe', 'Masukkan tipe aset'],
-                    ['serialNumber', 'No. Seri', 'Masukkan no. seri aset'],
-                  ] as const
-                ).map(([key, label, placeholder]) => (
-                  <div key={key}>
-                    <label className="block text-xs font-semibold mb-1">{label}</label>
-                    <input
-                      type="text"
-                      required
-                      disabled={mutasiLocked || (bAutolock && key !== 'code')}
-                      value={serahTerimaItem[key]}
-                      onChange={(e) => updateSerahTerimaItem({ [key]: e.target.value })}
-                      placeholder={placeholder}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    />
-                  </div>
-                ))}
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Kondisi</label>
-                  <select
-                    disabled={mutasiLocked}
-                    value={serahTerimaItem.condition}
-                    onChange={(e) =>
-                      updateSerahTerimaItem({
-                        condition: e.target.value as SerahTerimaItem['condition'],
-                      })
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  >
-                    <option value="Baik">Baik</option>
-                    <option value="Rusak">Rusak</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Keterangan</label>
-                  <input
-                    type="text"
-                    required disabled={mutasiLocked} value={serahTerimaItem.notes}
-                    onChange={(e) => updateSerahTerimaItem({ notes: e.target.value })}
-                    placeholder="Keterangan aset"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  />
-                </div>
-                {/* Bukti Dokumentasi di sebelah kanan Keterangan */}
-                <div>
-                <label className="block text-xs font-semibold mb-1.5">Bukti Dokumentasi <span className="text-rose-600">*Wajib</span></label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMutasiCameraOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2C5F] text-white text-xs font-semibold hover:bg-[#14438A]"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    Tambah Foto (Kamera)
-                  </button>
-                  <span className="text-[11px] text-slate-500">
-                    {mutasiPhotos.length} foto terlampir (auto-compress)
-                  </span>
-                </div>
-                {mutasiPhotos.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2.5 max-h-40 overflow-y-auto pr-1">
-                    {mutasiPhotos.map((photo, idx) => (
-                      <div
-                        key={`${photo.fileName}-${idx}`}
-                        className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square bg-slate-100 dark:bg-slate-900"
-                      >
-                        <img
-                          src={photo.dataUrl}
-                          alt={photo.fileName}
-                          onClick={() => setPhotoViewerPhotos([photo])}
-                          className="w-full h-full object-cover cursor-pointer"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMutasiPhotos((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          title="Hapus foto"
-                          className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                </div>
               </div>
             </div>
 
@@ -1574,22 +1673,25 @@ export function AssetManagementModule({
                 <h3 className="text-xs font-bold text-slate-900 dark:text-white">
                   C. Catatan / Kelengkapan Aset
                 </h3>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSerahTerimaNotes((prev) => [...prev, { no: '', text: '' }])
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold"
-                >
-                  <Plus className="w-3 h-3" />
-                  Tambah Baris
-                </button>
+                {!mutasiLocked && !mutasiFullyLocked && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSerahTerimaNotes((prev) => [...prev, { no: '', text: '' }])
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Tambah Baris
+                  </button>
+                )}
               </div>
               <div className="space-y-2">
                 {serahTerimaNotes.map((note, idx) => (
                   <div key={idx} className="grid grid-cols-[1fr_auto] gap-2 items-center">
                     <input
                       type="text"
+                      disabled={mutasiLocked || mutasiFullyLocked}
                       value={note.text}
                       onChange={(e) =>
                         setSerahTerimaNotes((prev) =>
@@ -1597,9 +1699,9 @@ export function AssetManagementModule({
                         )
                       }
                       placeholder="Catatan / kelengkapan aset"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"
                     />
-                    {serahTerimaNotes.length > 1 ? (
+                    {serahTerimaNotes.length > 1 && !mutasiLocked && !mutasiFullyLocked ? (
                       <button
                         type="button"
                         title="Hapus baris"
@@ -1627,7 +1729,7 @@ export function AssetManagementModule({
                 <div className="space-y-2">
                   <SignaturePad
                     label="Yang Menyerahkan"
-                    disabled={mutasiLocked}
+                    disabled={mutasiLocked || mutasiFullyLocked}
                     value={senderSignature}
                     onChange={setSenderSignature}
                     height={96}
@@ -1639,7 +1741,7 @@ export function AssetManagementModule({
                 <div className="space-y-2">
                   <SignaturePad
                     label="Yang Menerima"
-                    disabled={mutasiLocked}
+                    disabled={mutasiLocked || mutasiFullyLocked}
                     value={receiverSignature}
                     onChange={setReceiverSignature}
                     height={96}
@@ -1651,7 +1753,7 @@ export function AssetManagementModule({
                 <div className="space-y-2">
                   <SignaturePad
                     label="Mengetahui"
-                    disabled={mutasiLocked && Boolean(approverSignature)}
+                    disabled={mutasiFullyLocked}
                     value={approverSignature}
                     onChange={setApproverSignature}
                     height={96}
@@ -1669,15 +1771,17 @@ export function AssetManagementModule({
                 onClick={() => setMutasiOpen(false)}
                 className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
               >
-                Batal
+                {mutasiFullyLocked ? 'Tutup' : 'Batal'}
               </button>
-              <button
-                type="submit"
-                disabled={savingMutasi}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {savingMutasi ? 'Menyimpan...' : 'Simpan Mutasi Aset'}
-              </button>
+              {!mutasiFullyLocked && (
+                <button
+                  type="submit"
+                  disabled={savingMutasi}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingMutasi ? 'Menyimpan...' : mutasiLocked ? 'Simpan Tanda Tangan Mengetahui' : 'Simpan Mutasi Aset'}
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -1734,14 +1838,44 @@ export function AssetManagementModule({
             <h2 className="text-base font-bold text-slate-900 dark:text-white">{wrenchChoiceTarget.assetCode}</h2>
             <button
               type="button"
-              onClick={() => { setMaintTarget(wrenchChoiceTarget); setWrenchChoiceTarget(null); }}
+              onClick={() => {
+                setMaintType('');
+                setMaintVendor('');
+                setMaintCost('');
+                setMaintNotes('');
+                setMaintPhotos([]);
+                setError(null);
+                setMaintTarget(wrenchChoiceTarget);
+                setWrenchChoiceTarget(null);
+              }}
               className="w-full px-4 py-2.5 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
             >
               Pemeliharaan
             </button>
             <button
               type="button"
-              onClick={() => { setPemusnahanTarget(wrenchChoiceTarget); setWrenchChoiceTarget(null); }}
+              onClick={() => {
+                const target = wrenchChoiceTarget;
+                const lokasiAuto = [target.locationName, target.locationNote].filter(Boolean).join(' — ');
+                setPemusnahan({
+                  keterangan: '',
+                  tanggalPemeriksaan: '',
+                  tanggalPemusnahan: '',
+                  unitPemilik: target.departmentName || '',
+                  lokasi: lokasiAuto,
+                  penanggungJawab: target.responsiblePerson || '',
+                  nomorBeritaAcara: '',
+                  alasan: '',
+                  beritaAcaraPdf: '',
+                  senderSignName: '',
+                  senderSignature: '',
+                  receiverSignName: '',
+                  receiverSignature: '',
+                });
+                setError(null);
+                setPemusnahanTarget(target);
+                setWrenchChoiceTarget(null);
+              }}
               className="w-full px-4 py-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
             >
               Pemusnahan
@@ -1759,21 +1893,94 @@ export function AssetManagementModule({
 
       {/* Form Pemusnahan */}
       {pemusnahanTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={async (e) => { e.preventDefault(); await erpApi.updateAsset(token, pemusnahanTarget.id, { status: 'Dihapuskan', disposalData: pemusnahan }); setPemusnahanTarget(null); await load(); }} className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto" role="dialog" aria-modal="true">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              if (
+                !pemusnahan.senderSignName.trim() ||
+                !pemusnahan.senderSignature ||
+                !pemusnahan.receiverSignName.trim() ||
+                !pemusnahan.receiverSignature
+              ) {
+                setError('Nama dan Tanda Tangan Yang Menyerahkan serta Yang Menerima wajib dilengkapi.');
+                return;
+              }
+              await erpApi.updateAsset(token, pemusnahanTarget.id, { status: 'Dihapuskan', disposalData: pemusnahan });
+              setPemusnahanTarget(null);
+              await load();
+            }}
+            className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3 max-h-[92vh] overflow-y-auto my-auto"
+          >
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemusnahan {pemusnahanTarget.assetCode}</h2>
             <h3 className="text-xs font-bold">A. IDENTITAS PEMUSNAHAN</h3>
             <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={pemusnahan.keterangan} onChange={(e)=>setPemusnahan({...pemusnahan,keterangan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">Tanggal pemeriksaan</label><input type="date" required value={pemusnahan.tanggalPemeriksaan} onChange={(e)=>setPemusnahan({...pemusnahan,tanggalPemeriksaan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">Tanggal pemusnahan</label><input type="date" required value={pemusnahan.tanggalPemusnahan} onChange={(e)=>setPemusnahan({...pemusnahan,tanggalPemusnahan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">Unit pemilik aset</label><input type="text" required value={pemusnahan.unitPemilik} onChange={(e)=>setPemusnahan({...pemusnahan,unitPemilik:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">Lokasi aset</label><input type="text" required value={pemusnahan.lokasi} onChange={(e)=>setPemusnahan({...pemusnahan,lokasi:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">Penanggung jawab</label><input type="text" required value={pemusnahan.penanggungJawab} onChange={(e)=>setPemusnahan({...pemusnahan,penanggungJawab:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Tanggal pemeriksaan</label><MayapadaDatePicker required value={pemusnahan.tanggalPemeriksaan} onChange={(val) => setPemusnahan({...pemusnahan,tanggalPemeriksaan:val})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Tanggal pemusnahan</label><MayapadaDatePicker required value={pemusnahan.tanggalPemusnahan} onChange={(val) => setPemusnahan({...pemusnahan,tanggalPemusnahan:val})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold">Unit pemilik aset</label>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500"><Lock className="w-2.5 h-2.5" /> Auto-Lock</span>
+              </div>
+              <input type="text" required readOnly tabIndex={-1} value={pemusnahan.unitPemilik} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold cursor-not-allowed select-none" />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold">Lokasi aset</label>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500"><Lock className="w-2.5 h-2.5" /> Auto-Lock</span>
+              </div>
+              <input type="text" required readOnly tabIndex={-1} value={pemusnahan.lokasi} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold cursor-not-allowed select-none" />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold">Penanggung jawab</label>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500"><Lock className="w-2.5 h-2.5" /> Auto-Lock</span>
+              </div>
+              <input type="text" required readOnly tabIndex={-1} value={pemusnahan.penanggungJawab} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold cursor-not-allowed select-none" />
+            </div>
             <div><label className="block text-xs font-semibold mb-1">Alasan pemusnahan</label><input type="text" required value={pemusnahan.alasan} onChange={(e)=>setPemusnahan({...pemusnahan,alasan:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nomor Berita Acara (Upload PDF autocompress)</label>
               <input type="text" required value={pemusnahan.nomorBeritaAcara} onChange={(e)=>setPemusnahan({...pemusnahan,nomorBeritaAcara:e.target.value})} placeholder="Nomor berita acara" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <input type="file" accept="application/pdf" required className="w-full mt-2 text-xs" onChange={(e)=>{ const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=async()=>{ let data=String(r.result||''); try{ const buf=await f.arrayBuffer(); const cs=new (window as any).CompressionStream('gzip'); const comp=await new Response(new Blob([buf]).stream().pipeThrough(cs)).arrayBuffer(); if(comp.byteLength<buf.byteLength){ const b64=btoa(String.fromCharCode(...new Uint8Array(comp.slice(0,100000)))); } }catch{} setPemusnahan((prev)=>({...prev,beritaAcaraPdf:data})); }; r.readAsDataURL(f); }} />
-              {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF terlampir (autocompress)</span>}
+              <input
+                type="file"
+                accept="application/pdf"
+                required
+                className="w-full mt-2 text-xs"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const r = new FileReader();
+                  r.onload = () => {
+                    const data = String(r.result || '');
+                    setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: data }));
+                  };
+                  r.readAsDataURL(f);
+                }}
+              />
+              {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF Berita Acara terlampir (akan otomatis digabung ke hasil Export PDF)</span>}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <SignaturePad
+                label="Yang Menyerahkan"
+                value={pemusnahan.senderSignature}
+                onChange={(sig) => setPemusnahan((prev) => ({ ...prev, senderSignature: sig }))}
+                height={96}
+                nameValue={pemusnahan.senderSignName}
+                onNameChange={(nm) => setPemusnahan((prev) => ({ ...prev, senderSignName: nm }))}
+                namePlaceholder="Nama yang menyerahkan"
+              />
+              <SignaturePad
+                label="Yang Menerima"
+                value={pemusnahan.receiverSignature}
+                onChange={(sig) => setPemusnahan((prev) => ({ ...prev, receiverSignature: sig }))}
+                height={96}
+                nameValue={pemusnahan.receiverSignName}
+                onNameChange={(nm) => setPemusnahan((prev) => ({ ...prev, receiverSignName: nm }))}
+                namePlaceholder="Nama yang menerima"
+              />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setPemusnahanTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
@@ -1785,10 +1992,28 @@ export function AssetManagementModule({
 
       {disposalView && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" onClick={() => setDisposalView(null)}>
-          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] p-5 space-y-2 text-xs" onClick={(e)=>e.stopPropagation()}>
+          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0B1528] p-5 space-y-2 text-xs max-h-[90vh] overflow-y-auto" onClick={(e)=>e.stopPropagation()}>
             <h2 className="text-base font-bold">Pemusnahan {disposalView.assetCode} — {disposalView.name}</h2>
-            {Object.entries(((disposalView as any).disposalData || {}) as Record<string,string>).filter(([k])=>k!=='beritaAcaraPdf').map(([k,v])=>(<div key={k} className="flex gap-2"><span className="w-40 font-semibold capitalize">{k}</span><span>{v}</span></div>))}
-            {(disposalView as any).disposalData?.beritaAcaraPdf && <a href={(disposalView as any).disposalData.beritaAcaraPdf} download={`Berita-Acara-${disposalView.assetCode}.pdf`} className="inline-block px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold">Unduh PDF Berita Acara</a>}
+            {Object.entries(((disposalView as any).disposalData || {}) as Record<string,string>).filter(([k])=>!['beritaAcaraPdf','senderSignature','receiverSignature'].includes(k)).map(([k,v])=>(<div key={k} className="flex gap-2"><span className="w-40 font-semibold capitalize">{k}</span><span>{v}</span></div>))}
+            {(((disposalView as any).disposalData?.senderSignature) || ((disposalView as any).disposalData?.receiverSignature)) && (
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <div className="font-semibold mb-1">Yang Menyerahkan</div>
+                  {(disposalView as any).disposalData?.senderSignature && <img src={(disposalView as any).disposalData.senderSignature} alt="TTD Menyerahkan" className="h-16 mx-auto object-contain bg-white rounded" />}
+                  <div className="mt-1 font-medium">{(disposalView as any).disposalData?.senderSignName || '-'}</div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <div className="font-semibold mb-1">Yang Menerima</div>
+                  {(disposalView as any).disposalData?.receiverSignature && <img src={(disposalView as any).disposalData.receiverSignature} alt="TTD Menerima" className="h-16 mx-auto object-contain bg-white rounded" />}
+                  <div className="mt-1 font-medium">{(disposalView as any).disposalData?.receiverSignName || '-'}</div>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'view')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0A366C] text-white font-semibold"><Eye className="w-3.5 h-3.5" /> Lihat PDF (+ Draft BA)</button>
+              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'download')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white font-semibold"><Download className="w-3.5 h-3.5" /> Export PDF</button>
+              {(disposalView as any).disposalData?.beritaAcaraPdf && <a href={(disposalView as any).disposalData.beritaAcaraPdf} download={`Berita-Acara-${disposalView.assetCode}.pdf`} className="inline-block px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold">Unduh Draft BA Asli</a>}
+            </div>
             <div className="flex justify-end"><button type="button" onClick={()=>setDisposalView(null)} className="px-3 py-2 rounded-lg border">Tutup</button></div>
           </div>
         </div>
@@ -1800,27 +2025,149 @@ export function AssetManagementModule({
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Pemeliharaan Aset Non Medis</h2>
             <div>
               <label className="block text-xs font-semibold mb-1">Jenis Perbaikan / Servis</label>
-              <input type="text" required value={maintType} onChange={(e) => setMaintType(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input
+                type="text"
+                required
+                value={maintType}
+                onChange={(e) => setMaintType(e.target.value)}
+                placeholder="Masukkan jenis perbaikan / servis"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Vendor</label>
-                <input type="text" value={maintVendor} onChange={(e) => setMaintVendor(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <input
+                  type="text"
+                  required
+                  value={maintVendor}
+                  onChange={(e) => setMaintVendor(e.target.value)}
+                  placeholder="Masukkan nama vendor"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Estimasi Biaya (Rp)</label>
-                <input type="number" value={maintCost} onChange={(e) => setMaintCost(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={maintCost}
+                  onChange={(e) => setMaintCost(formatRupiahInput(e.target.value))}
+                  placeholder="Rp 0"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
               </div>
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Catatan</label>
-              <input type="text" value={maintNotes} onChange={(e) => setMaintNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input
+                type="text"
+                required
+                value={maintNotes}
+                onChange={(e) => setMaintNotes(e.target.value)}
+                placeholder="Masukkan catatan"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Lampiran Foto Pemeliharaan (Opsional)</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMaintCameraOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A366C] text-white text-xs font-semibold"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Ambil Foto
+                </button>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" /> Upload Foto
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={async (e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = '';
+                      const loaded: MortuaryDocumentationPhoto[] = [];
+                      for (const f of files) {
+                        try {
+                          const c = await compressImageFileToJpeg(f);
+                          loaded.push({ dataUrl: c.dataUrl, fileName: c.fileName, sizeBytes: c.sizeBytes });
+                        } catch {
+                          // ignore unreadable file
+                        }
+                      }
+                      if (loaded.length > 0) setMaintPhotos((prev) => [...prev, ...loaded]);
+                    }}
+                  />
+                </label>
+                <span className="text-[11px] text-slate-500">{maintPhotos.length} foto terlampir</span>
+              </div>
+              {maintPhotos.length > 0 && (
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {maintPhotos.map((p, idx) => (
+                    <div key={`${p.fileName}-${idx}`} className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+                      <img src={p.dataUrl} alt={p.fileName} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setMaintPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-slate-900/75 text-white flex items-center justify-center"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setMaintTarget(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Simpan Pemeliharaan</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Camera Capture Modal Lampiran Foto Pemeliharaan */}
+      <CameraCaptureModal
+        open={maintCameraOpen}
+        title="Foto Pemeliharaan Aset Non Medis"
+        subtitle="Ambil foto bukti pemeliharaan langsung melalui kamera (auto-compress JPEG)."
+        filePrefix="pemeliharaan_aset"
+        onClose={() => setMaintCameraOpen(false)}
+        onCapture={(photo) => {
+          setMaintPhotos((prev) => [...prev, { dataUrl: photo.dataUrl, fileName: photo.fileName, sizeBytes: photo.sizeBytes }]);
+          setMaintCameraOpen(false);
+        }}
+      />
+
+      {/* In-App PDF Preview Modal (termasuk halaman draft PDF Berita Acara) */}
+      {pdfPreview && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 p-3 sm:p-5" role="dialog" aria-modal="true" onClick={closePdfPreview}>
+          <div className="w-full max-w-6xl h-[90vh] rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
+              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{pdfPreview.fileName}</div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={pdfPreview.url}
+                  download={pdfPreview.fileName}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A366C] text-white text-xs font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Unduh PDF
+                </a>
+                <button type="button" onClick={closePdfPreview} className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={pdfPreview.url}
+              title={pdfPreview.fileName}
+              className="w-full flex-1 bg-slate-200 dark:bg-slate-950"
+            />
+          </div>
         </div>
       )}
 

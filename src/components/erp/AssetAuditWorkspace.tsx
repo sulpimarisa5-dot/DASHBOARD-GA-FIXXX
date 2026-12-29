@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Check,
@@ -184,11 +185,12 @@ export function AssetAuditWorkspace({
       if (entry.hasil === 'Tidak Sesuai') tidakSesuai += 1;
       else sesuai += 1;
     }
-    const totalAssets = assets.length;
+    const activeAssets = assets.filter((a) => a.status !== 'Dihapuskan');
+    const totalAssets = activeAssets.length;
     const denom = totalAssets > 0 ? totalAssets : sesuai + tidakSesuai;
     const pct = denom > 0 ? ((sesuai / denom) * 100).toFixed(1) : '0.0';
     return { totalAssets, sesuai, tidakSesuai, pct };
-  }, [assets.length, audits]);
+  }, [assets, audits]);
 
   const handleKodeChange = (raw: string) => {
     setAssetCode(raw);
@@ -422,13 +424,7 @@ export function AssetAuditWorkspace({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Tanggal Audit
             </label>
-            <input
-              type="date"
-              required
-              value={tanggal}
-              onChange={(e) => setTanggal(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-            />
+            <MayapadaDatePicker required value={tanggal} onChange={(val) => setTanggal(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100" />
           </div>
 
           {/* Status Kesesuaian */}

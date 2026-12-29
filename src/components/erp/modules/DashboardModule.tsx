@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,6 +19,7 @@ import {
   FileText,
   Image as ImageIcon,
   Navigation,
+  Package,
   PenTool,
   Plus,
   Receipt,
@@ -29,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { loadLocalCollection } from '../../../utils/localErpStore';
 import type {
   ChecklistDetailItem,
   DashboardAccessRules,
@@ -2129,15 +2132,9 @@ export function DashboardModule({
                     </div>
                   )}
                   {exportPdfPeriod === 'daily' ? (
-                    <input
-                      type="date"
-                      aria-label="Tanggal Harian Export PDF"
-                      value={exportPdfDate}
-                      onChange={(e) => {
-                        if (e.target.value) setExportPdfDate(e.target.value);
-                      }}
-                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35"
-                    />
+                    <MayapadaDatePicker aria-label="Tanggal Harian Export PDF" value={exportPdfDate} onChange={(val) => {
+                        if (val) setExportPdfDate(val);
+                      }} className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/35" />
                   ) : (
                     <input
                       type="month"
@@ -2876,13 +2873,7 @@ export function DashboardModule({
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-4 h-4 text-[#0077B6] dark:text-[#00A859]" />
-                  <input
-                    type="date"
-                    aria-label="Tanggal jadwal ruang meeting"
-                    value={activeMeetingDate}
-                    onChange={(e) => onRefreshDashboard(e.target.value)}
-                    className="px-3 py-1.5 rounded-xl glass-sunken text-xs font-mono"
-                  />
+                  <MayapadaDatePicker aria-label="Tanggal jadwal ruang meeting" value={activeMeetingDate} onChange={(val) => onRefreshDashboard(val)} className="px-3 py-1.5 rounded-xl glass-sunken text-xs font-mono" />
                 </div>
                 <MeetingRoomQrDropdown
                   rooms={regularRooms.map((r) => ({ id: r.id, name: r.name, floor: r.floor }))}
@@ -2981,13 +2972,7 @@ export function DashboardModule({
                           <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
                             Tanggal
                           </label>
-                          <input
-                            type="date"
-                            required
-                            value={form.bookingDate}
-                            onChange={(e) => updateRoomForm(room.id, { bookingDate: e.target.value })}
-                            className="w-full px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700 text-xs font-mono"
-                          />
+                          <MayapadaDatePicker required value={form.bookingDate} onChange={(val) => updateRoomForm(room.id, { bookingDate: val })} className="w-full px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700 text-xs font-mono" />
                         </div>
                         <div>
                           <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
@@ -3120,13 +3105,7 @@ export function DashboardModule({
                           <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                             Tanggal
                           </label>
-                          <input
-                            type="date"
-                            required
-                            value={form.bookingDate}
-                            onChange={(e) => updateRoomForm(waitingRoom.id, { bookingDate: e.target.value })}
-                            className="w-full px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700 text-xs font-mono"
-                          />
+                          <MayapadaDatePicker required value={form.bookingDate} onChange={(val) => updateRoomForm(waitingRoom.id, { bookingDate: val })} className="w-full px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700 text-xs font-mono" />
                         </div>
                         <div>
                           <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -3429,6 +3408,8 @@ export function DashboardModule({
               return <Navigation className="w-3.5 h-3.5 shrink-0" />;
             case 'SIM':
               return <CreditCard className="w-3.5 h-3.5 shrink-0" />;
+            case 'Log Kendaraan':
+              return <Car className="w-3.5 h-3.5 shrink-0" />;
           }
         };
 
@@ -3597,6 +3578,71 @@ export function DashboardModule({
                 </div>
               </section>
             )}
+
+            {/* ==================== ASET NON MEDIS (MUNCUL JIKA DRAFT MUTASI BELUM ADA NAMA & TTD MENGETAHUI) ==================== */}
+            {(() => {
+              const pendingMutasiDrafts = loadLocalCollection<Record<string, string>>(
+                'parkingCardSignatures',
+              ).filter(
+                (snap) =>
+                  snap?.kind === 'mutasi' &&
+                  (!(snap.approverName || '').trim() || !(snap.approverSignature || '').trim()),
+              );
+              if (pendingMutasiDrafts.length === 0) return null;
+              return (
+                <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3 border border-amber-300/80 dark:border-amber-700/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500 flex items-center justify-center shrink-0 text-white shadow-sm">
+                        <Package className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-sm sm:text-base font-bold text-[#0D3B7A] dark:text-white truncate">
+                          Aset Non Medis
+                        </h2>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          Draft mutasi aset belum dilengkapi Nama &amp; Tanda Tangan Mengetahui
+                        </p>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-bold tabular-nums">
+                      {pendingMutasiDrafts.length} Menunggu
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto pr-0.5">
+                    {pendingMutasiDrafts.map((snap) => {
+                      let itemCode = '';
+                      let itemName = '';
+                      try {
+                        const parsed = JSON.parse(snap.item || '{}') as { code?: string; name?: string };
+                        itemCode = (parsed.code || '').trim();
+                        itemName = (parsed.name || '').trim();
+                      } catch {
+                        // ignore malformed
+                      }
+                      return (
+                        <button
+                          key={snap.id}
+                          type="button"
+                          onClick={() => onNavigate('assets')}
+                          className="text-left rounded-xl p-3 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex items-center justify-between gap-2 hover:-translate-y-[1px] hover:shadow-sm transition-all cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="text-xs font-bold text-amber-900 dark:text-amber-200 truncate">
+                              {[itemCode, itemName].filter(Boolean).join(' — ') || 'Draft Mutasi Aset'}
+                            </div>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                              {formatDdMmYyCard(snap.signDate)} · Menunggu Mengetahui
+                            </div>
+                          </div>
+                          <ChevronRight className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* ==================== BARIS 2: FACILITY TOUR MONITORING (KIRI) | MONTHLY WORK PROGRAM (KANAN) ==================== */}
             {(showFacilityTourCard || showWorkProgramCard) && (
@@ -4207,13 +4253,7 @@ export function DashboardModule({
 
             <div>
               <label className="block text-xs font-semibold mb-1">3. Due Date</label>
-              <input
-                type="date"
-                required
-                value={tourDueDate ?? ''}
-                onChange={(e) => setTourDueDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono"
-              />
+              <MayapadaDatePicker required value={tourDueDate ?? ''} onChange={(val) => setTourDueDate(val)} className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono" />
             </div>
 
             <div>
@@ -4401,13 +4441,7 @@ export function DashboardModule({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal Target</label>
-                <input
-                  type="date"
-                  required
-                  value={templateDueDate ?? ''}
-                  onChange={(e) => setTemplateDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={templateDueDate ?? ''} onChange={(val) => setTemplateDueDate(val)} className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono" />
               </div>
             </div>
 
@@ -4526,12 +4560,7 @@ export function DashboardModule({
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Target Tanggal</label>
-              <input
-                type="date"
-                value={progTargetDate}
-                onChange={(e) => setProgTargetDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-              />
+              <MayapadaDatePicker value={progTargetDate} onChange={(val) => setProgTargetDate(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Catatan</label>

@@ -10,7 +10,6 @@ import {
   Package,
   PenTool,
   ShieldAlert,
-  Shirt,
   Sparkles,
   Wallet,
 } from 'lucide-react';
@@ -46,7 +45,7 @@ export function AdminWorkflowRecapPanel({
   const todayIso = getTodayIso();
 
   const liveChecklistRecap = useMemo(() => {
-    const ids: ChecklistDivisionId[] = ['security', 'linen', 'cleaning'];
+    const ids: ChecklistDivisionId[] = ['security', 'cleaning'];
     return ids.map((id) => {
       const tpl = DIVISION_CHECKLIST_TEMPLATES[id];
       const state = loadDivisionChecklistState(id, todayIso, userName);
@@ -63,9 +62,7 @@ export function AdminWorkflowRecapPanel({
         targetMenu:
           id === 'security'
             ? ('div-security-patrol' as ErpMenuId)
-            : id === 'linen'
-              ? ('div-linen-stock' as ErpMenuId)
-              : ('div-cleaning-sweeping' as ErpMenuId),
+            : ('div-cleaning-sweeping' as ErpMenuId),
         compliancePct: bestStats.compliancePct,
         filled: bestStats.filled,
         total: bestStats.total,
@@ -78,7 +75,6 @@ export function AdminWorkflowRecapPanel({
   const operationalDivisions: Array<{ label: string; menu: ErpMenuId; desc: string; icon: typeof ShieldAlert }> = [
     { label: 'Security', menu: 'div-security-patrol', desc: 'Patroli, Visitor & Pos (Non-CCTV)', icon: ShieldAlert },
     { label: 'Cleaning Service', menu: 'div-cleaning-sweeping', desc: 'Klinis, Toilet & Limbah Awal', icon: Sparkles },
-    { label: 'Linen & Laundry', menu: 'div-linen-stock', desc: 'Penerimaan, Cuci & Distribusi', icon: Shirt },
     { label: 'Driver', menu: 'fleet', desc: 'Armada, Ambulans & Perawatan', icon: Car },
     { label: 'Hygiene', menu: 'div-hygiene-kendaraan', desc: 'Sanitasi, Limbah B3 & Pest', icon: Biohazard },
   ];
@@ -144,8 +140,8 @@ export function AdminWorkflowRecapPanel({
         </div>
       </div>
 
-      {/* Live Daily Compliance Summary for Security, Linen, Cleaning Service */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+      {/* Live Daily Compliance Summary for Security & Cleaning Service */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {liveChecklistRecap.map((item) => (
           <button
             key={item.id}

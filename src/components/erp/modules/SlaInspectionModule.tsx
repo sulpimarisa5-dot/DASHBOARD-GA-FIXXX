@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   Calendar,
   CheckCircle2,
@@ -899,11 +900,11 @@ export function SlaInspectionModule({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Tgl Permintaan</label>
-                <input type="date" value={slaReqDate} onChange={(e) => setSlaReqDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker value={slaReqDate} onChange={(val) => setSlaReqDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Target Selesai</label>
-                <input type="date" value={slaTargetDate} onChange={(e) => setSlaTargetDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker value={slaTargetDate} onChange={(val) => setSlaTargetDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
             </div>
             <div>
@@ -932,7 +933,7 @@ export function SlaInspectionModule({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Tanggal Inspeksi</label>
-                <input type="date" value={inspDate} onChange={(e) => setInspDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker value={inspDate} onChange={(val) => setInspDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Inspektor</label>
@@ -974,7 +975,7 @@ export function SlaInspectionModule({
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Batas Waktu</label>
-                <input type="date" value={inspDue} onChange={(e) => setInspDue(e.target.value)} className="liquid-input w-full px-3 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker value={inspDue} onChange={(val) => setInspDue(val)} className="liquid-input w-full px-3 py-2.5 rounded-full text-xs font-mono" />
               </div>
             </div>
             <div>

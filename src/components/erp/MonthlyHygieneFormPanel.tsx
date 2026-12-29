@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   Camera,
   Check,
@@ -1477,12 +1478,7 @@ function MonthlyHygieneFormPanelInner({
             <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
               {cfg.dateColumnLabel}
             </label>
-            <input
-              type="date"
-              value={legacyCleanDate ?? ''}
-              onChange={(e) => setLegacyCleanDate(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl glass-sunken text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0077B6]/40"
-            />
+            <MayapadaDatePicker value={legacyCleanDate ?? ''} onChange={(val) => setLegacyCleanDate(val)} className="w-full px-3 py-2.5 rounded-xl glass-sunken text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0077B6]/40" />
           </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">

@@ -24,7 +24,7 @@ import { FleetManagementModule } from './components/erp/modules/FleetManagementM
 import { GoogleDriveModule } from './components/erp/modules/GoogleDriveModule';
 import { BenefitPasienModule } from './components/erp/modules/BenefitPasienModule';
 import { HygieneModule } from './components/erp/modules/HygieneModule';
-import { LinenLaundryModule } from './components/erp/modules/LinenLaundryModule';
+import { LinenModule } from './components/erp/modules/LinenModule';
 import {
   DashboardAccessSettingsModule,
   MasterDataModule,
@@ -124,12 +124,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-security-cctv': 'Security · Monitoring CCTV',
   'div-security-sla': 'Security · Service Level Agreement (SLA)',
   'div-cleaning-sweeping': 'Cleaning Service · Checklist & Pelaporan',
-  'div-linen-stock': 'Linen & Laundry · Kartu Stok Linen',
-  'div-linen-cleanroom': 'Linen & Laundry · Checklist Kebersihan Ruang Linen Bersih',
-  'div-linen-vendor': 'Linen & Laundry · Checklist Vendor Laundry',
-  'div-linen-damage': 'Linen & Laundry · Temuan Linen',
-  'div-linen-sla': 'Linen & Laundry · Service Level Agreement (SLA)',
-  'div-linen-storage': 'Linen & Laundry · Checklist Kebersihan Ruang Linen Bersih',
+  linen: 'Linen · Linen Unit GA',
   fleet: 'Driver & Transport · Ceklist Kendaraan Operasional',
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
   'fleet-log': 'Driver & Transport · Log Kendaraan',
@@ -501,12 +496,10 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    // Strict role scope isolation for Security (1111), Linen (2222), and Cleaning Service (3333)
+    // Strict role scope isolation for Security (1111) and Cleaning Service (3333)
     const scope = (user.divisionScope ?? '').toLowerCase();
     const isSecurityScoped =
       user.roleCode !== 'SUPER_ADMIN' && (user.pinProfileKey === 'security' || scope === 'security');
-    const isLinenScoped =
-      user.roleCode !== 'SUPER_ADMIN' && (user.pinProfileKey === 'linen' || scope.includes('linen'));
     const isCleaningScoped =
       user.roleCode !== 'SUPER_ADMIN' && (user.pinProfileKey === 'cleaning' || scope.includes('cleaning'));
 
@@ -524,25 +517,6 @@ export default function App() {
       ];
       if (!allowedSecurity.includes(activeMenu)) {
         setActiveMenu('div-security-patrol');
-      }
-      return;
-    }
-
-    if (isLinenScoped) {
-      const allowedLinen: ErpMenuId[] = [
-        'div-linen-stock',
-        'div-linen-cleanroom',
-        'div-linen-vendor',
-        'div-linen-damage',
-        'div-linen-sla',
-        'div-linen-storage',
-        'sla',
-        'inspection-daily',
-        'inspection-weekly',
-        'inspection-monthly',
-      ];
-      if (!allowedLinen.includes(activeMenu)) {
-        setActiveMenu('div-linen-stock');
       }
       return;
     }
@@ -643,11 +617,9 @@ export default function App() {
           ? 'admin_ga'
           : (user.divisionScope || '').toLowerCase().includes('semua')
             ? 'all_input'
-            : (user.divisionScope || '').toLowerCase().includes('linen')
-              ? 'linen'
-              : (user.divisionScope || '').toLowerCase().includes('cleaning')
-                ? 'cleaning'
-                : 'security');
+            : (user.divisionScope || '').toLowerCase().includes('cleaning')
+              ? 'cleaning'
+              : 'security');
       window.localStorage.setItem(`mhkn_ga_officer_name_${profileKey}`, trimmed);
     }
     if (token) {
@@ -889,6 +861,12 @@ export default function App() {
             assetCategories={assetCategories}
             onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
           />
+        ) : (
+          <AccessDenied />
+        );
+      case 'linen':
+        return checkAccess('division-ops') ? (
+          <LinenModule userName={user.name} />
         ) : (
           <AccessDenied />
         );
@@ -1211,25 +1189,6 @@ export default function App() {
         ) : (
           <AccessDenied />
         );
-      case 'div-linen-stock':
-      case 'div-linen-cleanroom':
-      case 'div-linen-vendor':
-      case 'div-linen-damage':
-      case 'div-linen-sla':
-      case 'div-linen-storage':
-        return checkGranularAccess('linen', 'division-ops') ? (
-          <LinenLaundryModule
-            menuId={activeMenu}
-            onSelectMenu={handleSelectMenu}
-            token={token}
-            roleCode={user.roleCode}
-            permissions={permissions}
-            userName={user.name}
-            onChecklistChanged={() => loadDashboard(token, dateFrom, dateTo, meetingDate)}
-          />
-        ) : (
-          <AccessDenied />
-        );
       case 'div-security-patrol':
       case 'div-security-visitor':
       case 'div-security-pos':
@@ -1259,11 +1218,9 @@ export default function App() {
                   safeMenuId === 'div-hygiene-sputum' ||
                   safeMenuId === 'div-hygiene-dispenser'
                 ? checkGranularAccess('cleaning', 'division-ops')
-                : safeMenuId.startsWith('div-linen')
-                  ? checkGranularAccess('linen', 'division-ops')
-                  : safeMenuId.startsWith('div-driver')
-                    ? checkGranularAccess('fleet', 'division-ops')
-                    : checkAccess('division-ops');
+                : safeMenuId.startsWith('div-driver')
+                  ? checkGranularAccess('fleet', 'division-ops')
+                  : checkAccess('division-ops');
         return hasRouteAccess ? (
           <DivisionOperationsModule
             menuId={safeMenuId}

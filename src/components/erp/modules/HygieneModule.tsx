@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertCircle,
   ArrowLeft,
@@ -529,13 +530,7 @@ export function HygieneModule({
               <div className="text-xs font-bold text-[#0D3B7A] dark:text-sky-300">
                 Export PDF Harian ({selectedHygieneVehicle.plateNumber})
               </div>
-              <input
-                type="date"
-                aria-label="Tanggal export PDF harian"
-                value={hygienePdfDate}
-                onChange={(e) => setHygienePdfDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
-              />
+              <MayapadaDatePicker aria-label="Tanggal export PDF harian" value={hygienePdfDate} onChange={(val) => setHygienePdfDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold" />
               <button
                 type="button"
                 onClick={handleExportHygienePdf}

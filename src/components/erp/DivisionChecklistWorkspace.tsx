@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Camera,
@@ -453,12 +454,7 @@ export function DivisionChecklistWorkspace({
             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5 pl-2">
               Tanggal Pemeriksaan
             </label>
-            <input
-              type="date"
-              value={dateIso}
-              onChange={(e) => setDateIso(e.target.value)}
-              className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
-            />
+            <MayapadaDatePicker value={dateIso} onChange={(val) => setDateIso(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono font-semibold text-slate-800 dark:text-slate-100" />
           </div>
           <div className="sm:col-span-2 lg:col-span-1">
             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5 pl-2">

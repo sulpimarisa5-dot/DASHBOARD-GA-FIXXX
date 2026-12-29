@@ -225,12 +225,7 @@ export type ErpMenuId =
   | 'div-security-cctv'
   | 'div-security-sla'
   | 'div-cleaning-sweeping'
-  | 'div-linen-stock'
-  | 'div-linen-cleanroom'
-  | 'div-linen-vendor'
-  | 'div-linen-damage'
-  | 'div-linen-sla'
-  | 'div-linen-storage'
+  | 'linen'
   | 'div-driver-ambulance'
   | 'div-hygiene-kendaraan'
   | 'div-hygiene-periodik'
@@ -337,10 +332,6 @@ export const GA_DIVISION_CATALOG: Array<{
       'Ceklist Pembersihan Wastafel Sputum',
       'Ceklist Pembersihan Dispenser',
     ],
-  },
-  {
-    division: 'Linen & Laundry',
-    subDivisions: ['Stok Linen & Wash', 'Kerusakan Kain', 'Audit Storage Linen'],
   },
   {
     division: 'Driver & Transport',
@@ -552,6 +543,7 @@ export interface AssetTransferRecord {
   transferDate: string;
   transferredBy: string;
   notes: string;
+  photos?: MortuaryDocumentationPhoto[];
 }
 
 export interface AssetMaintenanceRecord {
@@ -565,6 +557,7 @@ export interface AssetMaintenanceRecord {
   cost: number;
   status: 'Terjadwal' | 'Proses' | 'Selesai';
   notes: string;
+  photos?: MortuaryDocumentationPhoto[];
 }
 
 export interface ParkingCardRecord {
@@ -733,6 +726,12 @@ export interface VehicleWashRealizationData {
   officerSignatureData: string;
   /** Keterangan realisasi (dipakai kartu Rutin / kolom R) */
   notes?: string;
+  /** Penanda apabila pengisian dilakukan melewati tanggal jadwal */
+  realizedLate?: boolean;
+  /** Tanggal realisasi YYYY-MM-DD */
+  realizedDate?: string;
+  /** Jumlah hari keterlambatan dari tanggal jadwal */
+  lateDays?: number;
   updatedAt: string;
 }
 
@@ -1347,7 +1346,8 @@ export type OperasionalKendaraanCategory =
   | 'Pajak'
   | 'Uji KIR'
   | 'GPS'
-  | 'SIM';
+  | 'SIM'
+  | 'Log Kendaraan';
 
 export interface OperasionalKendaraanNotificationItem {
   id: string;
@@ -1366,7 +1366,7 @@ export interface OperasionalKendaraanNotificationItem {
 export interface FleetFindingItem {
   id: string;
   period: 'daily' | 'weekly' | 'periodik';
-  category: 'Checklist Monitoring' | 'Pencucian Kendaraan' | 'Servis Kendaraan' | 'Pajak Kendaraan' | 'Uji KIR' | 'GPS';
+  category: 'Checklist Monitoring' | 'Pencucian Kendaraan' | 'Servis Kendaraan' | 'Pajak Kendaraan' | 'Uji KIR' | 'GPS' | 'Log Kendaraan';
   date: string;
   plateNumber: string;
   vehicleLabel: string;

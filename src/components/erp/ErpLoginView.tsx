@@ -6,7 +6,6 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
-  Shirt,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -40,14 +39,6 @@ const ROLE_CARDS = [
     subtitle: 'Patroli, Visitor & Pos',
     icon: ShieldCheck,
     accent: 'from-sky-500/20 to-blue-600/20 text-[#0B2C5F] dark:text-sky-200',
-  },
-  {
-    pin: '2222',
-    key: 'linen',
-    title: 'Bagian Linen',
-    subtitle: 'Pemilahan, Cuci & Distribusi',
-    icon: Shirt,
-    accent: 'from-indigo-500/20 to-violet-500/20 text-[#0B2C5F] dark:text-indigo-200',
   },
   {
     pin: '3333',

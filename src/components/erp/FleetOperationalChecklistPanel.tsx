@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Calendar,
@@ -773,15 +774,9 @@ export function FleetOperationalChecklistPanel({
                   <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
                     {formatIsoToDdMmYyyy(logDate)}
                   </span>
-                  <input
-                    type="date"
-                    aria-label="Pilih Tanggal Pemeriksaan"
-                    value={logDate}
-                    onChange={(e) => {
-                      if (e.target.value) setLogDateSafe(e.target.value);
-                    }}
-                    className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300/80 dark:border-slate-600 text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
-                  />
+                  <MayapadaDatePicker aria-label="Pilih Tanggal Pemeriksaan" value={logDate} onChange={(val) => {
+                      if (val) setLogDateSafe(val);
+                    }} className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300/80 dark:border-slate-600 text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40" />
                 </div>
               </div>
             </div>

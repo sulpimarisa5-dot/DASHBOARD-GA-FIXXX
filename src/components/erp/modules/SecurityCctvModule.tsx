@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   Camera,
   CheckCircle2,
@@ -939,13 +940,7 @@ export function SecurityCctvModule({
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                     Tgl Pemantauan
                   </label>
-                  <input
-                    type="date"
-                    required
-                    value={monitoringDate}
-                    onChange={(e) => setMonitoringDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                  />
+                  <MayapadaDatePicker required value={monitoringDate} onChange={(val) => setMonitoringDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">

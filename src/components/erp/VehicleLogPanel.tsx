@@ -1,10 +1,11 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   Camera,
   CheckCircle2,
   Eye,
   FileSpreadsheet,
-  Fuel,
   ImagePlus,
+  Link2,
   Lock,
   Save,
   Trash2,
@@ -34,11 +35,12 @@ interface VehicleInOutLogRecord {
   driverName: string;
   portal: string;
   tripDetail: TripDetailType;
+  linkedDepartureId?: string;
   fuelLiters: number | null;
   destination: string;
   user: string;
   kmStart: number;
-  kmEnd: number;
+  kmEnd: number | null;
   photos: CompressedCameraPhoto[];
   signerName: string;
   signatureData: string;
@@ -93,10 +95,77 @@ function getLatestKmEndByPlate(
 ): string | null {
   const target = normalizePlate(plateNumber);
   if (!target) return null;
-  const prev = source.find((item) => normalizePlate(item.plateNumber) === target);
-  if (!prev) return null;
-  const val = Math.max(0, Math.round(Number(prev.kmEnd) || 0));
-  return String(val);
+  // Ambil KM Akhir terakhir dari perjalanan yang sudah selesai (lewati catatan Berangkat tanpa KM Akhir)
+  const prev = source.find((item) => {
+    if (normalizePlate(item.plateNumber) !== target) return false;
+    if (item.tripDetail === 'Berangkat' && (item.kmEnd === null || item.kmEnd === undefined || item.kmEnd <= 0)) {
+      return false;
+    }
+    return item.kmEnd !== null && item.kmEnd !== undefined && Number(item.kmEnd) > 0;
+  });
+  if (!prev || prev.kmEnd === null || prev.kmEnd === undefined) return null;
+  return String(Math.max(0, Math.round(Number(prev.kmEnd) || 0)));
+}
+
+/**
+ * Cari catatan Berangkat yang belum memiliki pasangan Selesai Perjalanan
+ * untuk nomor polisi tertentu (berdasarkan linkedDepartureId atau pasangan plate+portal).
+ */
+function findOpenDepartureByPlate(
+  plateNumber: string,
+  source: VehicleInOutLogRecord[],
+): VehicleInOutLogRecord | null {
+  const target = normalizePlate(plateNumber);
+  if (!target) return null;
+
+  const completedDepartureIds = new Set<string>();
+  const completedPortalKeys = new Set<string>();
+
+  for (const rec of source) {
+    if (normalizePlate(rec.plateNumber) !== target) continue;
+    if (rec.tripDetail === 'Selesai Perjalanan') {
+      if (rec.linkedDepartureId) {
+        completedDepartureIds.add(rec.linkedDepartureId);
+      }
+      const p = (rec.portal || '').trim();
+      if (p) {
+        completedPortalKeys.add(`${target}|${p}`);
+      }
+    }
+  }
+
+  // source diurutkan terbaru -> terlama; jika ada beberapa, ambil yang terbaru belum selesai
+  for (const rec of source) {
+    if (normalizePlate(rec.plateNumber) !== target) continue;
+    if (rec.tripDetail !== 'Berangkat') continue;
+    const p = (rec.portal || '').trim();
+    if (completedDepartureIds.has(rec.id)) continue;
+    if (p && completedPortalKeys.has(`${target}|${p}`)) continue;
+    return rec;
+  }
+
+  return null;
+}
+
+function getCompletedDepartureIds(source: VehicleInOutLogRecord[]): Set<string> {
+  const ids = new Set<string>();
+  const keys = new Set<string>();
+  for (const rec of source) {
+    if (rec.tripDetail === 'Selesai Perjalanan') {
+      if (rec.linkedDepartureId) ids.add(rec.linkedDepartureId);
+      const p = (rec.portal || '').trim();
+      if (p) keys.add(`${normalizePlate(rec.plateNumber)}|${p}`);
+    }
+  }
+  const resolved = new Set<string>();
+  for (const rec of source) {
+    if (rec.tripDetail !== 'Berangkat') continue;
+    const p = (rec.portal || '').trim();
+    if (ids.has(rec.id) || (p && keys.has(`${normalizePlate(rec.plateNumber)}|${p}`))) {
+      resolved.add(rec.id);
+    }
+  }
+  return resolved;
 }
 
 function loadLogs(): VehicleInOutLogRecord[] {
@@ -104,7 +173,16 @@ function loadLogs(): VehicleInOutLogRecord[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as VehicleInOutLogRecord[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as VehicleInOutLogRecord[]).map((item) => ({
+      ...item,
+      kmEnd:
+        item.kmEnd === null || item.kmEnd === undefined
+          ? null
+          : item.tripDetail === 'Berangkat' && Number(item.kmEnd) === 0
+            ? null
+            : Number(item.kmEnd),
+    }));
   } catch {
     return [];
   }
@@ -155,19 +233,73 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     [vehicles, vehicleId],
   );
 
-  // KM Awal otomatis terisi & terkunci dari KM Akhir terakhir per plat kendaraan
-  const lockedKmStartValue = useMemo(() => {
+  // Deteksi perjalanan Berangkat yang masih aktif (belum Selesai Perjalanan) untuk kendaraan terpilih
+  const activeDeparture = useMemo(() => {
+    if (!selectedVehicle) return null;
+    return findOpenDepartureByPlate(selectedVehicle.plateNumber, logs);
+  }, [selectedVehicle, logs]);
+
+  const completedDepartureIds = useMemo(() => getCompletedDepartureIds(logs), [logs]);
+
+  const isCompletionMode = Boolean(activeDeparture);
+  const isDepartureMode = !isCompletionMode && tripDetail === 'Berangkat';
+
+  // KM Awal sebelumnya dari perjalanan selesai terakhir per plat kendaraan
+  const previousCompletedKmEnd = useMemo(() => {
     if (!selectedVehicle) return null;
     return getLatestKmEndByPlate(selectedVehicle.plateNumber, logs);
   }, [selectedVehicle, logs]);
 
-  const isKmStartLocked = lockedKmStartValue !== null;
+  // KM Awal otomatis terkunci jika:
+  // - sedang mode Selesai Perjalanan (mengambil KM Awal dari catatan Berangkat aktif), ATAU
+  // - sudah ada riwayat KM Akhir sebelumnya pada kendaraan ini.
+  const isKmStartLocked = isCompletionMode || previousCompletedKmEnd !== null;
+  // KM Akhir kosong & terkunci otomatis saat Detail Perjalanan = Berangkat
+  const isKmEndLocked = isDepartureMode;
 
+  // Autosync antar-tab jika localStorage diperbarui
   useEffect(() => {
-    if (lockedKmStartValue !== null) {
-      setKmStart(lockedKmStartValue);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) {
+        setLogs(loadLogs());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Sinkronkan form secara otomatis saat berpindah kendaraan atau saat status Berangkat aktif berubah
+  useEffect(() => {
+    if (!selectedVehicle) return;
+    if (activeDeparture) {
+      setTripDate(activeDeparture.tripDate || getTodayIso());
+      setDriverName(activeDeparture.driverName || '');
+      setPortal(activeDeparture.portal || '');
+      setTripDetail('Selesai Perjalanan');
+      setDestination(activeDeparture.destination || '');
+      setTripUser(activeDeparture.user || '');
+      setKmStart(String(Math.max(0, Math.round(Number(activeDeparture.kmStart) || 0))));
+      setKmEnd('');
+      setSignerName(activeDeparture.driverName || '');
+      setPhotos([]);
+      setSignatureData('');
+    } else {
+      // Tidak ada perjalanan aktif: pastikan mode Selesai Perjalanan tidak bisa terpilih
+      setTripDetail((prev) => (prev === 'Selesai Perjalanan' ? 'Berangkat' : prev));
+      setKmStart(previousCompletedKmEnd ?? '');
+      if (tripDetail === 'Berangkat') {
+        setKmEnd('');
+      }
     }
-  }, [lockedKmStartValue]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedVehicle?.id, activeDeparture?.id, previousCompletedKmEnd]);
+
+  // Jika user memilih Berangkat pada mode input baru, kosongkan & kunci KM Akhir
+  useEffect(() => {
+    if (!isCompletionMode && tripDetail === 'Berangkat' && kmEnd !== '') {
+      setKmEnd('');
+    }
+  }, [isCompletionMode, tripDetail, kmEnd]);
 
   useEffect(() => {
     if (!vehicleId && vehicles[0]?.id) {
@@ -193,12 +325,34 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   }, [logs, filterVehicleId, vehicles, exportDateFrom, exportDateTo]);
 
   const handleVehicleChange = (nextId: string) => {
+    setFeedback(null);
     setVehicleId(nextId);
     const match = vehicles.find((v) => v.id === nextId);
-    const locked = match ? getLatestKmEndByPlate(match.plateNumber, logs) : null;
-    setKmStart(locked ?? '');
-    setDriverName('');
-    setSignerName('');
+    const openDep = match ? findOpenDepartureByPlate(match.plateNumber, logs) : null;
+    if (openDep) {
+      setTripDate(openDep.tripDate || getTodayIso());
+      setDriverName(openDep.driverName || '');
+      setPortal(openDep.portal || '');
+      setTripDetail('Selesai Perjalanan');
+      setDestination(openDep.destination || '');
+      setTripUser(openDep.user || '');
+      setKmStart(String(Math.max(0, Math.round(Number(openDep.kmStart) || 0))));
+      setKmEnd('');
+      setSignerName(openDep.driverName || '');
+    } else {
+      const locked = match ? getLatestKmEndByPlate(match.plateNumber, logs) : null;
+      setTripDate(getTodayIso());
+      setDriverName('');
+      setPortal('');
+      setTripDetail('Berangkat');
+      setDestination('');
+      setTripUser('');
+      setKmStart(locked ?? '');
+      setKmEnd('');
+      setSignerName('');
+    }
+    setFuelLiters('');
+    setPhotos([]);
     setSignatureData('');
   };
 
@@ -237,6 +391,16 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setFeedback({ type: 'err', text: 'Pilih kendaraan terlebih dahulu.' });
       return;
     }
+
+    const effectiveDetail: TripDetailType = activeDeparture ? 'Selesai Perjalanan' : tripDetail;
+
+    if (!activeDeparture && effectiveDetail === 'Selesai Perjalanan') {
+      setFeedback({
+        type: 'err',
+        text: 'Belum ada inputan Detail Perjalanan Berangkat untuk kendaraan ini.',
+      });
+      return;
+    }
     if (!tripDate) {
       setFeedback({ type: 'err', text: 'Tanggal Perjalanan wajib diisi.' });
       return;
@@ -245,16 +409,57 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       setFeedback({ type: 'err', text: 'Nama Driver wajib diisi.' });
       return;
     }
-    if (!portal.trim() || !tripDetail || !destination.trim() || !tripUser.trim() || !kmStart.trim() || !kmEnd.trim()) {
-      setFeedback({ type: 'err', text: 'Semua kolom wajib terisi baru bisa disimpan.' });
+    if (!portal.trim()) {
+      setFeedback({ type: 'err', text: 'Nomor Portal wajib diisi.' });
       return;
     }
-    if ((Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)) {
-      setFeedback({ type: 'err', text: 'KM Akhir tidak boleh kurang dari KM Awal.' });
+    if (!destination.trim() || !tripUser.trim()) {
+      setFeedback({ type: 'err', text: 'Tujuan Kendaraan dan User wajib diisi.' });
       return;
     }
+    if (!kmStart.trim()) {
+      setFeedback({ type: 'err', text: 'KM Awal wajib diisi.' });
+      return;
+    }
+
+    const parsedKmStart = Number(parseKmDigits(kmStart)) || 0;
+    let parsedKmEnd: number | null = null;
+
+    if (effectiveDetail === 'Berangkat') {
+      // Cegah duplikasi nomor portal terbuka pada kendaraan yang sama
+      const duplicatePortal = logs.some(
+        (item) =>
+          normalizePlate(item.plateNumber) === normalizePlate(selectedVehicle.plateNumber) &&
+          (item.portal || '').trim() === portal.trim() &&
+          item.tripDetail === 'Berangkat' &&
+          !completedDepartureIds.has(item.id),
+      );
+      if (duplicatePortal) {
+        setFeedback({
+          type: 'err',
+          text: `Nomor Portal ${portal.trim()} masih aktif (Berangkat). Selesaikan perjalanan tersebut terlebih dahulu.`,
+        });
+        return;
+      }
+      // KM Akhir dikosongkan otomatis saat Berangkat
+      parsedKmEnd = null;
+    } else {
+      if (!kmEnd.trim()) {
+        setFeedback({ type: 'err', text: 'KM Akhir wajib diisi untuk menyelesaikan perjalanan.' });
+        return;
+      }
+      parsedKmEnd = Number(parseKmDigits(kmEnd)) || 0;
+      if (parsedKmEnd < parsedKmStart) {
+        setFeedback({ type: 'err', text: 'KM Akhir tidak boleh kurang dari KM Awal.' });
+        return;
+      }
+    }
+
     if (photos.length === 0) {
-      setFeedback({ type: 'err', text: 'Dokumentasi wajib diisi. Ambil foto terlebih dahulu sebelum menyimpan.' });
+      setFeedback({
+        type: 'err',
+        text: 'Dokumentasi wajib diisi. Ambil foto terlebih dahulu sebelum menyimpan.',
+      });
       return;
     }
     if (!signerName.trim() || !signatureData) {
@@ -275,12 +480,13 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       tripDate,
       driverName: driverName.trim(),
       portal: portal.trim(),
-      tripDetail,
+      tripDetail: effectiveDetail,
+      linkedDepartureId: effectiveDetail === 'Selesai Perjalanan' ? activeDeparture?.id : undefined,
       fuelLiters: parsedFuel,
       destination: destination.trim(),
       user: tripUser.trim(),
-      kmStart: Number(parseKmDigits(kmStart)) || 0,
-      kmEnd: Number(parseKmDigits(kmEnd)) || 0,
+      kmStart: parsedKmStart,
+      kmEnd: parsedKmEnd,
       photos,
       signerName: signerName.trim(),
       signatureData,
@@ -291,23 +497,48 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     setLogs(nextLogs);
     persistLogs(nextLogs);
 
-    setFeedback({
-      type: 'ok',
-      text: `Catatan In Out ${selectedVehicle.plateNumber} (${tripDetail}) berhasil disimpan.`,
-    });
-
-    // Reset form fields while keeping selected vehicle & date
-    setDriverName('');
-    setPortal('');
-    setTripDetail('Berangkat');
-    setFuelLiters('');
-    setDestination('');
-    setTripUser('');
-    setKmStart(String(Number(parseKmDigits(kmEnd)) || 0));
-    setKmEnd('');
-    setPhotos([]);
-    setSignerName('');
-    setSignatureData('');
+    if (effectiveDetail === 'Berangkat') {
+      setFeedback({
+        type: 'ok',
+        text: `Keberangkatan ${selectedVehicle.plateNumber} (Portal ${portal.trim()}) tersimpan & langsung masuk riwayat. Form kini terkunci otomatis pada mode Selesai Perjalanan.`,
+      });
+      // Form akan langsung otomatis berpindah ke Step 2 (Selesai Perjalanan) via activeDeparture
+    } else if (effectiveDetail === 'Selesai Perjalanan') {
+      setFeedback({
+        type: 'ok',
+        text: `Perjalanan ${selectedVehicle.plateNumber} (Portal ${portal.trim()}) selesai & tersimpan ke riwayat. Form kembali kosong untuk nomor portal baru.`,
+      });
+      // Reset semua kolom kembali kosong untuk input nomor portal baru
+      setTripDate(getTodayIso());
+      setDriverName('');
+      setPortal('');
+      setTripDetail('Berangkat');
+      setFuelLiters('');
+      setDestination('');
+      setTripUser('');
+      setKmStart(String(parsedKmEnd ?? parsedKmStart));
+      setKmEnd('');
+      setPhotos([]);
+      setSignerName('');
+      setSignatureData('');
+    } else {
+      setFeedback({
+        type: 'ok',
+        text: `Catatan In Out ${selectedVehicle.plateNumber} (${effectiveDetail}) berhasil disimpan.`,
+      });
+      setTripDate(getTodayIso());
+      setDriverName('');
+      setPortal('');
+      setTripDetail('Berangkat');
+      setFuelLiters('');
+      setDestination('');
+      setTripUser('');
+      setKmStart(String(parsedKmEnd ?? parsedKmStart));
+      setKmEnd('');
+      setPhotos([]);
+      setSignerName('');
+      setSignatureData('');
+    }
   };
 
   const handleDeleteLog = (id: string) => {
@@ -355,7 +586,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
         'Tujuan Kendaraan': r.destination || '-',
         User: r.user || '-',
         'KM Awal': r.kmStart,
-        'KM Akhir': r.kmEnd,
+        'KM Akhir': r.kmEnd !== null && r.kmEnd !== undefined ? r.kmEnd : '-',
         'Nama Paraf': r.signerName,
         'Jumlah Foto': r.photos.length,
       })),
@@ -389,7 +620,27 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               ))}
             </select>
           </div>
+          {activeDeparture && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-300/80 dark:border-sky-700 text-[11px] font-bold text-[#0A366C] dark:text-sky-200">
+              <Link2 className="w-3.5 h-3.5 text-[#0066B2]" />
+              Portal #{activeDeparture.portal} · Menunggu Selesai Perjalanan
+            </span>
+          )}
         </div>
+
+        {activeDeparture && (
+          <div className="rounded-xl px-4 py-2.5 text-xs font-semibold flex items-start gap-2.5 border bg-sky-50/90 border-sky-300/90 text-[#0A366C] dark:bg-sky-950/45 dark:border-sky-700 dark:text-sky-200">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#0066B2]" />
+            <span>
+              Terdapat perjalanan <strong>Berangkat</strong> aktif pada{' '}
+              <strong>{selectedVehicle?.plateNumber}</strong> (Portal{' '}
+              <span className="font-mono font-bold">#{activeDeparture.portal}</span>,{' '}
+              {formatDateDdMmYy(activeDeparture.tripDate)}). Semua kolom keberangkatan otomatis
+              terisi &amp; terkunci; isi <strong>KM Akhir</strong>, foto dokumentasi, dan paraf
+              digital untuk menyimpan <strong>Selesai Perjalanan</strong>.
+            </span>
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -407,92 +658,202 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
         {/* Baris 1: Tanggal Perjalanan | Nama Driver | Portal */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Tanggal Perjalanan
-            </label>
-            <input
-              type="date"
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Tanggal Perjalanan
+              </label>
+              {isCompletionMode && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0066B2] dark:text-sky-300">
+                  <Lock className="w-2.5 h-2.5" /> Auto-Lock
+                </span>
+              )}
+            </div>
+            <MayapadaDatePicker
               required
+              disabled={isCompletionMode}
+              clearable={!isCompletionMode}
               value={tripDate}
-              onChange={(e) => setTripDate(e.target.value)}
-              className="block w-full max-w-full min-w-0 box-border appearance-none px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              onChange={(val) => {
+                if (!isCompletionMode) setTripDate(val);
+              }}
+              className={`block w-full max-w-full min-w-0 box-border appearance-none px-3.5 py-2.5 rounded-xl text-xs font-mono ${
+                isCompletionMode
+                  ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed'
+                  : 'glass-sunken text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40'
+              }`}
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Nama Driver
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Nama Driver
+              </label>
+              {isCompletionMode && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0066B2] dark:text-sky-300">
+                  <Lock className="w-2.5 h-2.5" /> Auto-Lock
+                </span>
+              )}
+            </div>
             <input
               type="text"
               required
+              readOnly={isCompletionMode}
+              tabIndex={isCompletionMode ? -1 : undefined}
               value={driverName}
               onChange={(e) => {
+                if (isCompletionMode) return;
                 const next = e.target.value;
                 setDriverName(next);
                 setSignerName(next);
               }}
               placeholder="Masukkan nama driver"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none ${
+                isCompletionMode
+                  ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none'
+                  : 'glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40'
+              }`}
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Portal
-            </label>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
-              value={portal}
-              onChange={(e) => setPortal(e.target.value.replace(/\D/g, ''))}
-              placeholder="Nomor portal"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
-            />
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Portal
+              </label>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0066B2] dark:text-sky-300">
+                <Link2 className="w-2.5 h-2.5" />
+                {isCompletionMode ? 'Terkoneksi · Selesai' : 'Terkoneksi Detail'}
+              </span>
+            </div>
+            <div className="relative">
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                readOnly={isCompletionMode}
+                tabIndex={isCompletionMode ? -1 : undefined}
+                value={portal}
+                onChange={(e) => {
+                  if (!isCompletionMode) setPortal(e.target.value.replace(/\D/g, ''));
+                }}
+                placeholder="Nomor portal"
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono focus:outline-none ${
+                  isCompletionMode
+                    ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none pr-8'
+                    : 'glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40'
+                }`}
+              />
+              {isCompletionMode && (
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
+            </div>
           </div>
         </div>
 
         {/* Baris 2: Detail Perjalanan | Tujuan Kendaraan | User */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Detail Perjalanan
-            </label>
-            <select
-              value={tripDetail}
-              onChange={(e) => setTripDetail(e.target.value as TripDetailType)}
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-semibold text-slate-800 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
-            >
-              {TRIP_DETAIL_OPTIONS.map((opt) => (
-                <option key={opt} value={opt} className="text-slate-900 bg-white">
-                  {opt}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Detail Perjalanan
+              </label>
+              {isCompletionMode && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/40 text-[#0066B2] dark:text-sky-300 text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" /> Auto-Lock
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <select
+                value={isCompletionMode ? 'Selesai Perjalanan' : tripDetail}
+                disabled={isCompletionMode}
+                onChange={(e) => {
+                  const nextVal = e.target.value as TripDetailType;
+                  if (!isCompletionMode && nextVal === 'Selesai Perjalanan') return;
+                  setTripDetail(nextVal);
+                }}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                  isCompletionMode
+                    ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed appearance-none pr-8'
+                    : 'glass-sunken text-slate-800 dark:text-white cursor-pointer focus:ring-2 focus:ring-[#1D63B8]/40'
+                }`}
+              >
+                {TRIP_DETAIL_OPTIONS.map((opt) => {
+                  const optionDisabled =
+                    !isCompletionMode && opt === 'Selesai Perjalanan';
+                  return (
+                    <option
+                      key={opt}
+                      value={opt}
+                      disabled={optionDisabled}
+                      className="text-slate-900 bg-white"
+                    >
+                      {optionDisabled
+                        ? 'Selesai Perjalanan (Belum ada data Berangkat)'
+                        : opt}
+                    </option>
+                  );
+                })}
+              </select>
+              {isCompletionMode && (
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
+            </div>
           </div>
 
-
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Tujuan Kendaraan
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Tujuan Kendaraan
+              </label>
+              {isCompletionMode && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0066B2] dark:text-sky-300">
+                  <Lock className="w-2.5 h-2.5" /> Auto-Lock
+                </span>
+              )}
+            </div>
             <input
               type="text"
+              required
+              readOnly={isCompletionMode}
+              tabIndex={isCompletionMode ? -1 : undefined}
               value={destination}
-              onChange={(e) => setDestination(e.target.value)}
+              onChange={(e) => {
+                if (!isCompletionMode) setDestination(e.target.value);
+              }}
               placeholder="Masukkan tujuan perjalanan"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none ${
+                isCompletionMode
+                  ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none'
+                  : 'glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40'
+              }`}
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              User
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                User
+              </label>
+              {isCompletionMode && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0066B2] dark:text-sky-300">
+                  <Lock className="w-2.5 h-2.5" /> Auto-Lock
+                </span>
+              )}
+            </div>
             <input
               type="text"
+              required
+              readOnly={isCompletionMode}
+              tabIndex={isCompletionMode ? -1 : undefined}
               value={tripUser}
-              onChange={(e) => setTripUser(e.target.value)}
+              onChange={(e) => {
+                if (!isCompletionMode) setTripUser(e.target.value);
+              }}
               placeholder="Nama pengguna / unit pemohon"
-              className="w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40"
+              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none ${
+                isCompletionMode
+                  ? 'border border-sky-300/80 dark:border-sky-800 bg-slate-100/90 dark:bg-slate-800/80 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-not-allowed select-none'
+                  : 'glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40'
+              }`}
             />
           </div>
         </div>
@@ -515,6 +876,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               <input
                 type="text"
                 inputMode="numeric"
+                required
                 readOnly={isKmStartLocked}
                 tabIndex={isKmStartLocked ? -1 : undefined}
                 value={formatKmInput(kmStart)}
@@ -534,23 +896,50 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              KM Akhir
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={formatKmInput(kmEnd)}
-              onChange={(e) => setKmEnd(parseKmDigits(e.target.value))}
-              placeholder="0"
-              className={`w-full px-3.5 py-2.5 rounded-xl glass-sunken text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]/40 ${
-                kmEnd !== '' &&
-                (Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)
-                  ? '!border-rose-500 ring-2 ring-rose-300'
-                  : ''
-              }`}
-            />
-            {kmEnd !== '' &&
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                KM Akhir
+              </label>
+              {isKmEndLocked ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  Kosong &amp; Auto-Lock (Berangkat)
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-[#00A859] dark:text-emerald-400">
+                  Wajib Diisi
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type="text"
+                inputMode="numeric"
+                required={!isKmEndLocked}
+                readOnly={isKmEndLocked}
+                tabIndex={isKmEndLocked ? -1 : undefined}
+                value={isKmEndLocked ? '' : formatKmInput(kmEnd)}
+                onChange={(e) => {
+                  if (!isKmEndLocked) setKmEnd(parseKmDigits(e.target.value));
+                }}
+                placeholder={isKmEndLocked ? 'Diisi saat Selesai Perjalanan' : 'Masukkan KM akhir'}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono focus:outline-none ${
+                  isKmEndLocked
+                    ? 'border border-slate-300/80 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-slate-400 dark:text-slate-500 cursor-not-allowed select-none pr-8'
+                    : `glass-sunken text-slate-800 dark:text-white focus:ring-2 focus:ring-[#1D63B8]/40 ${
+                        kmEnd !== '' &&
+                        (Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0)
+                          ? '!border-rose-500 ring-2 ring-rose-300'
+                          : ''
+                      }`
+                }`}
+              />
+              {isKmEndLocked && (
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
+            </div>
+            {!isKmEndLocked &&
+              kmEnd !== '' &&
               (Number(parseKmDigits(kmEnd)) || 0) < (Number(parseKmDigits(kmStart)) || 0) && (
                 <p className="mt-1 text-[11px] font-semibold text-rose-600">
                   KM Akhir tidak boleh kurang dari KM Awal.
@@ -661,7 +1050,11 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
             className="btn-fresh inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            Simpan Log Kendaraan
+            {isCompletionMode
+              ? 'Simpan Selesai Perjalanan'
+              : tripDetail === 'Berangkat'
+                ? 'Simpan Berangkat'
+                : 'Simpan Log Kendaraan'}
           </button>
         </div>
       </form>
@@ -693,21 +1086,9 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
             </select>
 
             <div className="glass-sunken rounded-xl inline-flex items-center gap-1.5 px-2.5 py-1.5">
-              <input
-                type="date"
-                aria-label="Tanggal mulai export log (dd/mm/yy)"
-                value={exportDateFrom}
-                onChange={(e) => setExportDateFrom(e.target.value)}
-                className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
-              />
+              <MayapadaDatePicker aria-label="Tanggal mulai export log (dd/mm/yy)" value={exportDateFrom} onChange={(val) => setExportDateFrom(val)} className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none" hideIcon />
               <span className="text-[11px] font-bold text-slate-400">-</span>
-              <input
-                type="date"
-                aria-label="Tanggal akhir export log (dd/mm/yy)"
-                value={exportDateTo}
-                onChange={(e) => setExportDateTo(e.target.value)}
-                className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none"
-              />
+              <MayapadaDatePicker aria-label="Tanggal akhir export log (dd/mm/yy)" value={exportDateTo} onChange={(val) => setExportDateTo(val)} className="bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 outline-none" hideIcon />
               {(exportDateFrom || exportDateTo) && (
                 <button
                   type="button"
@@ -757,77 +1138,90 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
                   </td>
                 </tr>
               ) : (
-                filteredLogs.map((rec) => (
-                  <tr key={rec.id} className="hover:bg-sky-50/60 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-3 font-mono font-semibold whitespace-nowrap">
-                      {formatDateDdMmYy(rec.tripDate)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-bold text-[#0D3B7A] dark:text-white">{rec.plateNumber}</div>
-                      <div className="text-[11px] text-slate-500">{rec.vehicleName}</div>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-slate-800 dark:text-slate-100">{rec.portal || '-'}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-800 dark:text-slate-100">{rec.driverName}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
-                          rec.tripDetail === 'Isi Bahan Bakar Kendaraan'
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            : rec.tripDetail === 'Selesai Perjalanan'
-                              ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                        }`}
-                      >
-                        {rec.tripDetail}
-                      </span>
-                      {rec.fuelLiters !== null && rec.fuelLiters > 0 && (
-                        <div className="text-[11px] font-mono font-bold text-[#16803C] dark:text-emerald-400 mt-0.5">
-                          {rec.fuelLiters.toLocaleString('id-ID')} L
+                filteredLogs.map((rec) => {
+                  const isActiveDepartureRow =
+                    rec.tripDetail === 'Berangkat' && !completedDepartureIds.has(rec.id);
+                  return (
+                    <tr key={rec.id} className="hover:bg-sky-50/60 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="px-4 py-3 font-mono font-semibold whitespace-nowrap">
+                        {formatDateDdMmYy(rec.tripDate)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-[#0D3B7A] dark:text-white">{rec.plateNumber}</div>
+                        <div className="text-[11px] text-slate-500">{rec.vehicleName}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-800 dark:text-slate-100">
+                        {rec.portal || '-'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-800 dark:text-slate-100">{rec.driverName}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                            rec.tripDetail === 'Isi Bahan Bakar Kendaraan'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : rec.tripDetail === 'Selesai Perjalanan'
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                          }`}
+                        >
+                          {rec.tripDetail}
+                        </span>
+                        {isActiveDepartureRow && (
+                          <div className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                            Belum Selesai
+                          </div>
+                        )}
+                        {rec.fuelLiters !== null && rec.fuelLiters > 0 && (
+                          <div className="text-[11px] font-mono font-bold text-[#16803C] dark:text-emerald-400 mt-0.5">
+                            {rec.fuelLiters.toLocaleString('id-ID')} L
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-slate-800 dark:text-slate-100">{rec.destination || '-'}</div>
+                        <div className="text-[11px] text-slate-500">User: {rec.user || '-'}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono whitespace-nowrap">
+                        <div>{rec.kmStart.toLocaleString('id-ID')} KM</div>
+                        <div className="text-[11px] text-[#1D63B8] dark:text-sky-400">
+                          {rec.kmEnd !== null && rec.kmEnd !== undefined
+                            ? `s/d ${rec.kmEnd.toLocaleString('id-ID')} KM`
+                            : 's/d -'}
                         </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="text-slate-800 dark:text-slate-100">{rec.destination || '-'}</div>
-                      <div className="text-[11px] text-slate-500">User: {rec.user || '-'}</div>
-                    </td>
-                    <td className="px-4 py-3 font-mono whitespace-nowrap">
-                      <div>{rec.kmStart.toLocaleString('id-ID')} KM</div>
-                      <div className="text-[11px] text-[#1D63B8] dark:text-sky-400">
-                        s/d {rec.kmEnd.toLocaleString('id-ID')} KM
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                        {rec.signerName}
-                      </div>
-                      <div className="text-[10.5px] text-slate-500">
-                        {rec.photos.length} foto
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewRecord(rec)}
-                          title="Lihat detail"
-                          className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[#0D3B7A] dark:text-sky-300 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLog(rec.id)}
-                          title="Hapus catatan"
-                          className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-rose-200 dark:border-rose-800/60 text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          {rec.signerName}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {rec.photos.length} foto
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewRecord(rec)}
+                            title="Lihat detail"
+                            className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[#0D3B7A] dark:text-sky-300 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLog(rec.id)}
+                            title="Hapus catatan"
+                            className="p-1.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-rose-200 dark:border-rose-800/60 text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -914,7 +1308,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               </div>
               <div>
                 <div className="text-slate-500">Portal</div>
-                <div className="font-bold">{previewRecord.portal || '-'}</div>
+                <div className="font-mono font-bold">{previewRecord.portal || '-'}</div>
               </div>
               <div>
                 <div className="text-slate-500">Detail Perjalanan</div>
@@ -942,7 +1336,11 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
               </div>
               <div>
                 <div className="text-slate-500">KM Akhir</div>
-                <div className="font-mono font-bold">{previewRecord.kmEnd.toLocaleString('id-ID')} KM</div>
+                <div className="font-mono font-bold">
+                  {previewRecord.kmEnd !== null && previewRecord.kmEnd !== undefined
+                    ? `${previewRecord.kmEnd.toLocaleString('id-ID')} KM`
+                    : '-'}
+                </div>
               </div>
             </div>
 

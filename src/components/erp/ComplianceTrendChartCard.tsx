@@ -24,17 +24,15 @@ interface CompliancePoint {
   dateIso: string;
   Security: number;
   'Cleaning Service': number;
-  'Linen & Laundry': number;
   Driver: number;
   Hygiene: number;
 }
 
-type DeptKey = 'Security' | 'Cleaning Service' | 'Linen & Laundry' | 'Driver' | 'Hygiene';
+type DeptKey = 'Security' | 'Cleaning Service' | 'Driver' | 'Hygiene';
 
 const DEPT_META: Array<{ key: DeptKey; label: string; color: string }> = [
   { key: 'Security', label: 'Security', color: '#0B4F8A' },
   { key: 'Cleaning Service', label: 'Cleaning Service', color: '#00A859' },
-  { key: 'Linen & Laundry', label: 'Linen & Laundry', color: '#6366F1' },
   { key: 'Driver', label: 'Driver', color: '#F59E0B' },
   { key: 'Hygiene', label: 'Hygiene', color: '#06B6D4' },
 ];
@@ -84,7 +82,6 @@ export function ComplianceTrendChartCard() {
 
       const liveSec = computeDivisionComplianceForDate('security', iso);
       const liveCs = computeDivisionComplianceForDate('cleaning', iso);
-      const liveLin = computeDivisionComplianceForDate('linen', iso);
 
       const clamp = (v: number) => Math.max(76, Math.min(100, Math.round(v)));
 
@@ -93,7 +90,6 @@ export function ComplianceTrendChartCard() {
         dateLabel: formatShortDayLabel(iso),
         Security: liveSec ?? clamp(96 + wave(1)),
         'Cleaning Service': liveCs ?? clamp(95 + wave(2)),
-        'Linen & Laundry': liveLin ?? clamp(94 + wave(3)),
         Driver: clamp(driverSlaBase + wave(4)),
         Hygiene: clamp(hygieneBase + wave(5)),
       });
@@ -110,7 +106,6 @@ export function ComplianceTrendChartCard() {
     return {
       Security: avg('Security'),
       'Cleaning Service': avg('Cleaning Service'),
-      'Linen & Laundry': avg('Linen & Laundry'),
       Driver: avg('Driver'),
       Hygiene: avg('Hygiene'),
     };
@@ -130,7 +125,7 @@ export function ComplianceTrendChartCard() {
               Grafik Tren Kepatuhan Harian per Departemen GA
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Visualisasi performa operasional harian (%) pada Bagian Security, Cleaning Service, Linen &amp; Laundry, Driver, dan Hygiene.
+              Visualisasi performa operasional harian (%) pada Bagian Security, Cleaning Service, Driver, dan Hygiene.
             </p>
           </div>
         </div>

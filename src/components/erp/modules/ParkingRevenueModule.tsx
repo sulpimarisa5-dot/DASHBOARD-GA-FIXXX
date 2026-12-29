@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { CheckCircle2, Download, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
@@ -255,7 +256,7 @@ export function ParkingRevenueModule({
           }}
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><input type="date" required value={memberForm.tanggal} onChange={(e)=>setMemberForm({...memberForm,tanggal:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><MayapadaDatePicker required value={memberForm.tanggal} onChange={(val) => setMemberForm({...memberForm,tanggal:val})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">ID Karyawan/NIK</label><input type="text" inputMode="numeric" required value={memberForm.idKaryawan} onChange={(e)=>{ const id=e.target.value.replace(/\D/g,''); setMemberForm({...memberForm,idKaryawan:id}); if(memberMode==='hilang'){ const prev=members.filter((m)=>m.idKaryawan===id && m.kehilangan).flatMap((m)=>{ try{return JSON.parse(m.kehilangan) as string[];}catch{return [];} }); setKehilanganList(prev.length?[...prev,'']:['']); } }} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nama Lengkap</label><input required value={memberForm.nama} onChange={(e)=>setMemberForm({...memberForm,nama:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Unit Bagian</label><input required value={memberForm.unitBagian || ''} onChange={(e)=>setMemberForm({...memberForm,unitBagian:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
@@ -540,7 +541,7 @@ export function ParkingRevenueModule({
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal</label>
-                <input type="date" value={txDate} onChange={(e) => setTxDate(e.target.value)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <MayapadaDatePicker value={txDate} onChange={(val) => setTxDate(val)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Shift</label>

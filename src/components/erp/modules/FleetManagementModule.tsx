@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   BarChart3,
@@ -1208,21 +1209,9 @@ export function FleetManagementModule({
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
                 <Calendar className="w-3.5 h-3.5 text-[#1D63B8] dark:text-sky-400 shrink-0" />
-                <input
-                  type="date"
-                  aria-label="Tanggal mulai export (dd/mm/yy)"
-                  value={usageExportFrom}
-                  onChange={(e) => setUsageExportFrom(e.target.value)}
-                  className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
-                />
+                <MayapadaDatePicker aria-label="Tanggal mulai export (dd/mm/yy)" value={usageExportFrom} onChange={(val) => setUsageExportFrom(val)} className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none" hideIcon />
                 <span className="text-[10px] text-slate-400">-</span>
-                <input
-                  type="date"
-                  aria-label="Tanggal akhir export (dd/mm/yy)"
-                  value={usageExportTo}
-                  onChange={(e) => setUsageExportTo(e.target.value)}
-                  className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
-                />
+                <MayapadaDatePicker aria-label="Tanggal akhir export (dd/mm/yy)" value={usageExportTo} onChange={(val) => setUsageExportTo(val)} className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none" hideIcon />
               </div>
               <button
                 type="button"
@@ -1759,13 +1748,7 @@ export function FleetManagementModule({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Top Up
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={tDate}
-                  onChange={(e) => setTDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
+                <MayapadaDatePicker required value={tDate} onChange={(val) => setTDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -2001,13 +1984,7 @@ export function FleetManagementModule({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal
                 </label>
-                <input
-                  type="date"
-                  required
-                  readOnly
-                  value={getTodayIso()}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed"
-                />
+                <MayapadaDatePicker required value={getTodayIso()} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" disabled clearable={false} onChange={() => {}} />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -2669,9 +2646,9 @@ function FleetFindingsSection({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
-              <input type="date" aria-label="Tanggal awal temuan" value={findingStart} onChange={(e) => setFindingStart(e.target.value)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" />
+              <MayapadaDatePicker aria-label="Tanggal awal temuan" value={findingStart} onChange={(val) => setFindingStart(val)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" hideIcon />
               <span className="text-xs font-bold text-slate-400">-</span>
-              <input type="date" aria-label="Tanggal akhir temuan" value={findingEnd} onChange={(e) => setFindingEnd(e.target.value)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" />
+              <MayapadaDatePicker aria-label="Tanggal akhir temuan" value={findingEnd} onChange={(val) => setFindingEnd(val)} className="bg-transparent text-xs font-mono font-semibold text-[#0B2C5F] dark:text-slate-100" hideIcon />
               <span className="text-[11px] font-mono font-bold text-[#0D3B7A] dark:text-sky-300">{formatDdMmYy(findingStart)}-{formatDdMmYy(findingEnd)}</span>
             </div>
             <button

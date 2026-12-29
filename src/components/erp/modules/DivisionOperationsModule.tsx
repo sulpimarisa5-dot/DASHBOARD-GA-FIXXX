@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -152,45 +153,6 @@ const MENU_CONFIG: Record<string, DivisionConfig> = {
       { id: 'div-hygiene-dispenser', label: 'Ceklist Pembersihan Dispenser' },
       { id: 'inspection-daily', label: 'Inspeksi CS (Daily/Weekly/Monthly)' },
       { id: 'sla', label: 'SLA Cleaning Service' },
-    ],
-  },
-  'div-linen-stock': {
-    mode: 'ops',
-    division: 'linen',
-    checklistDivision: 'linen',
-    subModule: 'Stok Linen & Wash',
-    title: 'Linen & Laundry — Checklist & Pelaporan Operasional',
-    subtitle: 'Penerimaan & pemilahan linen kotor, proses pencucian/termal disinfeksi, penyimpanan & distribusi linen bersih.',
-    tabs: [
-      { id: 'div-linen-stock', label: 'Checklist & Stok Linen' },
-      { id: 'div-linen-damage', label: 'Kerusakan Kain' },
-      { id: 'div-linen-storage', label: 'Audit Storage Linen' },
-    ],
-  },
-  'div-linen-damage': {
-    mode: 'ops',
-    division: 'linen',
-    checklistDivision: 'linen',
-    subModule: 'Kerusakan Kain',
-    title: 'Linen & Laundry — Kerusakan Kain',
-    subtitle: 'Pelaporan linen robek, noda permanen, dan pengajuan aphkir atau penggantian.',
-    tabs: [
-      { id: 'div-linen-stock', label: 'Checklist & Stok Linen' },
-      { id: 'div-linen-damage', label: 'Kerusakan Kain' },
-      { id: 'div-linen-storage', label: 'Audit Storage Linen' },
-    ],
-  },
-  'div-linen-storage': {
-    mode: 'ops',
-    division: 'linen',
-    checklistDivision: 'linen',
-    subModule: 'Audit Storage Linen',
-    title: 'Linen & Laundry — Audit Storage Linen',
-    subtitle: 'Pemeriksaan suhu, kelembaban, dan standar penyimpanan ruang linen bersih.',
-    tabs: [
-      { id: 'div-linen-stock', label: 'Checklist & Stok Linen' },
-      { id: 'div-linen-damage', label: 'Kerusakan Kain' },
-      { id: 'div-linen-storage', label: 'Audit Storage Linen' },
     ],
   },
   'div-driver-ambulance': {
@@ -811,7 +773,7 @@ export function DivisionOperationsModule({
             >
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Tanggal</label>
-                <input type="date" required value={opsDate} onChange={(e) => setOpsDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker required value={opsDate} onChange={(val) => setOpsDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Shift</label>
@@ -876,11 +838,11 @@ export function DivisionOperationsModule({
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Tanggal Terbit</label>
-                <input type="date" value={licIssueDate} onChange={(e) => setLicIssueDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker value={licIssueDate} onChange={(val) => setLicIssueDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Berlaku Sampai</label>
-                <input type="date" required value={licExpiryDate} onChange={(e) => setLicExpiryDate(e.target.value)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
+                <MayapadaDatePicker required value={licExpiryDate} onChange={(val) => setLicExpiryDate(val)} className="liquid-input w-full px-4 py-2.5 rounded-full text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1.5 pl-2">Target SLA Pengurusan (Hari)</label>

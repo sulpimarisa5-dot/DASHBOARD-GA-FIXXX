@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { CheckCircle2, ClipboardList, Download, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuditRecord, AuditType, ErpRoleCode, RolePermissionEntry } from '../../../types/erp';
@@ -416,7 +417,7 @@ export function AuditCenterModule({
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal Audit</label>
-                <input type="date" value={auditDate} onChange={(e) => setAuditDate(e.target.value)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <MayapadaDatePicker value={auditDate} onChange={(val) => setAuditDate(val)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Shift</label>
@@ -442,7 +443,7 @@ export function AuditCenterModule({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Batas Waktu</label>
-                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <MayapadaDatePicker value={dueDate} onChange={(val) => setDueDate(val)} className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
               </div>
             </div>
 

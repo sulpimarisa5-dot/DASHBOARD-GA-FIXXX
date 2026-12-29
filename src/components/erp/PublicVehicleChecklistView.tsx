@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   Calendar,
@@ -253,13 +254,7 @@ export function PublicVehicleChecklistView({
 
               <div className="relative flex items-center">
                 <Calendar className="w-3.5 h-3.5 text-[#0B2C5F] dark:text-sky-300 absolute left-3 pointer-events-none" />
-                <input
-                  type="date"
-                  aria-label="Pilih tanggal ceklist"
-                  value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
-                  className="pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-[#0B2C5F] dark:text-white"
-                />
+                <MayapadaDatePicker aria-label="Pilih tanggal ceklist" value={logDate} onChange={(val) => setLogDate(val)} className="pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-[#0B2C5F] dark:text-white" hideIcon />
               </div>
 
               <button

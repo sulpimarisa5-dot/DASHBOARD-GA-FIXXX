@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import { CheckCircle2, Download, Package, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { HygieneLogisticsRecord, HygieneLogisticsSource } from '../../types/erp';
@@ -279,12 +280,7 @@ export function HygieneLogisticsPanel({
             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
               Tanggal Laporan
             </label>
-            <input
-              type="date"
-              value={reportDate ?? ''}
-              onChange={(e) => setReportDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono text-slate-900 dark:text-white"
-            />
+            <MayapadaDatePicker value={reportDate ?? ''} onChange={(val) => setReportDate(val)} className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono text-slate-900 dark:text-white" />
           </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">

@@ -1897,3 +1897,445 @@ export function exportOperationalDailyPortalPdf(
       : formatFilenameSegment(unitsToRender[0]?.plateNumber ?? options.selectedPlate);
   doc.save(`Ceklis_Harian_Operasional_${platePart}_${options.dateIso}.pdf`);
 }
+
+// ==================== HYGIENE DAILY PORTAL PDF (1 PAGE, MATCHING OPERASIONAL LAYOUT) ====================
+
+export interface HygieneDailyPortalPdfOptions {
+  dateIso: string; // YYYY-MM-DD
+  category: VehicleHygieneCategory;
+  selectedPlate: string | 'ALL';
+  generatedBy: string;
+  logs: VehicleHygieneLogRecord[];
+}
+
+export function exportHygieneDailyPortalPdf(
+  options: HygieneDailyPortalPdfOptions,
+): void {
+  const allUnits = getAllOperationalUnits();
+  const normPlateKey = (s: string) => s.replace(/\s+/g, '').toUpperCase();
+  const targetUnits =
+    options.selectedPlate !== 'ALL'
+      ? (() => {
+          const targetNorm = normPlateKey(options.selectedPlate);
+          const found = allUnits.find((u) => normPlateKey(u.plateNumber) === targetNorm);
+          if (found) return [found];
+          return [
+            {
+              plateNumber: options.selectedPlate,
+              brandModel: options.category,
+              year: '-',
+              category: options.category,
+              barcodeId: '',
+            },
+          ];
+        })()
+      : allUnits.filter((u) => u.category === options.category);
+
+  const unitsToRender =
+    targetUnits.length > 0
+      ? targetUnits
+      : allUnits.filter((u) => u.category === options.category).slice(0, 1);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'pt',
+    format: 'a4', // 841.89 x 595.28 pt
+  });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 16;
+  const usableW = pageWidth - marginX * 2;
+  const displayDate = formatDdMmYyyy(options.dateIso);
+
+  unitsToRender.forEach((unit, unitIdx) => {
+    if (unitIdx > 0) doc.addPage('a4', 'landscape');
+
+    const targetNorm = normPlateKey(unit.plateNumber);
+    const unitLogs = options.logs.filter(
+      (l) =>
+        l.logDate.slice(0, 10) === options.dateIso.slice(0, 10) &&
+        normPlateKey(l.plateNumber) === targetNorm,
+    );
+    const byShift: Record<ShiftKey, VehicleHygieneLogRecord | undefined> = {
+      P: unitLogs.find((l) => l.shift === 'P'),
+      S: unitLogs.find((l) => l.shift === 'S'),
+      M: unitLogs.find((l) => l.shift === 'M'),
+    };
+    const isAmbulance = unit.category === 'Ambulance';
+
+    // Background tint mimicking desktop portal glass sheet
+    doc.setFillColor(248, 250, 252);
+    doc.rect(0, 0, pageWidth, pageHeight, 'F');
+
+    // 1. Top Portal Navy Header Banner (#0D3B7A + #00A859 emerald bar)
+    const bannerY = 12;
+    const bannerH = 44;
+    doc.setFillColor(13, 59, 122);
+    doc.roundedRect(marginX, bannerY, usableW, bannerH, 8, 8, 'F');
+    doc.setFillColor(0, 168, 89);
+    doc.rect(marginX + 6, bannerY + bannerH - 3.5, usableW - 12, 3.5, 'F');
+
+    doc.setTextColor(186, 230, 253);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.text('MAYAPADA HOSPITAL KUNINGAN', marginX + 14, bannerY + 13);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text(
+      `Checklist Kebersihan Kendaraan — ${unit.category.toUpperCase()}`,
+      marginX + 14,
+      bannerY + 26.5,
+    );
+
+    doc.setTextColor(226, 232, 240);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.text(
+      `Terintegrasi langsung dengan Kartu Kebersihan ${unit.category} & menu Hygiene`,
+      marginX + 14,
+      bannerY + 37,
+    );
+
+    // Right white pill badge
+    const pillW = 148;
+    const pillX = pageWidth - marginX - pillW - 10;
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(pillX, bannerY + 7, pillW, 27, 6, 6, 'F');
+    doc.setTextColor(13, 59, 122);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(FORM_DOC_CODE, pillX + pillW / 2, bannerY + 18, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.4);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`Tanggal: ${displayDate}`, pillX + pillW / 2, bannerY + 28, { align: 'center' });
+
+    // 2. Metadata Summary Card (2 columns)
+    const metaY = bannerY + bannerH + 6;
+    const metaH = 38;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(marginX, metaY, usableW, metaH, 6, 6, 'FD');
+
+    const combinedNotes = SHIFTS.map((sh) => {
+      const note = (byShift[sh]?.notes || '').trim();
+      return note ? `${sh}: ${note}` : '';
+    })
+      .filter(Boolean)
+      .join(' | ');
+
+    const midMetaX = marginX + usableW / 2;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(midMetaX, metaY + 5, midMetaX, metaY + metaH - 5);
+
+    doc.setFontSize(7);
+    const drawMetaPair = (x: number, y: number, label: string, val: string, maxValW: number) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(100, 116, 139);
+      doc.text(label, x, y);
+      doc.setTextColor(15, 23, 42);
+      doc.text(val, x + 78, y, { maxWidth: maxValW });
+    };
+
+    drawMetaPair(marginX + 10, metaY + 14, 'Nomor Polisi', `: ${unit.plateNumber}`, 140);
+    drawMetaPair(
+      marginX + 10,
+      metaY + 25,
+      'Kategori Unit',
+      `: ${unit.category === 'Ambulance' ? 'Ambulance Medis' : `${unit.category} Operasional`}`,
+      180,
+    );
+    drawMetaPair(
+      marginX + 10,
+      metaY + 34,
+      'Keterangan',
+      `: ${combinedNotes || '-'}`,
+      usableW / 2 - 96,
+    );
+
+    drawMetaPair(midMetaX + 10, metaY + 14, 'Jenis / Merek', `: ${unit.brandModel}`, 160);
+    drawMetaPair(midMetaX + 10, metaY + 25, 'Tahun Pembuatan', `: ${unit.year}`, 100);
+    const shiftStatusSummary = SHIFTS.map(
+      (sh) => `${sh}: ${byShift[sh] ? 'Terisi' : 'Belum'}`,
+    ).join('  ·  ');
+    drawMetaPair(midMetaX + 10, metaY + 34, 'Status Shift', `: ${shiftStatusSummary}`, 210);
+
+    // 3. Checklist Area — 2 columns side-by-side (A on LEFT, B & C on RIGHT)
+    const gridTopY = metaY + metaH + 6;
+    const footerSigH = 100;
+    const bottomFooterH = 14;
+    const availGridH = pageHeight - gridTopY - footerSigH - bottomFooterH - 8;
+
+    const templates = getTemplateSectionsForCategory(unit.category);
+    const sectionLetters = ['A', 'B', 'C', 'D'];
+    const indexedSections = templates.map((sec, idx) => ({
+      letter: sectionLetters[idx] ?? String(idx + 1),
+      title: sec.section,
+      items: sec.items,
+    }));
+
+    const leftSections = indexedSections.filter((_, idx) => idx === 0);
+    const rightSections = indexedSections.filter((_, idx) => idx >= 1);
+
+    const buildColumnBody = (secs: typeof indexedSections): RowInput[] => {
+      const rows: RowInput[] = [];
+      for (const sec of secs) {
+        rows.push([
+          {
+            content: `${sec.letter}. ${sec.title}`,
+            colSpan: 5,
+            styles: {
+              fillColor: [219, 234, 254],
+              textColor: [13, 59, 122],
+              fontStyle: 'bold',
+              fontSize: 6.2,
+              halign: 'left',
+              cellPadding: { top: 2.2, bottom: 2.2, left: 4, right: 2 },
+            },
+          },
+        ]);
+        for (const it of sec.items) {
+          const getBadge = (sh: ShiftKey): { text: string; isNeg: boolean; isPos: boolean } => {
+            const log = byShift[sh];
+            if (!log) return { text: '', isNeg: false, isPos: false };
+            const found = log.items.find((x) => x.key === it.key);
+            if (!found) return { text: '', isNeg: false, isPos: false };
+            const st = found.status;
+            if (st === 'R' || st === 'T/A') {
+              return { text: st === 'T/A' ? 'T/A' : 'TB', isNeg: true, isPos: false };
+            }
+            if (st === 'B' || (!st && found.checked)) {
+              return { text: 'Baik', isNeg: false, isPos: true };
+            }
+            return { text: '', isNeg: false, isPos: false };
+          };
+          const notes = SHIFTS.map((sh) => {
+            const found = byShift[sh]?.items.find((x) => x.key === it.key);
+            const note = (found?.findingNote || '').trim();
+            return note ? `${sh}: ${note}` : '';
+          })
+            .filter(Boolean)
+            .join('; ');
+
+          const shiftCells: CellDef[] = SHIFTS.map((sh) => {
+            const b = getBadge(sh);
+            return {
+              content: b.text,
+              styles: {
+                halign: 'center',
+                fontStyle: b.text ? 'bold' : 'normal',
+                fontSize: 5.4,
+                textColor: b.isNeg ? [220, 38, 38] : b.isPos ? [4, 120, 87] : [148, 163, 184],
+                ...(b.isNeg ? { fillColor: [254, 226, 226] } : b.isPos ? { fillColor: [236, 253, 245] } : {}),
+              },
+            };
+          });
+
+          rows.push([
+            {
+              content: it.label,
+              styles: { halign: 'left', fontSize: 5.6, textColor: [30, 41, 59] },
+            },
+            ...shiftCells,
+            {
+              content: notes,
+              styles: { halign: 'left', fontSize: 5.0, textColor: [185, 28, 28] },
+            },
+          ]);
+        }
+      }
+      return rows;
+    };
+
+    const leftBody = buildColumnBody(leftSections);
+    const rightBody = buildColumnBody(rightSections);
+    const maxRowCount = Math.max(leftBody.length, rightBody.length, 1);
+
+    const headRowHeight = 17;
+    const perRowTargetH = (availGridH - headRowHeight) / maxRowCount;
+    const dynPadY = Math.max(1.2, Math.min(4.2, (perRowTargetH - 7.0) / 2));
+    const dynFontScale = perRowTargetH < 10.5 ? 0.92 : 1;
+
+    const colGap = 10;
+    const sideW = (usableW - colGap) / 2;
+    const itemColW = sideW * 0.50;
+    const shiftColW = sideW * 0.095;
+    const noteColW = sideW - itemColW - shiftColW * 3;
+
+    const renderChecklistSide = (startX: number, bodyRows: RowInput[]) => {
+      autoTable(doc, {
+        startY: gridTopY,
+        margin: { left: startX, right: pageWidth - startX - sideW, bottom: footerSigH + bottomFooterH + 4 },
+        tableWidth: sideW,
+        theme: 'grid',
+        head: [
+          [
+            { content: 'ITEM CHECK', styles: { halign: 'left' } },
+            { content: 'P', styles: { halign: 'center' } },
+            { content: 'S', styles: { halign: 'center' } },
+            { content: 'M', styles: { halign: 'center' } },
+            { content: 'Keterangan / Temuan', styles: { halign: 'left' } },
+          ],
+        ],
+        body: bodyRows,
+        columnStyles: {
+          0: { cellWidth: itemColW },
+          1: { cellWidth: shiftColW },
+          2: { cellWidth: shiftColW },
+          3: { cellWidth: shiftColW },
+          4: { cellWidth: noteColW },
+        },
+        styles: {
+          lineColor: [203, 213, 225],
+          lineWidth: 0.35,
+          font: 'helvetica',
+          fontSize: 5.5 * dynFontScale,
+          valign: 'middle',
+          overflow: 'ellipsize',
+          cellPadding: { top: dynPadY, bottom: dynPadY, left: 3.5, right: 2 },
+        },
+        headStyles: {
+          fillColor: [13, 59, 122],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 5.9,
+          lineColor: [13, 59, 122],
+          cellPadding: { top: 3.5, bottom: 3.5, left: 3.5, right: 2 },
+        },
+      });
+    };
+
+    renderChecklistSide(marginX, leftBody);
+    renderChecklistSide(marginX + sideW + colGap, rightBody);
+
+    // 4. Bottom Digital Signatures Card (Driver · Staff GA · Kanit/PJ IGD for Ambulance)
+    const sigBoxY = pageHeight - bottomFooterH - footerSigH;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(marginX, sigBoxY, usableW, footerSigH - 4, 7, 7, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(13, 59, 122);
+    doc.text(
+      `Dokumentasi & Validasi Tanda Tangan Digital — ${unit.plateNumber} (${displayDate})`,
+      marginX + 10,
+      sigBoxY + 12,
+    );
+
+    const sigCards: Array<{
+      title: string;
+      accent: [number, number, number];
+      getName: (l: VehicleHygieneLogRecord) => string;
+      getSig: (l: VehicleHygieneLogRecord) => string | undefined;
+    }> = [
+      {
+        title: 'PARAF / TTD DIGITAL DRIVER',
+        accent: [13, 59, 122],
+        getName: (l) => (l.driverParaf || l.picName || '').trim(),
+        getSig: (l) => l.signatureData,
+      },
+      {
+        title: 'PARAF / TTD DIGITAL STAFF GA',
+        accent: [0, 168, 89],
+        getName: (l) => (l.staffGaName || '').trim(),
+        getSig: (l) => l.staffGaSignatureData,
+      },
+    ];
+
+    if (isAmbulance) {
+      sigCards.push({
+        title: 'PARAF / TTD DIGITAL KANIT/PJ IGD',
+        accent: [13, 59, 122],
+        getName: (l) => (l.igdParaf || '').trim(),
+        getSig: (l) => l.igdSignatureData,
+      });
+    }
+
+    const innerGap = 8;
+    const cardsY = sigBoxY + 18;
+    const cardsH = footerSigH - 28;
+    const cardW = (usableW - 20 - innerGap * (sigCards.length - 1)) / sigCards.length;
+
+    sigCards.forEach((sc, cIdx) => {
+      const cx = marginX + 10 + cIdx * (cardW + innerGap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.5);
+      doc.roundedRect(cx, cardsY, cardW, cardsH, 5, 5, 'FD');
+
+      doc.setFillColor(sc.accent[0], sc.accent[1], sc.accent[2]);
+      doc.roundedRect(cx, cardsY, cardW, 13, 4, 4, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.7);
+      doc.text(sc.title, cx + cardW / 2, cardsY + 8.6, { align: 'center' });
+
+      const slotPad = 4;
+      const slotGap = 4;
+      const slotW = (cardW - slotPad * 2 - slotGap * 2) / 3;
+      const slotY = cardsY + 16;
+      const slotH = cardsH - 20;
+
+      SHIFTS.forEach((sh, sIdx) => {
+        const sx = cx + slotPad + sIdx * (slotW + slotGap);
+        const log = byShift[sh];
+        const sigData = log ? sc.getSig(log) : undefined;
+        const signerName = log ? sc.getName(log) : '';
+
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.4);
+        doc.roundedRect(sx, slotY, slotW, slotH, 3, 3, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(4.9);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Shift ${sh}`, sx + slotW / 2, slotY + 7.5, { align: 'center' });
+
+        const imgAdded = safeAddSignatureImage(doc, sigData, sx + 4, slotY + 9.5, slotW - 8, slotH - 22);
+        if (!imgAdded && !signerName) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(4.6);
+          doc.setTextColor(148, 163, 184);
+          doc.text('Belum TTD', sx + slotW / 2, slotY + slotH / 2 + 2, { align: 'center' });
+        }
+
+        doc.setDrawColor(203, 213, 225);
+        doc.line(sx + 4, slotY + slotH - 10, sx + slotW - 4, slotY + slotH - 10);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(4.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(signerName || '-', sx + slotW / 2, slotY + slotH - 3.5, {
+          align: 'center',
+          maxWidth: slotW - 4,
+        });
+      });
+    });
+
+    // Bottom subtle page footer
+    const footLineY = pageHeight - 6;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Dicetak oleh: ${options.generatedBy} · Mayapada Hospital Kuningan — General Affairs`,
+      marginX,
+      footLineY,
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${FORM_DOC_CODE} · Halaman 1 / 1`, pageWidth - marginX, footLineY, {
+      align: 'right',
+    });
+  });
+
+  const platePart =
+    options.selectedPlate === 'ALL'
+      ? options.category
+      : formatFilenameSegment(unitsToRender[0]?.plateNumber ?? options.selectedPlate);
+  doc.save(`Ceklis_Harian_Kebersihan_${platePart}_${options.dateIso}.pdf`);
+}

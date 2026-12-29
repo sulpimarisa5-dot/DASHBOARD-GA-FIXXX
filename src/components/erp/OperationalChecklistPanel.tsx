@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   Bell,
   CalendarClock,
@@ -1509,17 +1510,11 @@ export function OperationalChecklistPanel({
               </div>
               <div className="flex items-center gap-2">
                 <CalendarClock className="w-4 h-4 text-slate-400 dark:text-[#00A859]" />
-                <input
-                  type="date"
-                  aria-label="Tanggal jadwal ruang meeting bagian"
-                  value={dashSummary?.meetingRooms.selectedDate ?? meetingDate ?? ''}
-                  onChange={(e) => {
-                    const nextD = e.target.value;
+                <MayapadaDatePicker aria-label="Tanggal jadwal ruang meeting bagian" value={dashSummary?.meetingRooms.selectedDate ?? meetingDate ?? ''} onChange={(val) => {
+                    const nextD = val;
                     setMeetingDate(nextD);
                     load(nextD);
-                  }}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono"
-                />
+                  }} className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
               </div>
             </div>
 
@@ -1650,13 +1645,7 @@ export function OperationalChecklistPanel({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Tanggal Pelaksanaan</label>
-                <input
-                  type="date"
-                  required
-                  value={newDueDate ?? ''}
-                  onChange={(e) => setNewDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={newDueDate ?? ''} onChange={(val) => setNewDueDate(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
             </div>
 
@@ -1922,13 +1911,7 @@ export function OperationalChecklistPanel({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">3. Due Date</label>
-                <input
-                  type="date"
-                  required
-                  value={tourDueDate ?? ''}
-                  onChange={(e) => setTourDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={tourDueDate ?? ''} onChange={(val) => setTourDueDate(val)} className="w-full px-3 py-2 rounded-xl glass-sunken text-xs font-mono" />
               </div>
             </div>
             <div>
@@ -2051,12 +2034,7 @@ export function OperationalChecklistPanel({
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Target Tanggal</label>
-                <input
-                  type="date"
-                  value={progTargetDate ?? ''}
-                  onChange={(e) => setProgTargetDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker value={progTargetDate ?? ''} onChange={(val) => setProgTargetDate(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
             </div>
             <div>

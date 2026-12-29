@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { Building2, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type {
@@ -176,11 +177,11 @@ export function ReportCenterModule({ token, roleCode, permissions }: ReportCente
         </div>
         <div>
           <label htmlFor="rpt-from" className="block text-xs font-semibold mb-1">Dari Tanggal</label>
-          <input id="rpt-from" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
+          <MayapadaDatePicker id="rpt-from" value={dateFrom} onChange={(val) => setDateFrom(val)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
         </div>
         <div>
           <label htmlFor="rpt-to" className="block text-xs font-semibold mb-1">Sampai Tanggal</label>
-          <input id="rpt-to" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
+          <MayapadaDatePicker id="rpt-to" value={dateTo} onChange={(val) => setDateTo(val)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
         </div>
         <div>
           <button

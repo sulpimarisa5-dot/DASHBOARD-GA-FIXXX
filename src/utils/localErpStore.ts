@@ -226,7 +226,7 @@ function addDaysIso(baseIso: string, deltaDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const EXTRA_SIDEBAR_PERMISSION_KEYS = ['sla', 'security', 'cleaning', 'linen', 'hygiene'] as const;
+const EXTRA_SIDEBAR_PERMISSION_KEYS = ['sla', 'security', 'cleaning', 'hygiene'] as const;
 
 export function buildPermissionsForRole(roleCode: ErpRoleCode): RolePermissionEntry[] {
   const allKeys = Array.from(new Set([...ROLE_MATRIX_ALL_KEYS, ...EXTRA_SIDEBAR_PERMISSION_KEYS]));
@@ -1071,6 +1071,25 @@ export function loadLocalErpDb(): LocalErpDatabase {
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
     }
 
+    // Migrate v8: kosongkan semua isian inputan menu Aset Non Medis termasuk mutasi draft & audit, serta hapus data linen (29 Des 2026)
+    if (!merged.version || merged.version < 8) {
+      merged.assets = [];
+      merged.assetTransfers = [];
+      merged.assetMaintenance = [];
+      merged.assetAudits = [];
+      merged.parkingCardSignatures = (merged.parkingCardSignatures ?? []).filter(
+        (x) => x.kind !== 'mutasi',
+      );
+      merged.linenStockCards = [];
+      merged.linenCleanroomChecklists = [];
+      merged.linenVendorChecklists = [];
+      merged.linenFindings = [];
+      merged.linenSlaEvaluations = [];
+      merged.version = 8;
+      merged.updatedAt = new Date().toISOString();
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+    }
+
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
@@ -1216,28 +1235,6 @@ export function resolvePinProfile(pin: string, officerName?: string): {
     };
     const permissions = buildScopedPermissions(['security', 'division-ops', 'sla', 'inspections']);
     return { token: 'local-pin-security-1111', user, permissions, targetMenu: 'div-security-patrol' };
-  }
-
-  if (cleanPin === '2222') {
-    const name = savedCustomName('linen', 'Petugas Bagian Linen');
-    const user: ErpUser = {
-      id: 'usr-linen',
-      name,
-      email: 'linen.ga@mhkn.local',
-      employeeId: 'LIN-2222',
-      roleId: 'role-user',
-      roleCode: 'USER',
-      roleName: 'User Bagian Linen',
-      departmentId: 'dept-lin',
-      departmentName: 'Linen & Laundry',
-      divisionScope: 'Linen & Laundry',
-      subDivisionScope: 'Pemilahan, Pencucian & Distribusi Linen',
-      pinProfileKey: 'linen',
-      status: 'Aktif',
-      createdAt: nowIso,
-    };
-    const permissions = buildScopedPermissions(['linen', 'division-ops', 'sla', 'inspections']);
-    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'div-linen-stock' };
   }
 
   if (cleanPin === '3333') {
@@ -1682,11 +1679,49 @@ export function buildDashboardSummaryFromLocalDb(
     }
   }
 
+  // Draft Mutasi Aset Non Medis: jika kolom Nama & Tanda Tangan Mengetahui belum lengkap
+  // maka masuk notifikasi menu Dashboard dengan judul "Aset Non Medis".
+  for (const snap of db.parkingCardSignatures ?? []) {
+    if (snap?.kind !== 'mutasi') continue;
+    const hasApproverName = Boolean((snap.approverName || '').trim());
+    const hasApproverSig = Boolean((snap.approverSignature || '').trim());
+    if (hasApproverName && hasApproverSig) continue;
+
+    let itemCode = '';
+    let itemName = '';
+    try {
+      const parsed = JSON.parse(snap.item || '{}') as { code?: string; name?: string };
+      itemCode = (parsed.code || '').trim();
+      itemName = (parsed.name || '').trim();
+    } catch {
+      // ignore malformed JSON
+    }
+    const label = [itemCode, itemName].filter(Boolean).join(' — ') || 'Draft Mutasi Aset';
+    notifications.push({
+      id: `mutasi-approver-${snap.id}`,
+      type: 'audit',
+      severity: 'warning',
+      title: 'Aset Non Medis',
+      subtitle: `Draft mutasi ${label} belum dilengkapi Nama & Tanda Tangan Mengetahui`,
+      dueDate: snap.signDate || today,
+      targetMenu: 'assets',
+    });
+    warningList.push({
+      id: `warn-mutasi-approver-${snap.id}`,
+      title: 'Aset Non Medis',
+      detail: `Draft mutasi ${label} menunggu Nama & Tanda Tangan Mengetahui.`,
+      category: 'Aset Non Medis',
+      ruleLabel: 'Menunggu Mengetahui',
+      severity: 'warning',
+      dueDate: snap.signDate || today,
+      targetMenu: 'assets',
+    });
+  }
+
   // Division daily checklists marked 'tidak_sesuai' today appear in Warning List until fixed to 'sesuai'
   if (typeof window !== 'undefined') {
-    const divTargets: Array<{ key: 'security' | 'linen' | 'cleaning'; label: string; menu: ErpMenuId }> = [
+    const divTargets: Array<{ key: 'security' | 'cleaning'; label: string; menu: ErpMenuId }> = [
       { key: 'security', label: 'Security', menu: 'div-security-patrol' },
-      { key: 'linen', label: 'Linen & Laundry', menu: 'div-linen-stock' },
       { key: 'cleaning', label: 'Cleaning Service', menu: 'div-cleaning-sweeping' },
     ];
     for (const div of divTargets) {
@@ -2101,6 +2136,143 @@ export function buildDashboardSummaryFromLocalDb(
         });
       }
     }
+  }
+
+  // Jadwal pencucian yang diisi terlambat (melewati tanggal jadwal):
+  // tetap memunculkan notifikasi di Dashboard Kartu Operasional Kendaraan & masuk daftar Temuan Weekly.
+  for (const w of db.vehicleWash ?? []) {
+    if (w.status !== 'Selesai' || !w.washDate || !w.realization) continue;
+    const schedIso = w.washDate.trim().slice(0, 10);
+    const realizedIso = (w.realization.realizedDate || w.realization.updatedAt || '').trim().slice(0, 10);
+    const computedLateDays =
+      typeof w.realization.lateDays === 'number' && w.realization.lateDays > 0
+        ? w.realization.lateDays
+        : realizedIso && schedIso && realizedIso > schedIso
+          ? Math.max(
+              1,
+              Math.round(
+                (new Date(`${realizedIso}T00:00:00`).getTime() -
+                  new Date(`${schedIso}T00:00:00`).getTime()) /
+                  86_400_000,
+              ),
+            )
+          : 0;
+    const isLate = Boolean(w.realization.realizedLate) || computedLateDays > 0;
+    if (!isLate) continue;
+    const lateDays = Math.max(1, computedLateDays);
+    const realizedDisplay = realizedIso ? formatDdMmYyLocal(realizedIso) : '-';
+
+    operasionalKendaraanNotifications.push({
+      id: `ok-wash-late-${w.id}`,
+      category: 'Pencucian',
+      title: `Cuci Terlambat ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
+      subtitle: `Jadwal ${formatDdMmYyLocal(schedIso)} · Diisi ${realizedDisplay} (${lateDays} hari terlambat) · ${w.washType}`,
+      badgeText: 'Terlambat',
+      severity: 'critical',
+      dueDate: schedIso,
+      daysRemaining: -lateDays,
+      plateNumber: w.plateNumber,
+      targetMenu: 'vehicle-maintenance',
+    });
+
+    weeklyFindings.push({
+      id: `find-w-wash-late-${w.id}`,
+      period: 'weekly',
+      category: 'Pencucian Kendaraan',
+      date: realizedIso || schedIso,
+      plateNumber: w.plateNumber,
+      vehicleLabel: w.vehicleName || w.plateNumber,
+      detail: `Jadwal pencucian ${w.washType} diisi terlambat ${lateDays} hari (jadwal ${formatDdMmYyLocal(schedIso)}, realisasi ${realizedDisplay}).`,
+      targetMenu: 'vehicle-maintenance',
+    });
+  }
+
+  // Log Kendaraan (Catatan In Out): jika ada status Berangkat yang belum memiliki
+  // pasangan Selesai Perjalanan dalam waktu >= 1 hari -> masuk notifikasi Dashboard
+  // Kartu Operasional Kendaraan & masuk daftar Temuan Daily.
+  try {
+    const rawVehicleLogs =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem('mhkn_vehicle_in_out_logs_v1')
+        : null;
+    if (rawVehicleLogs) {
+      const parsedLogs = JSON.parse(rawVehicleLogs) as Array<{
+        id?: string;
+        plateNumber?: string;
+        vehicleName?: string;
+        tripDate?: string;
+        driverName?: string;
+        portal?: string;
+        tripDetail?: string;
+        linkedDepartureId?: string;
+        destination?: string;
+        createdAt?: string;
+      }>;
+      if (Array.isArray(parsedLogs) && parsedLogs.length > 0) {
+        const normPlateLocal = (p?: string) => (p || '').replace(/\s+/g, '').toUpperCase();
+        const completedDepIds = new Set<string>();
+        const completedPortalKeys = new Set<string>();
+        for (const rec of parsedLogs) {
+          if (rec?.tripDetail !== 'Selesai Perjalanan') continue;
+          if (rec.linkedDepartureId) completedDepIds.add(rec.linkedDepartureId);
+          const p = (rec.portal || '').trim();
+          const plate = normPlateLocal(rec.plateNumber);
+          if (plate && p) completedPortalKeys.add(`${plate}|${p}`);
+        }
+        const todayMidnightMs = new Date(`${operationalToday}T00:00:00`).getTime();
+        for (const rec of parsedLogs) {
+          if (rec?.tripDetail !== 'Berangkat' || !rec.id) continue;
+          const plate = normPlateLocal(rec.plateNumber);
+          const portalNum = (rec.portal || '').trim();
+          if (completedDepIds.has(rec.id)) continue;
+          if (plate && portalNum && completedPortalKeys.has(`${plate}|${portalNum}`)) continue;
+
+          const tripIso = (rec.tripDate || rec.createdAt || '').trim().slice(0, 10);
+          const tripMs = tripIso ? new Date(`${tripIso}T00:00:00`).getTime() : NaN;
+          const createdMs = rec.createdAt ? new Date(rec.createdAt).getTime() : NaN;
+          const dayDiffFromDate = Number.isFinite(tripMs)
+            ? Math.floor((todayMidnightMs - tripMs) / 86_400_000)
+            : 0;
+          const elapsedDayFromTs = Number.isFinite(createdMs)
+            ? Math.floor((nowRef.getTime() - createdMs) / 86_400_000)
+            : 0;
+          const overdueDays = Math.max(dayDiffFromDate, elapsedDayFromTs);
+          if (overdueDays < 1) continue;
+
+          const plateDisplay = rec.plateNumber || '-';
+          const vehLabel = rec.vehicleName || plateDisplay;
+          const portalText = portalNum ? `Portal #${portalNum}` : 'Tanpa Portal';
+          const driverText = rec.driverName ? `Driver ${rec.driverName}` : 'Driver -';
+          const destText = rec.destination ? ` · Tujuan: ${rec.destination}` : '';
+
+          operasionalKendaraanNotifications.push({
+            id: `ok-vlog-open-${rec.id}`,
+            category: 'Log Kendaraan',
+            title: `Log Kendaraan Belum Selesai (${plateDisplay})`,
+            subtitle: `${formatDdMmYyLocal(tripIso)} · ${portalText} · ${driverText}${destText} · Tertunda ${overdueDays} hari`,
+            badgeText: 'Belum Selesai',
+            severity: 'critical',
+            dueDate: tripIso || operationalToday,
+            daysRemaining: -overdueDays,
+            plateNumber: plateDisplay,
+            targetMenu: 'fleet-log',
+          });
+
+          dailyFindings.push({
+            id: `find-d-vlog-${rec.id}`,
+            period: 'daily',
+            category: 'Log Kendaraan',
+            date: tripIso || operationalToday,
+            plateNumber: plateDisplay,
+            vehicleLabel: vehLabel,
+            detail: `Catatan Log Kendaraan (${portalText}, ${driverText}${destText}) berstatus Berangkat belum diselesaikan selama ${overdueDays} hari sejak ${formatDdMmYyLocal(tripIso)}.`,
+            targetMenu: 'fleet-log',
+          });
+        }
+      }
+    }
+  } catch {
+    // Ignore storage/parse errors gracefully
   }
 
   // Kartu pemeriksaan Ambulance belum lengkap: TTD Kanit/PJ IGD belum terisi.

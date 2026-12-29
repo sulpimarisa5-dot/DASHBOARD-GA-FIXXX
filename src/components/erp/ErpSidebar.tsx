@@ -125,9 +125,6 @@ export function ErpSidebar({
   const isSecurityOnly =
     roleCode !== 'SUPER_ADMIN' &&
     (user.pinProfileKey === 'security' || normalizedScope === 'security');
-  const isLinenOnly =
-    roleCode !== 'SUPER_ADMIN' &&
-    (user.pinProfileKey === 'linen' || normalizedScope.includes('linen'));
   const isCleaningOnly =
     roleCode !== 'SUPER_ADMIN' &&
     (user.pinProfileKey === 'cleaning' || normalizedScope.includes('cleaning'));
@@ -175,37 +172,7 @@ export function ErpSidebar({
       ];
     }
 
-    // 2. Akun Linen (PIN 2222) — STRICT ISOLATION
-    if (isLinenOnly) {
-      return [
-        {
-          id: 'div-linen-stock',
-          label: 'Linen & Laundry',
-          icon: <Shirt className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-          matches: [
-            'div-linen-stock',
-            'div-linen-cleanroom',
-            'div-linen-vendor',
-            'div-linen-damage',
-            'div-linen-storage',
-          ],
-        },
-        {
-          id: 'inspection-daily',
-          label: 'Inspeksi Linen',
-          icon: <CalendarCheck2 className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-          matches: ['inspection-daily', 'inspection-weekly', 'inspection-monthly'],
-        },
-        {
-          id: 'div-linen-sla',
-          label: 'SLA',
-          icon: <ClipboardCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-          matches: ['div-linen-sla', 'sla'],
-        },
-      ];
-    }
-
-    // 3. Akun Cleaning Service (PIN 3333) — STRICT ISOLATION
+    // 2. Akun Cleaning Service (PIN 3333) — STRICT ISOLATION
     if (isCleaningOnly) {
       return [
         {
@@ -336,19 +303,12 @@ export function ErpSidebar({
       });
     }
 
-    if (canView('linen', 'division-ops')) {
+    if (canView('division-ops')) {
       items.push({
-        id: 'div-linen-stock',
-        label: 'Linen & Laundry',
+        id: 'linen',
+        label: 'Linen',
         icon: <Shirt className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-        matches: [
-          'div-linen-stock',
-          'div-linen-cleanroom',
-          'div-linen-vendor',
-          'div-linen-damage',
-          'div-linen-sla',
-          'div-linen-storage',
-        ],
+        matches: ['linen'],
       });
     }
 

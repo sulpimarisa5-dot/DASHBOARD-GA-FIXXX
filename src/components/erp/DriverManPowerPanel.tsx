@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   CalendarDays,
   FileSpreadsheet,
@@ -860,13 +861,7 @@ export function DriverManPowerPanel({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Dinas
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={sDutyDate}
-                  onChange={(e) => setSDutyDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={sDutyDate} onChange={(val) => setSDutyDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -1009,24 +1004,13 @@ export function DriverManPowerPanel({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Terbit
                 </label>
-                <input
-                  type="date"
-                  value={cIssueDate}
-                  onChange={(e) => setCIssueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker value={cIssueDate} onChange={(val) => setCIssueDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Kedaluwarsa
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={cExpiryDate}
-                  onChange={(e) => setCExpiryDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
+                <MayapadaDatePicker required value={cExpiryDate} onChange={(val) => setCExpiryDate(val)} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono" />
               </div>
             </div>
 

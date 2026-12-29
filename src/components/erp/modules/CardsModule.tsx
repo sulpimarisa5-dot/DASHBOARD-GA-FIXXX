@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { Download, History, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
@@ -593,9 +594,9 @@ export function CardsModule({
               />
             </div>
             <div className="flex items-center gap-1.5">
-              <input type="date" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+              <MayapadaDatePicker value={rangeStart} onChange={(val) => setRangeStart(val)} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
               <span className="text-xs">-</span>
-              <input type="date" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+              <MayapadaDatePicker value={rangeEnd} onChange={(val) => setRangeEnd(val)} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
               <button type="button" onClick={handleExport} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium">
                 <Download className="w-3.5 h-3.5" /> Export Excel
               </button>
@@ -822,7 +823,7 @@ export function CardsModule({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
-                    <input type="date" required readOnly value={new Date().toISOString().slice(0,10)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" />
+                    <MayapadaDatePicker required value={new Date().toISOString().slice(0,10)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" disabled clearable={false} onChange={() => {}} />
                   </div>
                 </div>
                 {registrasiMode === 'kehilangan' && (

@@ -1,3 +1,4 @@
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import { CheckCircle2, FileBadge2, Package, Plus, Users, Wallet } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type {
@@ -471,14 +472,7 @@ export function GaAdminAssetsSection({
                   />
                 </div>
                 <div className="flex gap-2">
-                  <input
-                    type="date"
-                    required
-                    value={ijinBerlaku}
-                    onChange={(e) => setIjinBerlaku(e.target.value)}
-                    aria-label="Berlaku hingga"
-                    className="w-full px-2.5 py-2 rounded-lg text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-mono"
-                  />
+                  <MayapadaDatePicker required value={ijinBerlaku} onChange={(val) => setIjinBerlaku(val)} aria-label="Berlaku hingga" className="w-full px-2.5 py-2 rounded-lg text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-mono" />
                   <button
                     type="submit"
                     className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shrink-0"
