@@ -491,8 +491,15 @@ export function VehicleMaintenanceModule({
       : undefined;
     const targetVehId = matchedFromUnit?.id || washVehicleId || vehicles[0]?.id || '';
     if (targetVehId) setWashVehicleId(targetVehId);
-    setWashDate(todayIso);
-    const nextSlot = findFirstUnlockedSlot(targetVehId, todayIso);
+    let startDate = todayIso;
+    const veh0 = vehicles.find((v)=>v.id===targetVehId);
+    for (let i=0;i<62;i++) {
+      const occupied = washRecords.some((w)=>{ const same=(targetVehId && w.vehicleId===targetVehId)||(veh0 && normalizePlate(w.plateNumber)===normalizePlate(veh0.plateNumber)); return same && (w.washDate||'').slice(0,10)===startDate; });
+      if (!occupied) break;
+      const d=new Date(`${startDate}T00:00:00`); d.setDate(d.getDate()+1); startDate=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    }
+    setWashDate(startDate);
+    const nextSlot = findFirstUnlockedSlot(targetVehId, startDate);
     setWashType(nextSlot);
     setWashLocation(nextSlot === 'R' ? 'Car Wash' : nextSlot ? 'Cuci RS' : '');
     setWashPic('');
@@ -2452,6 +2459,7 @@ export function VehicleMaintenanceModule({
                   required
                   className="w-full min-w-0 max-w-full box-border px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs transition-all focus:ring-2 focus:ring-[#0D3B7A]/40 hover:border-[#0D3B7A]"
                 />
+                {washModalOccupiedByDate && <p className="mt-1 text-[11px] font-semibold text-rose-600">Tanggal ini sudah terisi jadwal, pilih tanggal berikutnya.</p>}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
