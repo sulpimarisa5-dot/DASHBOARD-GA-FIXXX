@@ -16,6 +16,7 @@ import { loadLocalCollection, saveLocalCollection } from '../../../utils/localEr
 import { SignaturePad } from '../SignaturePad';
 import { ParkingCardAuditWorkspace } from '../ParkingCardAuditWorkspace';
 import { AccessCardAuditWorkspace } from '../AccessCardAuditWorkspace';
+import { exportRealisasiKartuParkirExcel } from '../../../utils/realisasiKartuParkirExcel';
 
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
 
@@ -404,27 +405,28 @@ export function CardsModule({
   };
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
-      exportRowsToExcel(
-        'Realisasi-Kartu-Parkir-Pasien-Pulang',
-        'Realisasi Kartu Parkir (Data Pasien Pulang)',
-        [...REALISASI_COLUMNS],
-        realisasiParkirRecords.map((r) => ({
-          'No. Pendaftaran': r.noPendaftaran || '',
-          'Nama Pasien': r.nama || '',
-          'No. RM': r.noRm || '',
-          'Jenis Kendaraan': r.jenisKendaraan || '',
-          'Nopol Kendaraan': formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
-          'No. Kartu': formatNomorKartuParkir(r) === '-' ? '' : formatNomorKartuParkir(r),
-          'Tanggal Penyerahan': formatDateDdMmYyyy(r.tanggal),
-          'Nama Petugas Regist': r.petugas || '',
-          'Tanggal Penerimaan Kembali': formatDateDdMmYyyy(r.tanggalPenerimaanKembali),
-          'Total Hari': r.totalHari || '',
-          Keterangan: r.keterangan || '',
-          'Nama Petugas Kasir': r.namaPetugasKasir || '',
-          'Grand Total': `Rp ${grandTotalParkir(r).toLocaleString('id-ID')}`,
+      void exportRealisasiKartuParkirExcel({
+        rows: realisasiParkirRecords.map((r) => ({
+          noPendaftaran: r.noPendaftaran || '',
+          namaPasien: r.nama || '',
+          noRm: r.noRm || '',
+          jenisKendaraan: r.jenisKendaraan || '',
+          nopolKendaraan: formatNopolSummary(r) === '-' ? '' : formatNopolSummary(r),
+          noKartu: formatNomorKartuParkir(r) === '-' ? '' : formatNomorKartuParkir(r),
+          tanggalPenyerahan: r.tanggal || '',
+          namaPetugasRegist: r.petugas || '',
+          tanggalPenerimaanKembali: r.tanggalPenerimaanKembali || '',
+          totalHari: Number(r.totalHari) || 0,
+          keterangan: r.keterangan || '',
+          namaPetugasKasir: r.namaPetugasKasir || '',
+          grandTotal: grandTotalParkir(r),
         })),
-        { generatedBy: userName },
-      );
+        userName,
+        rangeStart,
+        rangeEnd,
+      }).catch((err) => {
+        setError(err instanceof Error ? err.message : 'Gagal membuat file Excel Realisasi Kartu Parkir.');
+      });
     } else if (kind === 'parking') {
       exportRowsToExcel(
         'Laporan-Parking-Card',
