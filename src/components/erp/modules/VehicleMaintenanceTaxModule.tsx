@@ -1270,6 +1270,7 @@ export function VehicleMaintenanceModule({
                   <th className="px-4 py-3 font-semibold">Target Odo Berikutnya</th>
                   <th className="px-4 py-3 font-semibold">Pengingat</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Lihat</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
@@ -1775,7 +1776,7 @@ export function VehicleMaintenanceModule({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredWashRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={8} className="px-4 py-10 text-center text-slate-400 dark:text-slate-500">
                       {`Belum ada riwayat pencucian ${cleaningUnit.plateNumber} pada ${currentMonthLabel}.`}
                     </td>
                   </tr>
@@ -1827,6 +1828,9 @@ export function VehicleMaintenanceModule({
                           >
                             {washStatusLabel}
                           </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <button type="button" onClick={() => handleOpenWashRealization(w)} title="Lihat hasil realisasi" className="p-1.5 rounded-lg text-[#0D3B7A] hover:bg-sky-50 dark:hover:bg-sky-950/40"><Eye className="w-4 h-4" /></button>
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
@@ -2843,6 +2847,7 @@ export function VehicleMaintenanceModule({
                 area · Auto-compress JPEG
               </span>
               <div className="flex items-center gap-2">
+                <button type="button" onClick={() => exportWashRiwayatPdf(activeWashRealization.plateNumber, [activeWashRealization], getWashStatusLabel)} className="px-3.5 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-semibold cursor-pointer">Print PDF</button>
                 <button
                   type="button"
                   onClick={() => setActiveWashRealization(null)}
