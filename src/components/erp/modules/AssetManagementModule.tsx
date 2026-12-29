@@ -28,7 +28,13 @@ import { erpApi } from '../../../utils/erpApi';
 import { formatIdr, hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { exportAssetMaintenancePdf } from '../../../utils/assetMaintenancePdf';
-import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
+import { exportAssetDisposalPdf } from '../../../utils/assetDisposalPdf';
+import {
+  DATA_MUTATED_EVENT,
+  loadLocalCollection,
+  saveLocalCollection,
+} from '../../../utils/localErpStore';
+import { REMOTE_SYNC_EVENT } from '../../../utils/realtimeSync';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
 import { AssetAuditWorkspace } from '../AssetAuditWorkspace';
 import { CameraCaptureModal } from '../CameraCaptureModal';
@@ -282,6 +288,15 @@ export function AssetManagementModule({
 
   useEffect(() => {
     load();
+    const handleLiveRefresh = () => {
+      void load();
+    };
+    window.addEventListener(DATA_MUTATED_EVENT, handleLiveRefresh);
+    window.addEventListener(REMOTE_SYNC_EVENT, handleLiveRefresh);
+    return () => {
+      window.removeEventListener(DATA_MUTATED_EVENT, handleLiveRefresh);
+      window.removeEventListener(REMOTE_SYNC_EVENT, handleLiveRefresh);
+    };
   }, [load]);
 
   const filtered = useMemo(() => {
@@ -528,6 +543,171 @@ export function AssetManagementModule({
     setMutasiOpen(true);
   };
 
+  const openMutasiFromTransfer = (t: AssetTransferRecord) => {
+    setError(null);
+    const safeParse = <T,>(raw: string | undefined, fallback: T): T => {
+      if (!raw) return fallback;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return fallback;
+      }
+    };
+    const notesStr = t.notes || '';
+    const extractField = (label: string): string => {
+      const re = new RegExp(`${label}:\\s*([^·]+)`, 'i');
+      const hit = notesStr.match(re);
+      return hit?.[1]?.trim() || '';
+    };
+    const parsePartyDetail = (
+      label: string,
+      fallbackName: string,
+      fallbackFloor: string,
+      fallbackUnit: string,
+    ): SerahTerimaParty => {
+      const raw = extractField(label);
+      const paren = raw.match(/^(.+?)\s*\(([^)]*)\)\s*$/);
+      if (paren) {
+        const parts = paren[2].split(',').map((p) => p.trim());
+        return {
+          name: paren[1].trim() || fallbackName,
+          nik: parts[0] && parts[0] !== '-' ? parts[0] : '',
+          jabatan: parts[1] && parts[1] !== '-' ? parts[1] : '',
+          lantai: fallbackFloor,
+          unit: (parts[2] && parts[2] !== '-' ? parts[2] : '') || fallbackUnit,
+        };
+      }
+      return {
+        name: raw || fallbackName,
+        nik: '',
+        jabatan: '',
+        lantai: fallbackFloor,
+        unit: fallbackUnit,
+      };
+    };
+
+    const m = notesStr.match(/Snapshot:\s*([^·\s]+)/i);
+    const snapshotIdFromNote = m?.[1]?.trim() || '';
+    const allSnaps = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+    const matchedAsset = assets.find(
+      (a) => a.assetCode.trim().toUpperCase() === (t.assetCode || '').trim().toUpperCase(),
+    );
+
+    const snap =
+      (snapshotIdFromNote ? allSnaps.find((x) => x.id === snapshotIdFromNote) : undefined) ||
+      allSnaps.find((x) => {
+        if (x.kind !== 'mutasi') return false;
+        const parsedItem = safeParse<Partial<SerahTerimaItem>>(x.item, {});
+        return (
+          (parsedItem.code || '').trim().toUpperCase() === (t.assetCode || '').trim().toUpperCase() &&
+          (x.signDate || '') === (t.transferDate || '')
+        );
+      });
+
+    if (snap) {
+      const parsedItem = safeParse<Partial<SerahTerimaItem>>(snap.item, {});
+      const parsedNotes = safeParse<Array<{ no: string; text: string }>>(snap.notesList, []);
+      const parsedPhotos = safeParse<MortuaryDocumentationPhoto[]>(snap.photos, []);
+      const nextSender = {
+        ...emptyParty(),
+        ...safeParse<Partial<SerahTerimaParty>>(snap.senderParty, {}),
+      };
+      const nextReceiver = {
+        ...emptyParty(),
+        ...safeParse<Partial<SerahTerimaParty>>(snap.receiverParty, {}),
+      };
+      setSenderParty(nextSender);
+      setReceiverParty(nextReceiver);
+      setSerahTerimaItem({
+        ...emptySerahTerimaItem(),
+        ...parsedItem,
+        code: parsedItem.code || t.assetCode || '',
+        name: parsedItem.name || t.assetName || matchedAsset?.name || '',
+      });
+      setSerahTerimaNotes(parsedNotes.length > 0 ? parsedNotes : [{ no: '', text: '' }]);
+      setSignDate(snap.signDate || t.transferDate || getTodayIso());
+      setSenderSignName(snap.senderSignName || nextSender.name || '');
+      setSenderSignature(snap.senderSignature || '');
+      setReceiverSignName(snap.receiverSignName || nextReceiver.name || '');
+      setReceiverSignature(snap.receiverSignature || '');
+      setApproverName(snap.approverName || '');
+      setApproverSignature(snap.approverSignature || '');
+      setMutasiPhotos(
+        parsedPhotos.length > 0
+          ? parsedPhotos
+          : Array.isArray(t.photos)
+            ? t.photos
+            : [],
+      );
+      setMutasiSnapshotId(snap.id);
+      const isFullyComplete = Boolean(
+        (snap.senderSignName || '').trim() &&
+          (snap.senderSignature || '').trim() &&
+          (snap.receiverSignName || '').trim() &&
+          (snap.receiverSignature || '').trim() &&
+          (snap.approverName || '').trim() &&
+          (snap.approverSignature || '').trim(),
+      );
+      setMutasiLocked(true);
+      setMutasiFullyLocked(isFullyComplete);
+      setMutasiOpen(true);
+      return;
+    }
+
+    // Fallback: reconstruct form directly from transfer row + asset master data
+    const senderInfo = parsePartyDetail(
+      'Menyerahkan',
+      t.transferredBy || '',
+      t.fromLocation || '',
+      t.fromDepartment || '',
+    );
+    const receiverInfo = parsePartyDetail(
+      'Menerima',
+      '',
+      t.toLocation || '',
+      t.toDepartment || '',
+    );
+    const rawCatatan = extractField('Catatan/Kelengkapan');
+    const parsedNotesList = rawCatatan
+      ? rawCatatan.split(';').map((entry) => {
+          const idx = entry.indexOf(':');
+          if (idx >= 0) {
+            const no = entry.slice(0, idx).trim();
+            return { no: no === '-' ? '' : no, text: entry.slice(idx + 1).trim() };
+          }
+          return { no: '', text: entry.trim() };
+        })
+      : [{ no: '', text: '' }];
+    const kondisiRaw = extractField('Kondisi');
+    const conditionVal: SerahTerimaItem['condition'] =
+      kondisiRaw === 'Rusak' || matchedAsset?.condition === 'Rusak' ? 'Rusak' : 'Baik';
+
+    setSenderParty(senderInfo);
+    setReceiverParty(receiverInfo);
+    setSerahTerimaItem({
+      code: t.assetCode || '',
+      name: t.assetName || matchedAsset?.name || '',
+      merk: extractField('Merk') || matchedAsset?.categoryName || '',
+      tipe: extractField('Tipe') || matchedAsset?.assetType || '',
+      serialNumber: extractField('No\\. Seri') || matchedAsset?.serialNumber || '',
+      condition: conditionVal,
+      notes: extractField('Keterangan') || '',
+    });
+    setSerahTerimaNotes(parsedNotesList.length > 0 ? parsedNotesList : [{ no: '', text: '' }]);
+    setSignDate(t.transferDate || getTodayIso());
+    setSenderSignName(extractField('TTD Yang Menyerahkan') || senderInfo.name || '');
+    setSenderSignature('');
+    setReceiverSignName(extractField('TTD Yang Menerima') || receiverInfo.name || '');
+    setReceiverSignature('');
+    setApproverName(extractField('Mengetahui') || '');
+    setApproverSignature('');
+    setMutasiPhotos(Array.isArray(t.photos) ? t.photos : []);
+    setMutasiSnapshotId(snapshotIdFromNote || `mutasi-${t.id}`);
+    setMutasiLocked(true);
+    setMutasiFullyLocked(false);
+    setMutasiOpen(true);
+  };
+
   const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
     if (patch.code !== undefined) {
       const codeFilled = patch.code.trim().length > 0;
@@ -568,11 +748,33 @@ export function AssetManagementModule({
       setSavingMutasi(true);
       try {
         const all = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
-        const next = all.map((x) =>
-          x.id === mutasiSnapshotId
-            ? { ...x, approverName: approverName.trim(), approverSignature }
-            : x,
-        );
+        const targetId = mutasiSnapshotId || `mutasi-${Date.now()}`;
+        const exists = all.some((x) => x.id === targetId);
+        const next = exists
+          ? all.map((x) =>
+              x.id === targetId
+                ? { ...x, approverName: approverName.trim(), approverSignature }
+                : x,
+            )
+          : [
+              {
+                id: targetId,
+                kind: 'mutasi',
+                senderParty: JSON.stringify(senderParty),
+                receiverParty: JSON.stringify(receiverParty),
+                item: JSON.stringify(serahTerimaItem),
+                notesList: JSON.stringify(serahTerimaNotes),
+                signDate,
+                senderSignName,
+                senderSignature,
+                receiverSignName,
+                receiverSignature,
+                approverName: approverName.trim(),
+                approverSignature,
+                photos: JSON.stringify(mutasiPhotos),
+              },
+              ...all,
+            ];
         saveLocalCollection('parkingCardSignatures', next);
         setMutasiFullyLocked(true);
         setMutasiOpen(false);
@@ -745,20 +947,28 @@ export function AssetManagementModule({
   const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
   const exportAssetPdf = (code: string, mode: 'download' | 'view' = 'download') => {
     const a = assets.find((x) => x.assetCode === code);
-    exportAssetMaintenancePdf({
+    const hasDisposal =
+      a?.status === 'Dihapuskan' ||
+      Boolean((a as unknown as { disposalData?: Record<string, string> } | undefined)?.disposalData && Object.keys((a as unknown as { disposalData: Record<string, string> }).disposalData).length > 0);
+    const commonInput = {
       assetCode: code,
       asset: a,
       maintenanceList: maintenance.filter((m) => m.assetCode === code),
       transferList: transfers.filter((t) => t.assetCode === code),
       generatedBy: userName,
       mode,
-      onPreviewPdf: (blobUrl, fileName) => {
+      onPreviewPdf: (blobUrl: string, fileName: string) => {
         setPdfPreview((prev) => {
           if (prev?.url) URL.revokeObjectURL(prev.url);
           return { url: blobUrl, fileName };
         });
       },
-    });
+    };
+    if (hasDisposal) {
+      exportAssetDisposalPdf(commonInput);
+    } else {
+      exportAssetMaintenancePdf(commonInput);
+    }
   };
   const transferExportColumns = [
     'Kode Inventaris',
@@ -1198,7 +1408,7 @@ export function AssetManagementModule({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredTransfers.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
                     Belum ada riwayat mutasi aset.
                   </td>
                 </tr>
@@ -1217,8 +1427,8 @@ export function AssetManagementModule({
                     <td className="px-4 py-3 text-slate-500">{formatMutasiCatatan(t)}</td>
                     <td className="px-4 py-3">
                       <div className="inline-flex items-center gap-1.5">
-                        <button type="button" onClick={() => { const m=(t.notes||'').match(/Snapshot: ([^ ·]+)/); const snap=loadLocalCollection<Record<string,string>>('parkingCardSignatures').find((x)=>x.id===m?.[1]); if(!snap) return; setSenderParty({ ...emptyParty(), ...JSON.parse(snap.senderParty || '{}') }); setReceiverParty({ ...emptyParty(), ...JSON.parse(snap.receiverParty || '{}') }); setSerahTerimaItem(JSON.parse(snap.item)); setSerahTerimaNotes(JSON.parse(snap.notesList)); setSignDate(snap.signDate); setSenderSignName(snap.senderSignName||''); setSenderSignature(snap.senderSignature||''); setReceiverSignName(snap.receiverSignName||''); setReceiverSignature(snap.receiverSignature||''); setApproverName(snap.approverName||''); setApproverSignature(snap.approverSignature||''); setMutasiPhotos(JSON.parse(snap.photos||'[]')); setMutasiSnapshotId(snap.id); const isFullyComplete = Boolean((snap.senderSignName||'').trim() && (snap.senderSignature||'').trim() && (snap.receiverSignName||'').trim() && (snap.receiverSignature||'').trim() && (snap.approverName||'').trim() && (snap.approverSignature||'').trim()); setMutasiLocked(true); setMutasiFullyLocked(isFullyComplete); setMutasiOpen(true); }} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Buka</button>
-                        <button type="button" onClick={() => exportAssetPdf(t.assetCode, 'download')} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold whitespace-nowrap">Export PDF</button>
+                        <button type="button" onClick={() => openMutasiFromTransfer(t)} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Buka</button>
+                        <button type="button" onClick={() => exportAssetPdf(t.assetCode, 'download')} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Export PDF</button>
                       </div>
                     </td>
                   </tr>
@@ -2010,8 +2220,8 @@ export function AssetManagementModule({
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2 pt-2">
-              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'view')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0A366C] text-white font-semibold"><Eye className="w-3.5 h-3.5" /> Lihat PDF (+ Draft BA)</button>
-              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'download')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white font-semibold"><Download className="w-3.5 h-3.5" /> Export PDF</button>
+              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'view')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0A366C] text-white font-semibold"><Eye className="w-3.5 h-3.5" /> Lihat PDF Pemusnahan</button>
+              <button type="button" onClick={() => exportAssetPdf(disposalView.assetCode, 'download')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white font-semibold"><Download className="w-3.5 h-3.5" /> Export PDF Pemusnahan</button>
               {(disposalView as any).disposalData?.beritaAcaraPdf && <a href={(disposalView as any).disposalData.beritaAcaraPdf} download={`Berita-Acara-${disposalView.assetCode}.pdf`} className="inline-block px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold">Unduh Draft BA Asli</a>}
             </div>
             <div className="flex justify-end"><button type="button" onClick={()=>setDisposalView(null)} className="px-3 py-2 rounded-lg border">Tutup</button></div>

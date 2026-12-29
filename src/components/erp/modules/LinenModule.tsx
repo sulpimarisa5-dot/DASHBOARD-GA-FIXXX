@@ -15,6 +15,11 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { MAYAPADA_LOGO_URL } from '../../../utils/pdfBrandLogo';
+import {
+  KV_UPDATED_EVENT,
+  REMOTE_SYNC_EVENT,
+  syncKvValueToCloud,
+} from '../../../utils/realtimeSync';
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { SignaturePad } from '../SignaturePad';
 
@@ -116,6 +121,7 @@ function saveJsonArray<T>(key: string, items: T[]): void {
   } catch {
     // Ignore storage quota errors
   }
+  syncKvValueToCloud(key, items, 'linen-module');
 }
 
 export function LinenModule({ userName }: LinenModuleProps) {
@@ -180,13 +186,37 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [auditNotice, setAuditNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    const syncAll = () => {
+      setLinens(loadJsonArray(LINEN_STORAGE_KEY));
+      setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
+      setAudits(loadJsonArray(LINEN_AUDITS_KEY));
+    };
     const onStorage = (e: StorageEvent) => {
       if (e.key === LINEN_STORAGE_KEY) setLinens(loadJsonArray(LINEN_STORAGE_KEY));
       if (e.key === LINEN_MUTATIONS_KEY) setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
       if (e.key === LINEN_AUDITS_KEY) setAudits(loadJsonArray(LINEN_AUDITS_KEY));
     };
+    const onKvUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ keys?: string[] }>).detail;
+      const keys = detail?.keys ?? [];
+      if (keys.length === 0 || keys.includes(LINEN_STORAGE_KEY)) {
+        setLinens(loadJsonArray(LINEN_STORAGE_KEY));
+      }
+      if (keys.length === 0 || keys.includes(LINEN_MUTATIONS_KEY)) {
+        setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
+      }
+      if (keys.length === 0 || keys.includes(LINEN_AUDITS_KEY)) {
+        setAudits(loadJsonArray(LINEN_AUDITS_KEY));
+      }
+    };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener(REMOTE_SYNC_EVENT, syncAll);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener(REMOTE_SYNC_EVENT, syncAll);
+    };
   }, []);
 
   const linenByCode = useMemo(() => {
