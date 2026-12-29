@@ -34,6 +34,7 @@ interface TransportationChecklistMonitorCardProps {
   onSelectShift: (shift: 'P' | 'S' | 'M') => void;
   onOpenChecklist: () => void;
   onSelectVehicle?: (vehicle: SelectedChecklistVehicle) => void;
+  titleOverride?: string;
 }
 
 export function TransportationChecklistMonitorCard({
@@ -43,6 +44,7 @@ export function TransportationChecklistMonitorCard({
   onSelectShift,
   onOpenChecklist,
   onSelectVehicle,
+  titleOverride,
 }: TransportationChecklistMonitorCardProps) {
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
 
@@ -70,7 +72,7 @@ export function TransportationChecklistMonitorCard({
     };
   });
 
-  const title = variant === 'driver-transport' ? 'Vehicle Hygiene Checklist Monitoring' : 'Operational Checklist Monitoring';
+  const title = titleOverride || 'Operational Checklist Monitoring';
 
   const renderVehicleIcon = (kind: 'mobil' | 'ambulance' | 'motor') => {
     if (kind === 'motor') {
