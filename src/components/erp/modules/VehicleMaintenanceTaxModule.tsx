@@ -877,6 +877,9 @@ export function VehicleMaintenanceModule({
       setError('Tanggal pencucian wajib diisi.');
       return;
     }
+    if (washDate.slice(0,10) < getTodayIso()) { setError('Tanggal pencucian tidak bisa tanggal sebelumnya, hanya hari ini dan tanggal berikutnya.'); return; }
+    const occupiedDate = washRecords.find((w)=>{ const veh=vehicles.find((v)=>v.id===washVehicleId); const same=(washVehicleId && w.vehicleId===washVehicleId)||(veh && normalizePlate(w.plateNumber)===normalizePlate(veh.plateNumber)); return same && (w.washDate||'').slice(0,10)===washDate.slice(0,10); });
+    if (occupiedDate) { setError('Tanggal pencucian ini sudah terisi jadwal M1/M2/M3/R, tidak bisa diinput jadwal lagi. Pilih tanggal berikutnya.'); return; }
     // Cegah double input: autolock jika jenis pencucian atau tanggal sudah terisi untuk kendaraan tersebut.
     const existingSlot = isSlotLockedForVehicleMonth(slot, washVehicleId, washDate);
     if (existingSlot) {
@@ -2444,9 +2447,10 @@ export function VehicleMaintenanceModule({
                 <input
                   type="date"
                   value={washDate}
-                  onChange={(e) => handleWashDateChange(e.target.value)}
+                  min={getTodayIso()}
+                  onChange={(e) => handleWashDateChange(e.target.value < getTodayIso() ? getTodayIso() : e.target.value)}
                   required
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full min-w-0 max-w-full box-border px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs transition-all focus:ring-2 focus:ring-[#0D3B7A]/40 hover:border-[#0D3B7A]"
                 />
               </div>
               <div>
@@ -2546,7 +2550,7 @@ export function VehicleMaintenanceModule({
               </button>
               <button
                 type="submit"
-                disabled={!washType || washModalIsAutoLocked}
+                disabled={!washType || washModalIsAutoLocked || washDate.slice(0,10) < getTodayIso() || Boolean(washModalOccupiedByDate)}
                 className="btn-fresh px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 Simpan Jadwal Pencucian
