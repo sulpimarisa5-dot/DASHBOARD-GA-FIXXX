@@ -303,7 +303,7 @@ export function ParkingRevenueModule({
               <button type="button" onClick={()=>setKehilanganList([...kehilanganList,''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length+1}</button>
             </div>
           )}
-<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
+<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError) || !memberForm.tanggal || !memberForm.idKaryawan || !memberForm.nama || !memberForm.unitBagian || !memberForm.nomorHubungi || !memberForm.nomorKartu || !memberForm.jenisKendaraan || (memberForm.jenisKendaraan==='Mobil' ? (!memberForm.nopolGanjil || !memberForm.nopolGenap) : !memberForm.nopol) || !memberForm.stnk || (memberMode==='hilang' && kehilanganList.some((v)=>!v.trim()))} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
         </form>
         )}
         {memberCameraOpen && <CameraCaptureModal open={memberCameraOpen} title="Foto STNK" onClose={()=>setMemberCameraOpen(false)} onCapture={(photo)=>{ setMemberForm((prev)=>({...prev,stnk:photo.dataUrl})); setMemberCameraOpen(false); }} />}
@@ -323,7 +323,7 @@ export function ParkingRevenueModule({
                     <td className="px-4 py-3">{m.idKaryawan||m.nik||'-'}</td>
                     <td className="px-4 py-3">{m.nama||'-'}</td>
                     <td className="px-4 py-3">{m.jenisKendaraan||'-'}</td>
-                    <td className="px-4 py-3">{m.nopol||[m.nopolGanjil,m.nopolGenap].filter(Boolean).join(' / ')||m.plat||'-'}</td>
+                    <td className="px-4 py-3">{m.jenisKendaraan==='Mobil' ? [m.nopolGanjil?`${m.nopolGanjil} (Ganjil)`:'', m.nopolGenap?`${m.nopolGenap} (Genap)`:''].filter(Boolean).join(' / ')||'-' : m.nopol||m.plat||'-'}</td>
                     <td className="px-4 py-3">{m.nomorKartu||'-'}</td>
                     <td className="px-4 py-3">{m.dataResign||'-'}</td>
                     <td className="px-4 py-3">{m.stnk?<a href={m.stnk} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold">Lihat STNK</a>:'-'}</td>
