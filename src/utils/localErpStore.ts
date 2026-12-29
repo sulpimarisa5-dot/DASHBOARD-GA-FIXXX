@@ -94,6 +94,8 @@ import {
 import { notifyLocalDbSaved, registerLocalDbAdapter } from './realtimeSync';
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
+const LOCAL_ERP_DB_BACKUP_KEY = 'mhkn_ga_standalone_db_backup_v1';
+function persistLocalDb(db: LocalErpDatabase): void { try { const raw=JSON.stringify(db); window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, raw); try{window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, raw);}catch{} } catch { const slim=JSON.parse(JSON.stringify(db)); slim.attachments={}; const strip=(v:any):any=>{ if(typeof v==='string'&&v.length>200000&&v.startsWith('data:')) return ''; if(Array.isArray(v)) return v.map(strip); if(v&&typeof v==='object'){for(const k of Object.keys(v)) v[k]=strip(v[k]);} return v; }; try{ const raw=JSON.stringify(strip(slim)); window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, raw); try{window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, raw);}catch{} }catch{} } }
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
 export const OFFICER_NAME_STORAGE_PREFIX = 'mhkn_ga_officer_name_';
 export const DATA_MUTATED_EVENT = 'mhkn-ga-data-mutated';
@@ -884,7 +886,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
     return inMemoryDbCache;
   }
   try {
-    const raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+    const raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY) || window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
     if (!raw) {
       const seeded = createSeedLocalErpDatabase();
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded));
@@ -1097,22 +1099,7 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
   db.updatedAt = new Date().toISOString();
   inMemoryDbCache = db;
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(db));
-    } catch {
-      // If storage quota exceeded by large base64 attachments, trim oldest attachments and retry
-      const keys = Object.keys(db.attachments);
-      if (keys.length > 5) {
-        for (const k of keys.slice(0, keys.length - 5)) {
-          delete db.attachments[k];
-        }
-        try {
-          window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(db));
-        } catch {
-          // keep in memory
-        }
-      }
-    }
+    persistLocalDb(db);
   }
   if (emitEvent) {
     notifyLocalDataMutated(source);
@@ -1132,11 +1119,7 @@ export function applyRemoteDbPatch(
   current.updatedAt = new Date().toISOString();
   inMemoryDbCache = current;
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(current));
-    } catch {
-      // Keep updated state in memory if localStorage quota is full
-    }
+    persistLocalDb(current);
   }
   notifyLocalDataMutated(source);
 }

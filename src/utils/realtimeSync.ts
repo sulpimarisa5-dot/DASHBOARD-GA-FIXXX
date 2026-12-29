@@ -873,6 +873,8 @@ async function handleIncomingSliceDoc(docId: string, rawData: Record<string, unk
   lastValueSliceHashes.set(sliceKey, hashString(stableStringify(hydratedVal)));
 
   dbAdapter.applyRemoteDbPatch((draft) => {
+    const cur=(draft as unknown as Record<string, unknown>)[sliceKey];
+    if (Array.isArray(hydratedVal) && hydratedVal.length===0 && Array.isArray(cur) && cur.length>0) return false;
     (draft as unknown as Record<string, unknown>)[sliceKey] = hydratedVal;
     return true;
   }, 'firestore-remote');
