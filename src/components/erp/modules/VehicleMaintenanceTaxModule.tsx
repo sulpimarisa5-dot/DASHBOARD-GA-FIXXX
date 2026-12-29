@@ -1830,7 +1830,7 @@ export function VehicleMaintenanceModule({
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <button type="button" onClick={() => handleOpenWashRealization(w)} title="Lihat hasil realisasi" className="p-1.5 rounded-lg text-[#0D3B7A] hover:bg-sky-50 dark:hover:bg-sky-950/40"><Eye className="w-4 h-4" /></button>
+                          <button type="button" onClick={() => handleOpenWashRealization(w)} title="Lihat hasil realisasi" className="p-1.5 rounded-lg text-[#0D3B7A] hover:bg-sky-50 dark:hover:bg-sky-950/40"><span aria-hidden="true">👁️</span><Eye className="w-4 h-4" /></button>
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
