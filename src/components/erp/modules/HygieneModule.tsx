@@ -39,7 +39,6 @@ import {
 import { exportChecklistDailyPdf } from '../../../utils/exportUtils';
 import {
   exportOperationalMonthlyFormExcel,
-  exportOperationalMonthlyFormPdf,
 } from '../../../utils/operationalChecklistFormExport';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { HygieneLogisticsPanel } from '../HygieneLogisticsPanel';
@@ -104,7 +103,6 @@ export function HygieneModule({
     canEditHygieneChecklistMode ? requestedHygieneMode : 'view',
   );
   const [hygienePdfDate, setHygienePdfDate] = useState<string>(() => getLocalIsoDate());
-  const [hygienePdfPeriod, setHygienePdfPeriod] = useState<'daily' | 'monthly'>('daily');
   const [hygieneExcelMonth, setHygieneExcelMonth] = useState<string>(() => getLocalIsoDate().slice(0, 7));
   const [hygieneExporting, setHygieneExporting] = useState<'pdf' | 'excel' | null>(null);
   const [hygieneExportError, setHygieneExportError] = useState<string | null>(null);
@@ -183,30 +181,17 @@ export function HygieneModule({
     setHygieneExporting('pdf');
     setHygieneExportError(null);
     try {
-      if (hygienePdfPeriod === 'monthly') {
-        const targetMonth = hygieneExcelMonth || getLocalIsoDate().slice(0, 7);
-        const clickedPlate = selectedHygieneVehicle?.plateNumber;
-        const res = await erpApi.getVehicleHygieneLogs(token, {
-          month: targetMonth,
-          ...(clickedPlate ? { plateNumber: clickedPlate } : { category: selectedVehCategory }),
-        });
-        exportOperationalMonthlyFormPdf({
-          monthIso: targetMonth,
-          selectedPlate: clickedPlate ?? 'ALL',
-          category: selectedVehCategory,
-          logs: res.logs,
-          kind: 'hygiene',
-        });
-        return;
-      }
       const targetDate = hygienePdfDate || getLocalIsoDate();
+      const clickedPlate = selectedHygieneVehicle?.plateNumber;
       const res = await erpApi.getVehicleHygieneLogs(token, {
         logDate: targetDate,
-        category: selectedVehCategory,
+        ...(clickedPlate ? { plateNumber: clickedPlate } : { category: selectedVehCategory }),
       });
       exportChecklistDailyPdf({
         title: 'Checklist Kebersihan Kendaraan Operasional',
-        categoryLabel: selectedVehCategory,
+        categoryLabel: clickedPlate
+          ? `${selectedVehCategory} — ${clickedPlate}`
+          : selectedVehCategory,
         dateIso: targetDate,
         generatedBy: userName,
         logs: res.logs,
@@ -511,38 +496,76 @@ export function HygieneModule({
         </div>
       )}
 
-      {menuId === 'div-hygiene-kendaraan' && (
+      {menuId === 'div-hygiene-kendaraan' && selectedHygieneVehicle && (
         <div className="glass-raised rounded-3xl border border-white/90 dark:border-sky-400/20 p-5 space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-500">
-            <button type="button" onClick={() => { setSelectedHygieneVehicle(null); onSelectMenu('div-hygiene-kendaraan' as ErpMenuId); }} className="px-3 py-1.5 rounded-full border border-slate-200 bg-white font-bold text-[#0D3B7A]">← Back</button>
-            <span>
-              <button type="button" onClick={() => onSelectMenu('div-hygiene-kendaraan' as ErpMenuId)} className="hover:underline">GA Operations</button>
-              {' › '}
-              <button type="button" onClick={() => onSelectMenu('div-hygiene-kendaraan' as ErpMenuId)} className="hover:underline">Hygiene</button>
-              {' › '}
-              <button type="button" onClick={() => { setSelectedHygieneVehicle(null); }} className="text-[#0D3B7A] font-bold hover:underline">Checklist Kebersihan Kendaraan Operasional</button>
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedHygieneVehicle(null);
+                setHygieneExportError(null);
+              }}
+              className="px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-[#0D3B7A] dark:text-sky-300 cursor-pointer"
+            >
+              ← Back
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-extrabold text-[#0D3B7A] dark:text-white">Checklist Kebersihan Kendaraan Operasional</h1>
-            <div className="inline-flex p-1 rounded-full border border-emerald-300 bg-white">
-              <button type="button" onClick={() => setRequestedHygieneMode('view')} className={`px-4 py-1.5 rounded-full text-xs font-bold ${activeHygieneMode === 'view' ? 'bg-[#0D3B7A] text-white' : 'text-slate-600'}`}>Melihat</button>
-              <button type="button" onClick={() => setRequestedHygieneMode('edit')} className={`px-4 py-1.5 rounded-full text-xs font-bold ${activeHygieneMode === 'edit' ? 'bg-[#00A859] text-white' : 'text-slate-600'}`}>Mengisi</button>
+            <h1 className="text-2xl font-extrabold text-[#0D3B7A] dark:text-white">
+              Checklist Kebersihan Kendaraan Operasional
+            </h1>
+            <div className="inline-flex p-1 rounded-full border border-emerald-300 bg-white dark:bg-slate-900">
+              <button type="button" onClick={() => setRequestedHygieneMode('view')} className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${activeHygieneMode === 'view' ? 'bg-[#0D3B7A] text-white' : 'text-slate-600 dark:text-slate-300'}`}>Melihat</button>
+              <button type="button" onClick={() => setRequestedHygieneMode('edit')} className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${activeHygieneMode === 'edit' ? 'bg-[#00A859] text-white' : 'text-slate-600 dark:text-slate-300'}`}>Mengisi</button>
             </div>
           </div>
-          <p className="text-xs text-slate-500">Terintegrasi langsung dengan Kartu Kebersihan Mobil/Motor/Ambulance & menu Hygiene.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Kartu Kebersihan {selectedHygieneVehicle.category} —{' '}
+            <span className="font-mono font-bold text-[#0D3B7A] dark:text-sky-300">
+              {selectedHygieneVehicle.plateNumber}
+            </span>
+            . Export PDF harian &amp; Excel bulanan otomatis mengikuti nomor polisi ini.
+          </p>
           <div className="grid md:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-              <div className="inline-flex p-1 rounded-xl bg-white border border-slate-200">
-                <button type="button" onClick={() => setHygienePdfPeriod('daily')} className={`px-4 py-1.5 rounded-lg text-xs font-bold ${hygienePdfPeriod === 'daily' ? 'bg-[#0D3B7A] text-white' : ''}`}>Harian</button>
-                <button type="button" onClick={() => setHygienePdfPeriod('monthly')} className={`px-4 py-1.5 rounded-lg text-xs font-bold ${hygienePdfPeriod === 'monthly' ? 'bg-[#0D3B7A] text-white' : ''}`}>Bulanan</button>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3">
+              <div className="text-xs font-bold text-[#0D3B7A] dark:text-sky-300">
+                Export PDF Harian ({selectedHygieneVehicle.plateNumber})
               </div>
-              <input type="date" value={hygienePdfDate} onChange={(e) => setHygienePdfDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
-              <button type="button" onClick={handleExportHygienePdf} disabled={hygieneExporting !== null} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold disabled:opacity-50">Export to PDF</button>
+              <input
+                type="date"
+                aria-label="Tanggal export PDF harian"
+                value={hygienePdfDate}
+                onChange={(e) => setHygienePdfDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+              />
+              <button
+                type="button"
+                onClick={handleExportHygienePdf}
+                disabled={hygieneExporting !== null}
+                className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                Export to PDF
+              </button>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-              <input type="month" value={hygieneExcelMonth} onChange={(e) => setHygieneExcelMonth(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
-              <button type="button" onClick={handleExportHygieneExcel} disabled={hygieneExporting !== null} className="px-4 py-2 rounded-xl bg-[#00A859] text-white text-xs font-bold disabled:opacity-50">Export to Excel</button>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3">
+              <div className="text-xs font-bold text-[#00A859] dark:text-emerald-400">
+                Export Excel Bulanan ({selectedHygieneVehicle.plateNumber})
+              </div>
+              <input
+                type="month"
+                aria-label="Bulan export Excel bulanan"
+                value={hygieneExcelMonth}
+                onChange={(e) => setHygieneExcelMonth(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+              />
+              <button
+                type="button"
+                onClick={handleExportHygieneExcel}
+                disabled={hygieneExporting !== null}
+                className="px-4 py-2 rounded-xl bg-[#00A859] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                Export to Excel
+              </button>
             </div>
           </div>
           {hygieneExportError && <p className="text-xs font-semibold text-rose-600">{hygieneExportError}</p>}

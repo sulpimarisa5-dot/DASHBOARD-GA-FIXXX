@@ -756,7 +756,7 @@ export function MortuaryModule({
       .filter((r) => {
         const name = (r.details?.patientName || '').toLowerCase();
         const rm = (r.details?.noRm || r.referenceNumber || '').toLowerCase();
-        return name.includes(q) || rm.includes(q) || reg.includes(q);
+        return name.includes(q) || rm.includes(q);
       })
       .slice(0, 10);
   }, [records, pdfSearchQuery]);

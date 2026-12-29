@@ -45,8 +45,48 @@ function solidFill(argb: string): ExcelJS.Fill {
   };
 }
 
+export function normalizeUsageDateIso(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  if (dmyMatch) {
+    const [, d, m, yRaw] = dmyMatch;
+    const y = yRaw.length === 2 ? `20${yRaw}` : yRaw;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function getUsageDateSortKey(raw?: string): number {
+  const iso = normalizeUsageDateIso(raw);
+  if (!iso) return Number.POSITIVE_INFINITY;
+  const numeric = Number(iso.replace(/-/g, ''));
+  return Number.isFinite(numeric) ? numeric : Number.POSITIVE_INFINITY;
+}
+
+export function compareUsageChronological(
+  a: VehicleCardUsageRecord,
+  b: VehicleCardUsageRecord,
+): number {
+  const dateA = getUsageDateSortKey(a.usageDate);
+  const dateB = getUsageDateSortKey(b.usageDate);
+  if (dateA !== dateB) return dateA - dateB;
+  const rawCmp = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
+  if (dateA === Number.POSITIVE_INFINITY && rawCmp !== 0) return rawCmp;
+  const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
+  const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
+  if (msA !== msB) return msA - msB;
+  return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
+}
+
 function parseIsoDateToExcelDate(iso: string): Date | string {
-  const m = (iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const normalized = normalizeUsageDateIso(iso);
+  const m = normalized.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return iso || '-';
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
@@ -234,17 +274,9 @@ export async function exportVehicleCardUsageExcel({
   wb.created = new Date();
   wb.modified = new Date();
 
-  // Sort chronological ascending deterministically for clean report ordering
-  const compareChronological = (a: VehicleCardUsageRecord, b: VehicleCardUsageRecord) => {
-    const d = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
-    if (d !== 0) return d;
-    const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-    const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-    if (msA !== msB) return msA - msB;
-    return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
-  };
-  const sortedRfid = [...rfidRecords].sort(compareChronological);
-  const sortedElec = [...electronicRecords].sort(compareChronological);
+  // Sort strictly chronological ascending (tanggal 1-31) with deterministic tie-breaker
+  const sortedRfid = [...rfidRecords].sort(compareUsageChronological);
+  const sortedElec = [...electronicRecords].sort(compareUsageChronological);
 
   // =========================================================================
   // SHEET 1: "Rekap Pemakaian RFID" (Khusus BBM)

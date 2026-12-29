@@ -54,7 +54,11 @@ import {
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { exportRfidUsagePdf } from '../../../utils/rfidUsagePdf';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
-import { exportVehicleCardUsageExcel } from '../../../utils/vehicleUsageExcel';
+import {
+  compareUsageChronological,
+  exportVehicleCardUsageExcel,
+  normalizeUsageDateIso,
+} from '../../../utils/vehicleUsageExcel';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -1229,9 +1233,9 @@ export function FleetManagementModule({
                     return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso;
                   };
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').trim().slice(0, 10);
-                    if (usageExportFrom && d < usageExportFrom) return false;
-                    if (usageExportTo && d > usageExportTo) return false;
+                    const d = normalizeUsageDateIso(r.usageDate);
+                    if (usageExportFrom && (!d || d < usageExportFrom)) return false;
+                    if (usageExportTo && (!d || d > usageExportTo)) return false;
                     if (
                       cardVehicleFilter !== 'ALL' &&
                       normalizePlate(r.plateNumber) !== normalizePlate(cardVehicleFilter)
@@ -1241,18 +1245,9 @@ export function FleetManagementModule({
                     return true;
                   };
 
-                  // Tarikan Excel berurutan dari pertama input dan seterusnya (deterministik per timestamp).
-                  const chronological = (list: VehicleCardUsageRecord[]) =>
-                    [...list].sort((a, b) => {
-                      const d = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
-                      if (d !== 0) return d;
-                      const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-                      const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-                      if (msA !== msB) return msA - msB;
-                      return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
-                    });
-                  const filteredRfid = chronological(rfidRecords.filter(matchPeriod));
-                  const filteredElec = chronological(electronicRecords.filter(matchPeriod));
+                  // Tarikan Excel berurutan kronologis dari tanggal 1-31 (deterministik per timestamp).
+                  const filteredRfid = [...rfidRecords.filter(matchPeriod)].sort(compareUsageChronological);
+                  const filteredElec = [...electronicRecords.filter(matchPeriod)].sort(compareUsageChronological);
 
                   const periodLabel =
                     usageExportFrom || usageExportTo
@@ -1290,9 +1285,9 @@ export function FleetManagementModule({
                 type="button"
                 onClick={() => {
                   const matchPeriod = (r: VehicleCardUsageRecord) => {
-                    const d = (r.usageDate || '').trim().slice(0, 10);
-                    if (usageExportFrom && d < usageExportFrom) return false;
-                    if (usageExportTo && d > usageExportTo) return false;
+                    const d = normalizeUsageDateIso(r.usageDate);
+                    if (usageExportFrom && (!d || d < usageExportFrom)) return false;
+                    if (usageExportTo && (!d || d > usageExportTo)) return false;
                     if (
                       cardVehicleFilter !== 'ALL' &&
                       normalizePlate(r.plateNumber) !== normalizePlate(cardVehicleFilter)
@@ -1301,22 +1296,13 @@ export function FleetManagementModule({
                     }
                     return true;
                   };
-                  const chronological = (list: VehicleCardUsageRecord[]) =>
-                    [...list].sort((a, b) => {
-                      const d = (a.usageDate || '').trim().localeCompare((b.usageDate || '').trim());
-                      if (d !== 0) return d;
-                      const msA = Number(a.createdAtMs ?? a.updatedAtMs ?? 0);
-                      const msB = Number(b.createdAtMs ?? b.updatedAtMs ?? 0);
-                      if (msA !== msB) return msA - msB;
-                      return (a.recordCode || a.id || '').localeCompare(b.recordCode || b.id || '');
-                    });
                   const fmtDate = (iso: string) => {
-                    const m = (iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    const m = normalizeUsageDateIso(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
                     return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : iso || '-';
                   };
                   if (cardTab === 'Elektronik') {
                     const rows: Array<Record<string, string | number>> = [];
-                    for (const r of chronological(electronicRecords.filter(matchPeriod))) {
+                    for (const r of [...electronicRecords.filter(matchPeriod)].sort(compareUsageChronological)) {
                       const saldoAwalRecord = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
                       const entries = r.tollEntries && r.tollEntries.length > 0
                         ? r.tollEntries
@@ -1350,7 +1336,7 @@ export function FleetManagementModule({
                     );
                   } else {
                     exportRfidUsagePdf(
-                      chronological(rfidRecords.filter(matchPeriod)),
+                      [...rfidRecords.filter(matchPeriod)].sort(compareUsageChronological),
                       usageExportFrom || usageExportTo ? `${usageExportFrom || 'Awal'} - ${usageExportTo || 'Sekarang'}` : 'SEMUA PERIODE',
                     );
                   }

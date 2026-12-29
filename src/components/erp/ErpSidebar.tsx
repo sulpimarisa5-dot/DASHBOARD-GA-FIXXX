@@ -1,7 +1,6 @@
 import {
   Activity,
   BadgeCheck,
-  Biohazard,
   Building2,
   CalendarCheck2,
   Car,
@@ -366,7 +365,14 @@ export function ErpSidebar({
       items.push({
         id: 'div-hygiene-kendaraan',
         label: 'Hygiene',
-        icon: <Biohazard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
+        icon: (
+          <img
+            src="/assets/aistudio/image_f8a9ddd7.png"
+            alt="Hygiene"
+            referrerPolicy="no-referrer"
+            className="w-[22px] h-[22px] rounded-full bg-white p-[1px] object-contain shrink-0 shadow-xs"
+          />
+        ),
         matches: [
           'div-hygiene-kendaraan',
           'div-hygiene-periodik',
