@@ -70,7 +70,7 @@ export function TransportationChecklistMonitorCard({
     };
   });
 
-  const title = 'Operational Checklist Monitoring';
+  const title = variant === 'driver-transport' ? 'Vehicle Hygiene Checklist Monitoring' : 'Operational Checklist Monitoring';
 
   const renderVehicleIcon = (kind: 'mobil' | 'ambulance' | 'motor') => {
     if (kind === 'motor') {
