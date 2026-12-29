@@ -482,7 +482,7 @@ export function HygieneModule({
       <HygieneTabBar activeMenu={menuId} onSelectMenu={onSelectMenu} />
 
       {/* Glass Header for Kebersihan Kendaraan Operasional vs Ocean Blue Banner for other tabs */}
-      {menuId === 'div-hygiene-kendaraan' ? (
+      {menuId === 'div-hygiene-kendaraan' ? null : (
         <div className="glass-raised rounded-3xl border border-white/90 dark:border-sky-400/20 p-5 space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-500">
             <button type="button" onClick={() => setSelectedHygieneVehicle(null)} className="px-3 py-1.5 rounded-full border border-slate-200 bg-white font-bold text-[#0D3B7A]">← Back</button>
