@@ -1882,9 +1882,9 @@ export function VehicleMaintenanceModule({
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       {filteredWashRecords.filter((w) => {
                         const today = getTodayIso();
-                        const hasToday = filteredWashRecords.some((x) => (x.washDate || '').slice(0,10) === today && getWashStatusLabel(x) !== 'Selesai');
+                        const hasTodayOpen = filteredWashRecords.some((x) => (x.washDate || '').slice(0,10) === today && getWashStatusLabel(x) !== 'Selesai');
                         if (getWashStatusLabel(w) === 'Selesai') return false;
-                        return hasToday ? (w.washDate || '').slice(0,10) === today : getWashStatusLabel(w) === 'Terjadwal';
+                        return hasTodayOpen ? (w.washDate || '').slice(0,10) === today : ['Terjadwal','Terlewat'].includes(getWashStatusLabel(w));
                       }).map((w) => {
                         const slot = getCleaningSlotKeyForRecord(w);
                         const status = getWashStatusLabel(w);
