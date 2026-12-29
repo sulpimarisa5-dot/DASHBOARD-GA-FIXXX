@@ -511,6 +511,44 @@ export function HygieneModule({
         </div>
       )}
 
+      {menuId === 'div-hygiene-kendaraan' && (
+        <div className="glass-raised rounded-3xl border border-white/90 dark:border-sky-400/20 p-5 space-y-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-500">
+            <button type="button" onClick={() => { setSelectedHygieneVehicle(null); onSelectMenu('div-hygiene-kendaraan' as ErpMenuId); }} className="px-3 py-1.5 rounded-full border border-slate-200 bg-white font-bold text-[#0D3B7A]">← Back</button>
+            <span>
+              <button type="button" onClick={() => onSelectMenu('div-hygiene-kendaraan' as ErpMenuId)} className="hover:underline">GA Operations</button>
+              {' › '}
+              <button type="button" onClick={() => onSelectMenu('div-hygiene-kendaraan' as ErpMenuId)} className="hover:underline">Hygiene</button>
+              {' › '}
+              <button type="button" onClick={() => { setSelectedHygieneVehicle(null); }} className="text-[#0D3B7A] font-bold hover:underline">Checklist Kebersihan Kendaraan Operasional</button>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-extrabold text-[#0D3B7A] dark:text-white">Checklist Kebersihan Kendaraan Operasional</h1>
+            <div className="inline-flex p-1 rounded-full border border-emerald-300 bg-white">
+              <button type="button" onClick={() => setRequestedHygieneMode('view')} className={`px-4 py-1.5 rounded-full text-xs font-bold ${activeHygieneMode === 'view' ? 'bg-[#0D3B7A] text-white' : 'text-slate-600'}`}>Melihat</button>
+              <button type="button" onClick={() => setRequestedHygieneMode('edit')} className={`px-4 py-1.5 rounded-full text-xs font-bold ${activeHygieneMode === 'edit' ? 'bg-[#00A859] text-white' : 'text-slate-600'}`}>Mengisi</button>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">Terintegrasi langsung dengan Kartu Kebersihan Mobil/Motor/Ambulance & menu Hygiene.</p>
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="inline-flex p-1 rounded-xl bg-white border border-slate-200">
+                <button type="button" onClick={() => setHygienePdfPeriod('daily')} className={`px-4 py-1.5 rounded-lg text-xs font-bold ${hygienePdfPeriod === 'daily' ? 'bg-[#0D3B7A] text-white' : ''}`}>Harian</button>
+                <button type="button" onClick={() => setHygienePdfPeriod('monthly')} className={`px-4 py-1.5 rounded-lg text-xs font-bold ${hygienePdfPeriod === 'monthly' ? 'bg-[#0D3B7A] text-white' : ''}`}>Bulanan</button>
+              </div>
+              <input type="date" value={hygienePdfDate} onChange={(e) => setHygienePdfDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
+              <button type="button" onClick={handleExportHygienePdf} disabled={hygieneExporting !== null} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold disabled:opacity-50">Export to PDF</button>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <input type="month" value={hygieneExcelMonth} onChange={(e) => setHygieneExcelMonth(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
+              <button type="button" onClick={handleExportHygieneExcel} disabled={hygieneExporting !== null} className="px-4 py-2 rounded-xl bg-[#00A859] text-white text-xs font-bold disabled:opacity-50">Export to Excel</button>
+            </div>
+          </div>
+          {hygieneExportError && <p className="text-xs font-semibold text-rose-600">{hygieneExportError}</p>}
+        </div>
+      )}
+
       {/* VIEW 1: Kebersihan Kendaraan Operasional */}
       {menuId === 'div-hygiene-kendaraan' &&
         (selectedHygieneVehicle ? (
