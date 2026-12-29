@@ -310,7 +310,28 @@ export function ParkingRevenueModule({
         {members.length === 0 ? (
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">Belum ada data member karyawan tercatat.</div>
         ) : (
-          <div className="space-y-2">{members.map((m, i) => (<div key={m.id || i} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs">{m.mode ? `${m.mode === 'hilang' ? 'Hilang' : 'Baru'} · ` : ''}{m.nama} · ID {m.idKaryawan || m.nik || '-'} · {m.jenisKendaraan || ''} · {m.nopol || [m.nopolGanjil,m.nopolGenap].filter(Boolean).join(' / ') || m.plat || '-'} · Kartu {m.nomorKartu || '-'}</div>))}</div>
+          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800"><tr>
+                {['Tanggal Permintaan','Jenis Permintaan','ID Karyawan','Nama Karyawan','Jenis Kendaraan (Mobil/Motor)','NOPOL','NOMOR KARTU','DATA RESIGN','STNK','KETERANGAN'].map((h)=><th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>)}
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {members.map((m,i)=>{ let ket='-'; try{ const k=m.kehilangan?JSON.parse(m.kehilangan):[]; if(k.length) ket=k.map((v:string,j:number)=>`Kehilangan ${j+1}: ${v}`).join(', ');}catch{}; const [y,mo,d]=(m.tanggal||'').slice(0,10).split('-'); return (
+                  <tr key={m.id||i}>
+                    <td className="px-4 py-3 whitespace-nowrap">{y&&mo&&d?`${d}/${mo}/${y}`:'-'}</td>
+                    <td className="px-4 py-3">{m.mode==='hilang'?'Hilang':'Baru'}</td>
+                    <td className="px-4 py-3">{m.idKaryawan||m.nik||'-'}</td>
+                    <td className="px-4 py-3">{m.nama||'-'}</td>
+                    <td className="px-4 py-3">{m.jenisKendaraan||'-'}</td>
+                    <td className="px-4 py-3">{m.nopol||[m.nopolGanjil,m.nopolGenap].filter(Boolean).join(' / ')||m.plat||'-'}</td>
+                    <td className="px-4 py-3">{m.nomorKartu||'-'}</td>
+                    <td className="px-4 py-3">{m.dataResign||'-'}</td>
+                    <td className="px-4 py-3">{m.stnk?<a href={m.stnk} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold">Lihat STNK</a>:'-'}</td>
+                    <td className="px-4 py-3">{ket}</td>
+                  </tr>);})}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     );
