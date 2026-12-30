@@ -213,7 +213,6 @@ export type ErpMenuId =
   | 'inspection-weekly'
   | 'inspection-monthly'
   | 'reports'
-  | 'google-drive'
   | 'master-data'
   | 'users'
   | 'settings'

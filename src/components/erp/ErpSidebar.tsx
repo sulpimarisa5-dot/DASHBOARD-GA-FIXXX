@@ -12,7 +12,6 @@ import {
   ExternalLink,
   FileCheck2,
   FileText,
-  HardDrive,
   HeartHandshake,
   IdCard,
   LayoutGrid,
@@ -364,13 +363,6 @@ export function ErpSidebar({
         matches: ['reports'],
       });
     }
-
-    items.push({
-      id: 'google-drive',
-      label: 'Google Drive',
-      icon: <HardDrive className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
-      matches: ['google-drive'],
-    });
 
     if (roleCode === 'SUPER_ADMIN' || canView('users')) {
       items.push({

@@ -21,7 +21,6 @@ const DashboardModule = lazy(() => import('./components/erp/modules/DashboardMod
 const DatabaseWorksheetModule = lazy(() => import('./components/erp/modules/DatabaseWorksheetModule').then(m => ({ default: m.DatabaseWorksheetModule })));
 const DivisionOperationsModule = lazy(() => import('./components/erp/modules/DivisionOperationsModule').then(m => ({ default: m.DivisionOperationsModule })));
 const FleetManagementModule = lazy(() => import('./components/erp/modules/FleetManagementModule').then(m => ({ default: m.FleetManagementModule })));
-const GoogleDriveModule = lazy(() => import('./components/erp/modules/GoogleDriveModule').then(m => ({ default: m.GoogleDriveModule })));
 const BenefitPasienModule = lazy(() => import('./components/erp/modules/BenefitPasienModule').then(m => ({ default: m.BenefitPasienModule })));
 const HygieneModule = lazy(() => import('./components/erp/modules/HygieneModule').then(m => ({ default: m.HygieneModule })));
 const LinenModule = lazy(() => import('./components/erp/modules/LinenModule').then(m => ({ default: m.LinenModule })));
@@ -148,12 +147,11 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'benefit-pasien-parkir-rwi': 'Benefit Pasien · Parkir · Form Pasien RWI',
   'benefit-pasien-parkir-pulang': 'Benefit Pasien · Parkir · Form Pasien Pulang',
   reports: 'Report Center',
-  'google-drive': 'Google Drive',
   settings: 'Settings · Pengaturan & Audit Log',
   users: 'Settings · User Management',
   'master-data': 'Settings · Master Data',
   'dashboard-access': 'Settings · Hak Akses Dashboard',
-  'database-worksheet': 'Settings · Database Terhubung',
+  'database-worksheet': 'Settings · Database',
 };
 
 function resolveQrVehicleFromLocation(): SelectedChecklistVehicle | null {
@@ -1129,8 +1127,6 @@ export default function App() {
         ) : (
           <AccessDenied />
         );
-      case 'google-drive':
-        return <GoogleDriveModule />;
       case 'benefit-pasien':
       case 'benefit-pasien-parkir-rwi':
       case 'benefit-pasien-parkir-pulang':
@@ -1417,7 +1413,7 @@ export default function App() {
               { id: 'users', label: 'User Management', visible: checkAccess('users'), activeFor: ['users'] },
               {
                 id: 'database-worksheet',
-                label: 'Database Terhubung',
+                label: 'Database',
                 visible: user.roleCode === 'SUPER_ADMIN',
                 activeFor: ['database-worksheet'],
               },

@@ -51,7 +51,6 @@ export function ErpTopBar({
     activeMenu === 'fleet-findings' ||
     activeMenu === 'vehicle-maintenance' ||
     activeMenu === 'div-driver-ambulance';
-  const isGoogleDriveMenu = activeMenu === 'google-drive';
   const headerTitle = isMortuaryMenu
     ? 'Pengelolaan Jenazah (Mortuary)'
     : isDashboardHome
@@ -61,8 +60,6 @@ export function ErpTopBar({
     ? 'Digital Logbook & Mortuary Records Management'
     : isDriverTransportMenu
       ? 'Reliable Mobility, Safe Journey, Exceptional Service'
-      : isGoogleDriveMenu
-        ? 'Penyimpanan & Manajemen Dokumen Cloud Google Drive'
         : 'Pusat Monitoring Operasional General Affairs';
 
   return (

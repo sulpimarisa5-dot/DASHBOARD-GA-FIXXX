@@ -18,10 +18,22 @@ import type {
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
 import {
+  isValidAppsScriptUrl,
+  loadGoogleSheetsConfig,
+  loadGoogleSheetsLogs,
+  type GoogleSheetsSyncConfig,
+  type GoogleSheetsSyncLogEntry,
+} from '../../../utils/googleSheetsSync';
+import {
   exportMultiSheetExcel,
   exportRowsToCsv,
   exportRowsToExcel,
 } from '../../../utils/exportUtils';
+
+const DATABASE_GA_FOLDER_URL =
+  'https://drive.google.com/drive/u/2/folders/1Q76nA9rP3XJu3TXAcYcqWvGrRuJ1pRBI';
+const DATABASE_GA_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1xCIk023jQXbAgtbq_aqiRXNICtFGXNKL61ubzB1LByM/edit';
 
 interface DatabaseWorksheetModuleProps {
   token: string;
@@ -69,6 +81,27 @@ export function DatabaseWorksheetModule({
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [syncConfig, setSyncConfig] = useState<GoogleSheetsSyncConfig>(() =>
+    loadGoogleSheetsConfig(),
+  );
+  const [syncLogs, setSyncLogs] = useState<GoogleSheetsSyncLogEntry[]>(() =>
+    loadGoogleSheetsLogs(),
+  );
+
+  const refreshSyncStatus = useCallback(() => {
+    setSyncConfig(loadGoogleSheetsConfig());
+    setSyncLogs(loadGoogleSheetsLogs());
+  }, []);
+
+  useEffect(() => {
+    refreshSyncStatus();
+    window.addEventListener('focus', refreshSyncStatus);
+    window.addEventListener('storage', refreshSyncStatus);
+    return () => {
+      window.removeEventListener('focus', refreshSyncStatus);
+      window.removeEventListener('storage', refreshSyncStatus);
+    };
+  }, [refreshSyncStatus]);
 
   // External Excel / Google Sheets / SharePoint Worksheet URL
   const [worksheetName, setWorksheetName] = useState('');
@@ -232,7 +265,7 @@ export function DatabaseWorksheetModule({
       <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-red-200 dark:border-red-900/50 p-8 text-center space-y-2">
         <div className="text-base font-bold text-red-600">Akses Khusus Super Admin</div>
         <p className="text-xs text-slate-500">
-          Modul Database Terhubung hanya dapat diakses oleh akun Super Admin.
+          Menu Database hanya dapat diakses oleh akun Super Admin.
         </p>
       </div>
     );
@@ -247,10 +280,10 @@ export function DatabaseWorksheetModule({
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-            Database Terhubung &amp; Export Spreadsheet
+            Database GA
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Inspeksi seluruh tabel database operasional, ekspor ke Microsoft Excel (.xls / .csv), dan kelola tautan spreadsheet terhubung.
+            Folder DATABASE GA, spreadsheet DB_DASHBOARD_GA_MHKN, status sinkronisasi, dan inspeksi tabel database operasional.
           </p>
         </div>
 
@@ -268,6 +301,7 @@ export function DatabaseWorksheetModule({
           <button
             type="button"
             onClick={() => {
+              refreshSyncStatus();
               loadOverview();
               loadTable(selectedTable);
             }}
@@ -299,6 +333,91 @@ export function DatabaseWorksheetModule({
           <span>{notice}</span>
         </div>
       )}
+
+
+      {/* Database GA links + Google Sheets sync status (Admin) */}
+      <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-emerald-600" />
+            <span className="text-xs font-bold text-slate-900 dark:text-white">
+              DATABASE GA &amp; Sinkronisasi Sheets
+            </span>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+              syncConfig.autoSync && isValidAppsScriptUrl(syncConfig.scriptUrl)
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            Auto-Sync {syncConfig.autoSync ? 'Aktif' : 'Nonaktif'}
+            {isValidAppsScriptUrl(syncConfig.scriptUrl) ? '' : ' · URL belum diatur'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <a
+            href={DATABASE_GA_FOLDER_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-sky-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Buka Folder DATABASE GA
+          </a>
+          <a
+            href={DATABASE_GA_SPREADSHEET_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Buka DB_DASHBOARD_GA_MHKN
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {[
+            { label: 'Tes', log: syncLogs.find((entry) => entry.actionTitle.toLowerCase().includes('tes')) },
+            { label: 'Push', log: syncLogs.find((entry) => entry.actionTitle.toLowerCase().includes('push')) },
+            {
+              label: 'Pull',
+              log: syncLogs.find((entry) =>
+                /pull|tarik/.test(entry.actionTitle.toLowerCase()),
+              ),
+            },
+          ].map(({ label, log }) => (
+            <div
+              key={label}
+              className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">{label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    !log
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      : log.status === 'OK'
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {!log ? 'Belum ada log' : log.status}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 break-words">
+                {log ? `${log.summary} · ${log.timestampLabel}` : 'Jalankan dari Sinkronisasi Google Sheets.'}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          Terakhir sinkron: {syncConfig.lastSyncTimeLabel || 'belum tercatat'}
+          {syncConfig.lastMessage ? ` · ${syncConfig.lastMessage}` : ''}
+        </p>
+      </div>
 
       {/* Database Connection Info + External Excel/Sheets Link */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
