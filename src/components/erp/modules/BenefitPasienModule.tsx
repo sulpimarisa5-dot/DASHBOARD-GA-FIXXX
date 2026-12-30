@@ -169,6 +169,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (isRwi && saved.some((r)=>r.section==='rwi' && r.noPendaftaran===noPendaftaran.trim() && r.noRm===noRm.trim())) return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
     if (!isRwi && !foundRecord) {
       return setError('Data pasien RWI tidak ditemukan.');
     }
@@ -265,7 +266,9 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const usedParkingCards = new Set(saved.filter((r)=>r.section==='rwi').flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean)));
   const parkingCardOptions = (vehicleType: string) => [...new Set(activeParkingCards.filter((c:any)=>!vehicleType || String(c.departmentName||c.notes||'').toLowerCase().includes(vehicleType.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim()).filter(Boolean))].sort();
   const sectionRecords = saved.filter((r) => r.section === section);
-  const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Aksi'];
+  const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Status', 'Aksi'];
+  const pulangRecords = (()=>{ const pulang=saved.filter((r)=>r.section==='pulang'); const keys=new Set(pulang.map((r)=>`${r.noPendaftaran}|${r.noRm}`)); const berjalan=saved.filter((r)=>r.section==='rwi' && !keys.has(`${r.noPendaftaran}|${r.noRm}`)); return [...berjalan, ...pulang]; })();
+  const displayRecords = isRwi ? sectionRecords : pulangRecords;
 
   return (
     <div className="space-y-4">
@@ -592,7 +595,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             const a = new Date(`${realTimeDate}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`);
             const totalHari = String(Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000)) + 1);
             const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
-            const next = [record, ...saved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
+            if (saved.some((r)=>r.section==='pulang' && r.noPendaftaran===noPendaftaran && r.noRm===noRm)) { setError('Data pasien pulang sudah ada, tidak bisa double input.'); return; } const next = [record, ...saved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
           }}>
             <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><MayapadaDatePicker required min={realTimeDate} value={tglKembali} onChange={(val) => setTglKembali(val < realTimeDate ? realTimeDate : val)} className={inputCls} /></div>
             <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={Math.max(0, Math.round((new Date(`${tglKembali}T00:00:00`).getTime() - new Date(`${realTimeDate}T00:00:00`).getTime()) / 86400000)) + 1} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>
@@ -620,7 +623,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             <button
               type="button"
               onClick={() => {
-                const rows = sectionRecords.filter(
+                const rows = displayRecords.filter(
                   (r) => (r.tanggal || '') >= exportFrom && (r.tanggal || '') <= exportTo,
                 );
                 exportRowsToExcel(
@@ -628,7 +631,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   isRwi
                     ? 'Riwayat Formulir Benefit Pasien Rawat Inap'
                     : 'Riwayat Formulir Pasien Pulang',
-                  [...HISTORY_COLUMNS],
+                  isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Status'],
                   rows.map((r) => ({
                     'Nomor Pendaftaran': r.noPendaftaran || '',
                     'Nama Pasien': r.nama || '',
@@ -643,7 +646,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     'No. Kamar': r.noRuangan || r.noKamar || '',
                     Keterangan: r.keterangan || '',
                     'Nama Petugas Regist': r.petugas || '',
-                      'Nama Petugas Kasir': r.namaPetugasKasir || '',
+                      'Nama Petugas Kasir': r.namaPetugasKasir || '', Status: saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) ? 'Masih Berjalan' : 'Selesai',
                   })),
                   { periodLabel: `${exportFrom} - ${exportTo}` },
                 );
@@ -666,7 +669,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
               </tr>
             </thead>
             <tbody>
-              {sectionRecords.length === 0 ? (
+              {displayRecords.length === 0 ? (
                 <tr className="border-t border-slate-200 dark:border-slate-700">
                   <td
                     colSpan={historyColumns.length}
@@ -676,7 +679,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   </td>
                 </tr>
               ) : (
-                sectionRecords.map((r, i) => (
+                displayRecords.map((r, i) => (
                   <tr
                     key={r.id || `${r.noPendaftaran || ''}-${r.noRm || ''}-${i}`}
                     className="border-t border-slate-200 dark:border-slate-700"
@@ -702,6 +705,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <td className="px-3 py-2">{r.keterangan || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
+                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) ? 'Masih Berjalan' : 'Selesai'}</td>)}
                     {!isRwi && (<td className="px-3 py-2 whitespace-nowrap"><button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||''); setNomorKartu2(r.nomorKartu2||''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button></td>)}
                   </tr>
                 ))
