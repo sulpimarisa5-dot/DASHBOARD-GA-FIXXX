@@ -1075,6 +1075,67 @@ export function loadLocalErpDb(): LocalErpDatabase {
     merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> Number(w.createdAtMs||w.updatedAtMs||0) > 1798534025290);
     if (!merged.version || merged.version < 8) { merged.version = 8; merged.updatedAt = new Date().toISOString(); persistLocalDb(merged); }
 
+    // Kosongkan semua isian data dashboard (30 Des 2026)
+    if (!merged.version || merged.version < 9) {
+      merged.divisionOps = [];
+      merged.slas = [];
+      merged.inspections = [];
+      merged.facilityTours = [];
+      merged.operationalChecklists = [];
+      merged.workPrograms = [];
+      merged.risks = [];
+      merged.meetingBookings = [];
+      merged.vehicleUsage = [];
+      merged.vehicleMaintenance = [];
+      merged.vehicleTax = [];
+      merged.vehicleWash = [];
+      merged.vehicleCardUsage = [];
+      merged.driverSims = [];
+      merged.securityCctvOpenings = [];
+      merged.securityCctvCompliance = [];
+      merged.securitySlaEvaluations = [];
+      merged.linenStockCards = [];
+      merged.linenCleanroomChecklists = [];
+      merged.linenVendorChecklists = [];
+      merged.linenFindings = [];
+      merged.linenSlaEvaluations = [];
+      merged.fleetOperationalLogs = [];
+      merged.vehicleHygieneLogs = [];
+      merged.mortuary = [];
+      merged.mortuaryApdChecklists = [];
+      merged.assets = [];
+      merged.assetTransfers = [];
+      merged.assetMaintenance = [];
+      merged.parkingCards = [];
+      merged.accessCards = [];
+      merged.cardHistory = [];
+      merged.parkingTransactions = [];
+      merged.audits = [];
+      merged.licenses = [];
+      merged.budgets = [];
+      merged.hygieneMonthlyLogs = [];
+      merged.hygieneLogistics = [];
+      merged.hygieneItems = [];
+      merged.hygieneRefillLogs = [];
+      merged.reportHistory = [];
+      merged.activityLogs = [];
+      merged.googleRequests = [];
+      merged.benefitParkirForms = [];
+      merged.manpowerSchedules = [];
+      merged.manpowerCerts = [];
+      merged.parkingMembers = [];
+      merged.parkingCardSignatures = [];
+      merged.assetAudits = [];
+      merged.accessCardAudits = [];
+      merged.parkingCardAudits = [];
+      merged.attachments = {};
+      merged.vehicles = defaults.vehicles;
+      merged.version = 9;
+      merged.updatedAt = new Date().toISOString();
+      persistLocalDb(merged);
+      try { for (let i=window.localStorage.length-1;i>=0;i--) { const k=window.localStorage.key(i); if(k && k.startsWith('mhkn_') && !k.includes('standalone_db') && !k.includes('session') && !k.includes('device_id')) window.localStorage.removeItem(k); } } catch {}
+    }
+
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
@@ -1241,7 +1302,7 @@ export function resolvePinProfile(pin: string, officerName?: string): {
       createdAt: nowIso,
     };
     const permissions = buildScopedPermissions(['linen', 'division-ops', 'sla', 'inspections']);
-    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'linen' };
+    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'div-linen-stock' };
   }
 
   if (cleanPin === '3333') {
@@ -1690,7 +1751,7 @@ export function buildDashboardSummaryFromLocalDb(
   if (typeof window !== 'undefined') {
     const divTargets: Array<{ key: 'security' | 'linen' | 'cleaning'; label: string; menu: ErpMenuId }> = [
       { key: 'security', label: 'Security', menu: 'div-security-patrol' },
-      { key: 'linen', label: 'Linen & Laundry', menu: 'linen' },
+      { key: 'linen', label: 'Linen & Laundry', menu: 'div-linen-stock' },
       { key: 'cleaning', label: 'Cleaning Service', menu: 'div-cleaning-sweeping' },
     ];
     for (const div of divTargets) {
@@ -2039,44 +2100,16 @@ export function buildDashboardSummaryFromLocalDb(
   for (const w of pendingWashSchedules) {
     const rawType = (w.washType || '').trim();
     const isWeekly = /minggu|weekly|^m[1-4]$/i.test(rawType);
-    const isOverdue = w.daysRemaining < 0;
-    const overdueDays = Math.abs(w.daysRemaining);
-
-    // Setiap jadwal pembersihan kendaraan yang terlewat dan belum Selesai:
-    // 1. Selalu tampil di notifikasi Dashboard (Rapor Kendaraan & Operasional Kendaraan) sampai berstatus Selesai.
-    // 2. Selalu masuk ke database Temuan / SLA "Weekly".
-    if (isOverdue) {
-      operasionalKendaraanNotifications.push({
-        id: `ok-wash-overdue-${w.id}`,
-        category: 'Pencucian',
-        title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-        subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian ${rawType} · Terlewat ${overdueDays} hari${overdueDays === 1 ? ' (Masih bisa diisi)' : ' (Auto-Lock > 1 hari)'}`,
-        badgeText: overdueDays === 1 ? 'Terlewat 1 hr' : `Terlewat ${overdueDays} hr`,
-        severity: 'critical',
-        dueDate: w.dueDate,
-        daysRemaining: w.daysRemaining,
-        plateNumber: w.plateNumber,
-        targetMenu: 'vehicle-maintenance',
-      });
-      weeklyFindings.push({
-        id: `find-w-wash-${w.id}`,
-        period: 'weekly',
-        category: 'Pencucian Kendaraan',
-        date: w.dueDate,
-        plateNumber: w.plateNumber,
-        vehicleLabel: w.vehicleName || w.plateNumber,
-        detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${overdueDays} hari).`,
-        targetMenu: 'vehicle-maintenance',
-      });
-    }
-
     if (isWeekly) {
-      if (!isOverdue && isWashNightWindow && w.daysRemaining === 0) {
+      const inWeeklyWindow =
+        isWashNightWindow &&
+        (w.daysRemaining === 0 || (currentHour < 6 && w.daysRemaining === -1));
+      if (inWeeklyWindow) {
         operasionalKendaraanNotifications.push({
           id: `ok-wash-w-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
-          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian ${/^m([1-4])$/i.test(rawType) ? `Minggu ${rawType.slice(1)}` : 'Mingguan'} · 21.00 · Hari ini`,
+          subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian ${/^m([1-3])$/i.test(rawType) ? `Minggu ${rawType.slice(1)}` : 'Mingguan'} · 21.00 · Hari ini`,
           badgeText: 'Malam Ini',
           severity: 'critical',
           dueDate: w.dueDate,
@@ -2085,9 +2118,22 @@ export function buildDashboardSummaryFromLocalDb(
           targetMenu: 'vehicle-maintenance',
         });
       }
+      // Jika tidak dilaksanakan & sudah lewat hari -> masuk Temuan Weekly
+      if (w.daysRemaining < 0 && !(currentHour < 6 && w.daysRemaining === -1)) {
+        weeklyFindings.push({
+          id: `find-w-wash-${w.id}`,
+          period: 'weekly',
+          category: 'Pencucian Kendaraan',
+          date: w.dueDate,
+          plateNumber: w.plateNumber,
+          vehicleLabel: w.vehicleName || w.plateNumber,
+          detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${Math.abs(w.daysRemaining)} hari).`,
+          targetMenu: 'vehicle-maintenance',
+        });
+      }
     } else {
-      // Temuan monthly (Rutin 1x Perbulan) tetap masuk kolom Periodik bila terlewat.
-      if (isOverdue) {
+      // Temuan monthly (Rutin 1x Perbulan) masuk kolom Periodik.
+      if (w.daysRemaining < 0) {
         periodikFindings.push({
           id: `find-p-wash-${w.id}`,
           period: 'periodik',
@@ -2095,17 +2141,23 @@ export function buildDashboardSummaryFromLocalDb(
           date: w.dueDate,
           plateNumber: w.plateNumber,
           vehicleLabel: w.vehicleName || w.plateNumber,
-          detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${overdueDays} hari).`,
+          detail: `Jadwal pencucian ${w.washType} belum dilaksanakan (terlewat ${Math.abs(w.daysRemaining)} hari).`,
           targetMenu: 'vehicle-maintenance',
         });
-      } else if (w.daysRemaining <= 1) {
-        // Rutin/Bulanan: tampil mulai H-1 sebelum tanggal pelaksanaan.
+      }
+      if (w.daysRemaining <= 1) {
+        // Rutin/Bulanan: tampil mulai H-1 (1 hari sebelum tanggal pelaksanaan), tetap tampil bila terlewat.
         operasionalKendaraanNotifications.push({
           id: `ok-wash-m-${w.id}`,
           category: 'Pencucian',
           title: `Cuci ${w.vehicleName || w.plateNumber} (${w.plateNumber})`,
           subtitle: `${formatDdMmYyLocal(w.dueDate)} · Pencucian Rutinitas · ${formatDayCountText(w.daysRemaining)}`,
-          badgeText: w.daysRemaining === 0 ? 'Hari Ini' : `H-${w.daysRemaining}`,
+          badgeText:
+            w.daysRemaining < 0
+              ? 'Terlewat'
+              : w.daysRemaining === 0
+                ? 'Hari Ini'
+                : `H-${w.daysRemaining}`,
           severity: w.daysRemaining <= 0 ? 'critical' : 'info',
           dueDate: w.dueDate,
           daysRemaining: w.daysRemaining,
@@ -2573,97 +2625,6 @@ export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[]): voi
   const db = loadLocalErpDb();
   (db as unknown as Record<string, unknown>)[key] = items;
   saveLocalErpDb(db, key);
-}
-
-/**
- * Sinkronisasi idempoten antara jadwal pembersihan kendaraan yang terlewat
- * dan database Temuan / SLA berkategori "Weekly" (`db.slas`).
- * - Saat terlewat & belum selesai: status SLA = "Terlewat".
- * - Saat realisasi selesai: status SLA otomatis menjadi "Tercapai".
- */
-export function syncOverdueWashWeeklySlaToDb(source = 'wash-weekly-sla'): boolean {
-  const db = loadLocalErpDb();
-  const washList = db.vehicleWash ?? [];
-  const now = new Date();
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const slas = Array.isArray(db.slas) ? [...db.slas] : [];
-  let changed = false;
-
-  const washById = new Map<string, VehicleWashScheduleRecord>();
-  for (const w of washList) {
-    if (w?.id) washById.set(w.id, w);
-  }
-
-  for (const w of washList) {
-    if (!w?.id || !w.washDate) continue;
-    const slaId = `sla-wash-${w.id}`;
-    const idx = slas.findIndex((s) => s.id === slaId);
-    const isCompleted = w.status === 'Selesai' || Boolean(w.realization);
-    const days = diffDaysFromDate(w.washDate);
-    const cleanPlate = (w.plateNumber || w.vehicleCode || w.id)
-      .replace(/[^A-Z0-9]/gi, '')
-      .slice(-6)
-      .toUpperCase();
-
-    if (!isCompleted && days < 0) {
-      const overdueDays = Math.abs(days);
-      const nextNotes = `Pencucian kendaraan ${w.vehicleName || w.plateNumber} (${w.plateNumber}) jadwal ${w.washType} terlewat ${overdueDays} hari${overdueDays === 1 ? ' (masih bisa diisi)' : ''}.`;
-      if (idx < 0) {
-        slas.unshift({
-          id: slaId,
-          slaCode: `WSH-WK-${cleanPlate}-${(w.washDate || '').slice(5, 10).replace('-', '')}`,
-          category: 'Weekly',
-          departmentId: 'dept-driver',
-          departmentName: 'Driver & Transport',
-          requestDate: (w.washDate || todayIso).slice(0, 10),
-          targetDate: (w.washDate || todayIso).slice(0, 10),
-          actualDate: null,
-          responsiblePerson: w.pic || 'Driver & Transport',
-          status: 'Terlewat',
-          notes: nextNotes,
-        });
-        changed = true;
-      } else {
-        const cur = slas[idx];
-        if (cur.status !== 'Terlewat' || cur.notes !== nextNotes || cur.category !== 'Weekly') {
-          slas[idx] = {
-            ...cur,
-            category: 'Weekly',
-            status: 'Terlewat',
-            actualDate: null,
-            notes: nextNotes,
-          };
-          changed = true;
-        }
-      }
-    } else if (isCompleted && idx >= 0 && slas[idx].status !== 'Tercapai') {
-      const actualDate = (w.realization?.updatedAt || todayIso).slice(0, 10);
-      slas[idx] = {
-        ...slas[idx],
-        status: 'Tercapai',
-        actualDate,
-        responsiblePerson: w.realization?.driverName || w.pic || slas[idx].responsiblePerson,
-        notes: `Realisasi pencucian ${w.vehicleName || w.plateNumber} (${w.plateNumber}) jadwal ${w.washType} telah selesai pada ${actualDate}.`,
-      };
-      changed = true;
-    }
-  }
-
-  // Remove orphaned SLA entries if a wash schedule was deleted
-  const filteredSlas = slas.filter((s) => {
-    if (!s.id.startsWith('sla-wash-')) return true;
-    const washId = s.id.slice('sla-wash-'.length);
-    return washById.has(washId);
-  });
-  if (filteredSlas.length !== slas.length) {
-    changed = true;
-  }
-
-  if (changed) {
-    db.slas = filteredSlas;
-    saveLocalErpDb(db, source);
-  }
-  return changed;
 }
 
 if (typeof window !== 'undefined') {

@@ -26,8 +26,7 @@ import type { LocalErpDatabase } from './localErpStore';
 // ============================================================================
 
 const DEVICE_ID_STORAGE_KEY = 'mhkn_ga_device_id_v1';
-const OFFLINE_QUEUE_STORAGE_KEY = 'ga_pending_queue_v1';
-const LEGACY_OFFLINE_QUEUE_STORAGE_KEY = 'mhkn_ga_offline_sync_queue_v1';
+const OFFLINE_QUEUE_STORAGE_KEY = 'mhkn_ga_offline_sync_queue_v1';
 const BROADCAST_CHANNEL_NAME = 'mhkn_ga_realtime_sync_v1';
 export const KV_UPDATED_EVENT = 'mhkn-ga-kv-updated';
 export const REMOTE_SYNC_EVENT = 'mhkn-ga-remote-sync';
@@ -123,7 +122,6 @@ export const RECORD_SLICE_KEYS = [
   'manpowerSchedules',
   'manpowerCerts',
   'parkingMembers',
-  'parkingCardSignatures',
 ] as const;
 
 export type ValueSliceKey = (typeof VALUE_SLICE_KEYS)[number];
@@ -381,46 +379,18 @@ async function hydrateLargeBlobs(value: unknown): Promise<unknown> {
 function loadOfflineQueue(): void {
   if (typeof window === 'undefined') return;
   try {
-    const parseKey = (storageKey: string) => {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return;
-      for (const item of parsed as QueuedSyncOp[]) {
-        if (item && typeof item.opKey === 'string' && item.docId && item.payload) {
-          const existing = pendingOfflineQueue.get(item.opKey);
-          if (!existing || item.updatedAtMs >= existing.updatedAtMs) {
-            pendingOfflineQueue.set(item.opKey, item);
-          }
-        }
+    const raw = window.localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed as QueuedSyncOp[]) {
+      if (item && typeof item.opKey === 'string' && item.docId && item.payload) {
+        pendingOfflineQueue.set(item.opKey, item);
       }
-    };
-    // Migrate any leftover pending writes from legacy queue key first
-    parseKey(LEGACY_OFFLINE_QUEUE_STORAGE_KEY);
-    parseKey(OFFLINE_QUEUE_STORAGE_KEY);
-    if (pendingOfflineQueue.size > 0) {
-      persistOfflineQueue();
     }
-    window.localStorage.removeItem(LEGACY_OFFLINE_QUEUE_STORAGE_KEY);
   } catch {
     // ignore corrupt queue cache
   }
-}
-
-export function getPendingQueueItems(): Array<{
-  opKey: string;
-  kind: QueuedOpKind;
-  docId: string;
-  updatedAtMs: number;
-  attempts: number;
-}> {
-  return Array.from(pendingOfflineQueue.values()).map(({ opKey, kind, docId, updatedAtMs, attempts }) => ({
-    opKey,
-    kind,
-    docId,
-    updatedAtMs,
-    attempts,
-  }));
 }
 
 function persistOfflineQueue(): void {
@@ -746,30 +716,26 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
       });
     }
 
-    // Deletions -> tombstone docs only for explicit user mutations (never empty seed/migration boots)
-    const allowTombstones =
-      source !== 'seed' && source !== 'migration' && source !== 'init' && source !== 'local-init';
-    if (allowTombstones) {
-      for (const oldId of prevMap.keys()) {
-        if (nextMap.has(oldId)) continue;
-        changedKeys.push(`${sliceKey}:del:${oldId}`);
-        const docId = makeRecordDocId(sliceKey, oldId);
-        ops.push({
-          opKey: `${RECORDS_COLLECTION}::${docId}`,
-          kind: 'record',
-          docId,
+    // Deletions -> tombstone docs so other devices drop them immediately
+    for (const oldId of prevMap.keys()) {
+      if (nextMap.has(oldId)) continue;
+      changedKeys.push(`${sliceKey}:del:${oldId}`);
+      const docId = makeRecordDocId(sliceKey, oldId);
+      ops.push({
+        opKey: `${RECORDS_COLLECTION}::${docId}`,
+        kind: 'record',
+        docId,
+        updatedAtMs: nowMs,
+        attempts: 0,
+        payload: {
+          sliceKey,
+          recordId: oldId.slice(0, 128),
+          deleted: true,
           updatedAtMs: nowMs,
-          attempts: 0,
-          payload: {
-            sliceKey,
-            recordId: oldId.slice(0, 128),
-            deleted: true,
-            updatedAtMs: nowMs,
-            deviceId: DEVICE_ID,
-            source: source.slice(0, 128),
-          },
-        });
-      }
+          deviceId: DEVICE_ID,
+          source: source.slice(0, 128),
+        },
+      });
     }
 
     lastRecordHashes.set(sliceKey, nextMap);
@@ -965,6 +931,7 @@ async function handleIncomingRecordBatch(
             changed = true;
           }
         } else if (op.data) {
+        if (Number((op.data as any).createdAtMs||(op.data as any).updatedAtMs||op.incomingMs||0) <= 1798605949781) continue;
           atts[op.recordId] = op.data as unknown as LocalErpDatabase['attachments'][string];
           lastAttachmentHashes.set(op.recordId, hashString(stableStringify(op.data)));
           changed = true;
