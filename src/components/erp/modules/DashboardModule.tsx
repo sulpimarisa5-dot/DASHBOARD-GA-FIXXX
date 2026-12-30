@@ -31,7 +31,11 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { loadLocalCollection } from '../../../utils/localErpStore';
+import {
+  DATA_MUTATED_EVENT,
+  loadLocalCollection,
+  loadLocalErpDb,
+} from '../../../utils/localErpStore';
 import type {
   ChecklistDetailItem,
   DashboardAccessRules,
@@ -56,7 +60,11 @@ import {
   GA_DIVISION_CATALOG,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../../utils/realtimeSync';
+import {
+  KV_UPDATED_EVENT,
+  REMOTE_SYNC_EVENT,
+  syncKvValueToCloud,
+} from '../../../utils/realtimeSync';
 import {
   canAccessDashboardSubMenu,
   canMutateDashboardSubMenu,
@@ -271,6 +279,8 @@ export function DashboardModule({
     });
   };
 
+  const [, setMutasiAlertTick] = useState(0);
+
   useEffect(() => {
     const onKvUpdated = (e: Event) => {
       const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
@@ -285,8 +295,15 @@ export function DashboardModule({
         // ignore
       }
     };
+    const onMutasiSync = () => setMutasiAlertTick((n) => n + 1);
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener(DATA_MUTATED_EVENT, onMutasiSync);
+    window.addEventListener(REMOTE_SYNC_EVENT, onMutasiSync);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener(DATA_MUTATED_EVENT, onMutasiSync);
+      window.removeEventListener(REMOTE_SYNC_EVENT, onMutasiSync);
+    };
   }, []);
 
   useEffect(() => {
@@ -1068,6 +1085,9 @@ export function DashboardModule({
   const monthlyChecklists = sortedChecklists.filter((c) => c.cadence === 'Bulanan');
 
   const serviceAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'Servis');
+  const overdueWashAlerts = operationalChecklistMonitor.fleetAlerts.filter(
+    (a) => a.kind === 'Pencucian' && a.daysRemaining < 0,
+  );
   const kirAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'KIR');
   const taxAlerts = operationalChecklistMonitor.fleetAlerts.filter((a) => a.kind === 'Pajak' || a.kind === 'GPS');
 
@@ -1135,18 +1155,21 @@ export function DashboardModule({
       id: 'dashboard-operational-checklist',
       title: 'Operational Checklist Monitoring',
       metric: `${operationalChecklistMonitor.items.length} Checklist`,
-      subtitle: `${serviceAlerts.length} Servis · ${kirAlerts.length} Uji KIR · ${taxAlerts.length} Pajak Kendaraan`,
+      subtitle: `${serviceAlerts.length} Servis · ${overdueWashAlerts.length} Cuci Terlewat · ${kirAlerts.length} Uji KIR · ${taxAlerts.length} Pajak`,
       highlight:
-        serviceAlerts.length + kirAlerts.length + taxAlerts.length > 0
-          ? `${serviceAlerts.length + kirAlerts.length + taxAlerts.length} pengingat armada perlu pantauan`
-          : 'Semua jadwal servis, KIR & pajak aman',
+        serviceAlerts.length + overdueWashAlerts.length + kirAlerts.length + taxAlerts.length > 0
+          ? `${serviceAlerts.length + overdueWashAlerts.length + kirAlerts.length + taxAlerts.length} pengingat armada perlu pantauan`
+          : 'Semua jadwal servis, cuci, KIR & pajak aman',
       actionLabel: 'Pantau Checklist & Armada',
       icon: Wrench,
       accent:
-        serviceAlerts.length + kirAlerts.length + taxAlerts.length > 0
-          ? 'bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300'
-          : 'bg-[#00A859]/15 text-[#00A859] dark:bg-emerald-500/20 dark:text-emerald-300',
+        overdueWashAlerts.length > 0
+          ? 'bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300'
+          : serviceAlerts.length + kirAlerts.length + taxAlerts.length > 0
+            ? 'bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300'
+            : 'bg-[#00A859]/15 text-[#00A859] dark:bg-emerald-500/20 dark:text-emerald-300',
       warn: serviceAlerts.length + kirAlerts.length + taxAlerts.length > 0,
+      danger: overdueWashAlerts.length > 0,
     },
     {
       id: 'dashboard-work-program',
@@ -1879,11 +1902,50 @@ export function DashboardModule({
                     </div>
                   </div>
                 )}
+                {overdueWashAlerts.length > 0 && (
+                  <div className="rounded-[12px] glass-sunken p-3 border border-rose-300/80 dark:border-rose-700/60 bg-rose-50/75 dark:bg-rose-950/25 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300">
+                        <Droplets className="w-3.5 h-3.5 shrink-0" />
+                        <span>Notifikasi Pembersihan Kendaraan Terlewat (Masuk Temuan/SLA Weekly)</span>
+                      </div>
+                      <span className="text-[11px] font-mono font-bold text-rose-700 dark:text-rose-300">
+                        {overdueWashAlerts.length} Jadwal
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                      {overdueWashAlerts.map((al) => {
+                        const overdueDays = Math.abs(al.daysRemaining);
+                        const canFill = overdueDays === 1;
+                        return (
+                          <button
+                            key={al.id}
+                            type="button"
+                            onClick={() => onNavigate('vehicle-maintenance')}
+                            className="text-left rounded-xl bg-white/90 dark:bg-slate-900/75 border border-rose-200/80 dark:border-rose-800/50 px-3 py-2 hover:brightness-[0.98] transition-all flex items-center justify-between gap-2 min-w-0 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {al.plateNumber || al.vehicleCode} · {al.title}
+                              </div>
+                              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                                Jadwal {formatDdMmYy(al.dueDate)} · {canFill ? 'Masih bisa diisi (maks 1 hr)' : 'Auto-Lock (> 1 hr)'}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono font-bold whitespace-nowrap shrink-0 text-rose-600 dark:text-rose-400">
+                              Terlewat {overdueDays} hr
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="glass-raised rounded-2xl p-4 space-y-2.5">
               <button
                 type="button"
@@ -1997,6 +2059,48 @@ export function DashboardModule({
                       </span>
                     </button>
                   ))
+                )}
+              </div>
+            </div>
+
+            <div className="glass-raised rounded-2xl p-4 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate('vehicle-maintenance')}
+                className="w-full flex items-center justify-between gap-2 text-left group cursor-pointer"
+              >
+                <span className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-[#0077B6]">
+                  Pencucian Terlewat
+                </span>
+                <div className="w-8 h-8 rounded-xl bg-rose-500/15 flex items-center justify-center">
+                  <Droplets className="w-4 h-4 text-rose-600 shrink-0" />
+                </div>
+              </button>
+              <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                {overdueWashAlerts.length} Jadwal
+              </div>
+              <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                {overdueWashAlerts.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 py-2">Semua jadwal pembersihan kendaraan terlaksana tepat waktu.</p>
+                ) : (
+                  overdueWashAlerts.map((al) => {
+                    const overdueDays = Math.abs(al.daysRemaining);
+                    return (
+                      <button
+                        key={al.id}
+                        type="button"
+                        onClick={() => onNavigate('vehicle-maintenance')}
+                        className="w-full py-1.5 text-left flex items-center justify-between gap-2 text-[11px] hover:text-[#0077B6] cursor-pointer"
+                      >
+                        <span className="truncate font-medium text-slate-700 dark:text-slate-300">
+                          {al.plateNumber || al.vehicleCode} · {al.title}
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-rose-600 shrink-0">
+                          -{overdueDays} hr
+                        </span>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -3581,13 +3685,36 @@ export function DashboardModule({
 
             {/* ==================== ASET NON MEDIS (MUNCUL JIKA DRAFT MUTASI BELUM ADA NAMA & TTD MENGETAHUI) ==================== */}
             {(() => {
+              const localDb = loadLocalErpDb();
+              const allTransfers = Array.isArray(localDb.assetTransfers) ? localDb.assetTransfers : [];
               const pendingMutasiDrafts = loadLocalCollection<Record<string, string>>(
                 'parkingCardSignatures',
-              ).filter(
-                (snap) =>
-                  snap?.kind === 'mutasi' &&
-                  (!(snap.approverName || '').trim() || !(snap.approverSignature || '').trim()),
-              );
+              ).filter((snap) => {
+                if (snap?.kind !== 'mutasi') return false;
+                if ((snap.approverName || '').trim() && (snap.approverSignature || '').trim()) {
+                  return false;
+                }
+                let itemCode = '';
+                try {
+                  const parsed = JSON.parse(snap.item || '{}') as { code?: string };
+                  itemCode = (parsed.code || '').trim().toUpperCase();
+                } catch {
+                  // ignore malformed
+                }
+                const matchingTransfer = allTransfers.find((tr) => {
+                  const noteStr = tr.notes || '';
+                  if (snap.id && noteStr.includes(`Snapshot: ${snap.id}`)) return true;
+                  return (
+                    Boolean(itemCode) &&
+                    (tr.assetCode || '').trim().toUpperCase() === itemCode &&
+                    (tr.transferDate || '') === (snap.signDate || '')
+                  );
+                });
+                if (matchingTransfer && /Mengetahui:\s*[^·]+/i.test(matchingTransfer.notes || '')) {
+                  return false;
+                }
+                return true;
+              });
               if (pendingMutasiDrafts.length === 0) return null;
               return (
                 <section className="glass-raised rounded-2xl p-4 sm:p-5 space-y-3 border border-amber-300/80 dark:border-amber-700/60">

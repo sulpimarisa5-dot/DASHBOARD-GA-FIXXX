@@ -880,14 +880,16 @@ export const erpApi = {
         String(body.toDepartment || '').trim() ||
         db.departments.find((d) => d.id === body.toDepartmentId)?.name ||
         asset.departmentName;
+      const fromLoc = String(body.fromLocation || '').trim() || asset.locationName;
+      const fromDept = String(body.fromDepartment || '').trim() || asset.departmentName;
       const tr: AssetTransferRecord = {
         id: trId,
         assetId: asset.id,
         assetCode: asset.assetCode,
         assetName: asset.name,
-        fromLocation: asset.locationName,
+        fromLocation: fromLoc,
         toLocation: toLoc,
-        fromDepartment: asset.departmentName,
+        fromDepartment: fromDept,
         toDepartment: toDept,
         transferDate: String(body.transferDate || getLocalIsoDate()),
         transferredBy: String(body.transferredBy || actor?.name || 'Admin GA'),

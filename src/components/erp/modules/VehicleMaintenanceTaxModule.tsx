@@ -38,6 +38,7 @@ import {
   sortVehicleWashRecords,
   subscribeVehicleWashRecords,
 } from '../../../utils/fleetFirestoreSync';
+import { syncOverdueWashWeeklySlaToDb } from '../../../utils/localErpStore';
 import {
   classifyTaxReminder,
   formatIdr,
@@ -183,6 +184,17 @@ function parseRupiahInput(raw: string): number {
  */
 function normalizePlate(raw?: string): string {
   return (raw || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+}
+
+function getDaysOverdue(washDateIso?: string, todayIso: string = getTodayIso()): number {
+  const cleanWash = (washDateIso || '').trim().slice(0, 10);
+  const cleanToday = (todayIso || '').trim().slice(0, 10);
+  const wParts = cleanWash.split('-').map(Number);
+  const tParts = cleanToday.split('-').map(Number);
+  if (wParts.length !== 3 || tParts.length !== 3) return 0;
+  const wMs = new Date(wParts[0], wParts[1] - 1, wParts[2]).getTime();
+  const tMs = new Date(tParts[0], tParts[1] - 1, tParts[2]).getTime();
+  return Math.round((tMs - wMs) / 86_400_000);
 }
 
 function getWashStatusLabel(
@@ -509,6 +521,16 @@ export function VehicleMaintenanceModule({
   };
 
   const handleOpenWashRealization = (w: VehicleWashScheduleRecord) => {
+    const daysOverdue = getDaysOverdue(w.washDate);
+    const isCompleted = w.status === 'Selesai' || Boolean(w.realization);
+    if (!isCompleted && daysOverdue < 0) {
+      setError('Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung.');
+      return;
+    }
+    if (!isCompleted && daysOverdue > 1) {
+      setError('Jadwal telah terlewat lebih dari 1 hari dan terkunci otomatis (Auto-Lock).');
+      return;
+    }
     setError(null);
     setActiveWashRealization(w);
     setRealizationDriverName(w.realization?.driverName ?? '');
@@ -521,6 +543,11 @@ export function VehicleMaintenanceModule({
     setCompressingSlotKey(null);
     setRealizationPhotoPreview(null);
   };
+
+  // Sinkronkan jadwal pembersihan terlewat ke database Temuan / SLA "Weekly"
+  useEffect(() => {
+    syncOverdueWashWeeklySlaToDb('vehicle-wash-monitor');
+  }, [washRecords]);
 
   const handleSelectCleaningUnit = (
     unit: CleaningMonitorUnit,
@@ -608,6 +635,7 @@ export function VehicleMaintenanceModule({
     if (cleaningUnit) setCleaningUnit({ ...cleaningUnit, mode: 'melihat' });
     try {
       await saveVehicleWashRecord(optimisticUpdated, 'vehicle-wash-realization');
+      syncOverdueWashWeeklySlaToDb('vehicle-wash-realization');
       await onChecklistChanged?.();
     } catch (err) {
       setWashRecords(prevSnapshot);
@@ -1891,78 +1919,85 @@ export function VehicleMaintenanceModule({
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                      {filteredWashRecords.filter((w) => {
-                        const today = getTodayIso();
-                        const hasTodayOpen = filteredWashRecords.some((x) => (x.washDate || '').slice(0,10) === today && getWashStatusLabel(x) !== 'Selesai');
-                        if (getWashStatusLabel(w) === 'Selesai') return false;
-                        return hasTodayOpen ? (w.washDate || '').slice(0,10) === today : ['Terjadwal','Terlewat'].includes(getWashStatusLabel(w));
-                      }).map((w) => {
-                        const slot = getCleaningSlotKeyForRecord(w);
-                        const status = getWashStatusLabel(w);
-                        const isFutureSchedule =
-                          (w.washDate || '').slice(0, 10) > getTodayIso();
-                        const isOverdueLocked = status === 'Terlewat';
-                        const isLocked = isFutureSchedule || isOverdueLocked;
-                        return (
-                          <button
-                            key={w.id}
-                            type="button"
-                            disabled={isLocked}
-                            title={
-                              isOverdueLocked
-                                ? 'Jadwal terlewat — Auto-Lock, tidak bisa diklik'
-                                : isFutureSchedule
-                                  ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
-                                  : 'Buka kartu realisasi pembersihan'
-                            }
-                            onClick={() => handleOpenWashRealization(w)}
-                            className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 px-3.5 py-3 transition-all ${
-                              isLocked
-                                ? 'opacity-60 cursor-not-allowed'
-                                : 'hover:-translate-y-[1px] hover:shadow-md cursor-pointer'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`min-w-[26px] h-6 px-1.5 inline-flex items-center justify-center rounded-lg border font-mono text-[11px] font-bold ${getWashBadgeClass(status)}`}
-                              >
-                                {slot ?? '-'}
-                              </span>
-                              <span
-                                className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-bold ${getWashBadgeClass(status)}`}
-                              >
-                                {status}
-                              </span>
-                            </div>
-                            <div className="mt-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                              {formatWashTypeDisplay(w.washType)}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                              {formatDdMmYy(w.washDate)}
-                              {w.location ? ` · ${w.location}` : ''}
-                            </div>
-                            <div
-                              className={`mt-2 text-[11px] font-bold ${
-                                isLocked
-                                  ? 'text-slate-400 dark:text-slate-500 inline-flex items-center gap-1'
-                                  : 'text-[#00A859]'
+                      {filteredWashRecords
+                        .filter((w) => getWashStatusLabel(w) !== 'Selesai')
+                        .sort((a, b) => (a.washDate || '').localeCompare(b.washDate || ''))
+                        .map((w) => {
+                          const slot = getCleaningSlotKeyForRecord(w);
+                          const status = getWashStatusLabel(w);
+                          const daysOverdue = getDaysOverdue(w.washDate);
+                          const isFutureSchedule = daysOverdue < 0;
+                          const isOverdueOpen = status === 'Terlewat' && daysOverdue === 1;
+                          const isOverdueLocked = status === 'Terlewat' && daysOverdue > 1;
+                          const isLocked = isFutureSchedule || isOverdueLocked;
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              disabled={isLocked}
+                              title={
+                                isOverdueLocked
+                                  ? `Jadwal terlewat ${daysOverdue} hari (> 1 hari) — Auto-Lock`
+                                  : isOverdueOpen
+                                    ? 'Terlewat 1 hari — masih bisa dibuka untuk pengisian realisasi pembersihan'
+                                    : isFutureSchedule
+                                      ? 'Kartu belum bisa dibuka sebelum tanggal jadwal berlangsung'
+                                      : 'Buka kartu realisasi pembersihan'
+                              }
+                              onClick={() => handleOpenWashRealization(w)}
+                              className={`text-left rounded-2xl border px-3.5 py-3 transition-all ${
+                                isOverdueOpen
+                                  ? 'border-rose-400/90 dark:border-rose-600/80 bg-rose-50/75 dark:bg-rose-950/30 hover:-translate-y-[1px] hover:shadow-md cursor-pointer ring-1 ring-rose-300/60'
+                                  : isLocked
+                                    ? 'border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 opacity-60 cursor-not-allowed'
+                                    : 'border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/55 hover:-translate-y-[1px] hover:shadow-md cursor-pointer'
                               }`}
                             >
-                              {isOverdueLocked ? (
-                                <>
-                                  <Lock className="w-3 h-3" /> Jadwal Terlewat · Auto-Lock
-                                </>
-                              ) : isFutureSchedule ? (
-                                <>
-                                  <Lock className="w-3 h-3" /> Belum Masuk Tanggal Jadwal
-                                </>
-                              ) : (
-                                'Buka Kartu Realisasi'
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`min-w-[26px] h-6 px-1.5 inline-flex items-center justify-center rounded-lg border font-mono text-[11px] font-bold ${getWashBadgeClass(status)}`}
+                                >
+                                  {slot ?? '-'}
+                                </span>
+                                <span
+                                  className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-bold ${getWashBadgeClass(status)}`}
+                                >
+                                  {isOverdueOpen ? 'Terlewat 1 Hr' : status}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                                {formatWashTypeDisplay(w.washType)}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                {formatDdMmYy(w.washDate)}
+                                {w.location ? ` · ${w.location}` : ''}
+                              </div>
+                              <div
+                                className={`mt-2 text-[11px] font-bold ${
+                                  isOverdueOpen
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : isLocked
+                                      ? 'text-slate-400 dark:text-slate-500 inline-flex items-center gap-1'
+                                      : 'text-[#00A859]'
+                                }`}
+                              >
+                                {isOverdueLocked ? (
+                                  <>
+                                    <Lock className="w-3 h-3" /> Terlewat {daysOverdue} Hari · Auto-Lock
+                                  </>
+                                ) : isFutureSchedule ? (
+                                  <>
+                                    <Lock className="w-3 h-3" /> Belum Masuk Tanggal Jadwal
+                                  </>
+                                ) : isOverdueOpen ? (
+                                  'Buka & Isi Realisasi (Maks 1 Hari)'
+                                ) : (
+                                  'Buka Kartu Realisasi'
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
                     </div>
                   )}
                 </div>

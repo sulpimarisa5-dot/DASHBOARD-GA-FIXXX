@@ -32,7 +32,9 @@ import { exportAssetDisposalPdf } from '../../../utils/assetDisposalPdf';
 import {
   DATA_MUTATED_EVENT,
   loadLocalCollection,
+  loadLocalErpDb,
   saveLocalCollection,
+  saveLocalErpDb,
 } from '../../../utils/localErpStore';
 import { REMOTE_SYNC_EVENT } from '../../../utils/realtimeSync';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
@@ -749,11 +751,27 @@ export function AssetManagementModule({
       try {
         const all = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
         const targetId = mutasiSnapshotId || `mutasi-${Date.now()}`;
-        const exists = all.some((x) => x.id === targetId);
+        const trimmedApprover = approverName.trim();
+        const normalizedCode = (serahTerimaItem.code || '').trim().toUpperCase();
+        const matchesDraftSnap = (x: Record<string, string>) => {
+          if (x.id === targetId) return true;
+          if (x.kind !== 'mutasi' || !normalizedCode) return false;
+          try {
+            const parsed = JSON.parse(x.item || '{}') as { code?: string };
+            return (
+              (parsed.code || '').trim().toUpperCase() === normalizedCode &&
+              (x.signDate || '') === (signDate || '') &&
+              (!(x.approverName || '').trim() || !(x.approverSignature || '').trim())
+            );
+          } catch {
+            return false;
+          }
+        };
+        const exists = all.some(matchesDraftSnap);
         const next = exists
           ? all.map((x) =>
-              x.id === targetId
-                ? { ...x, approverName: approverName.trim(), approverSignature }
+              matchesDraftSnap(x)
+                ? { ...x, approverName: trimmedApprover, approverSignature }
                 : x,
             )
           : [
@@ -769,13 +787,37 @@ export function AssetManagementModule({
                 senderSignature,
                 receiverSignName,
                 receiverSignature,
-                approverName: approverName.trim(),
+                approverName: trimmedApprover,
                 approverSignature,
                 photos: JSON.stringify(mutasiPhotos),
               },
               ...all,
             ];
         saveLocalCollection('parkingCardSignatures', next);
+        const db = loadLocalErpDb();
+        const allTransfers = Array.isArray(db.assetTransfers) ? db.assetTransfers : [];
+        let transferUpdated = false;
+        const nextTransfers = allTransfers.map((tr) => {
+          const noteStr = tr.notes || '';
+          const matchesSnap = targetId && noteStr.includes(`Snapshot: ${targetId}`);
+          const matchesAssetDate =
+            (tr.assetCode || '').trim().toUpperCase() ===
+              (serahTerimaItem.code || '').trim().toUpperCase() &&
+            (tr.transferDate || '') === (signDate || '');
+          if (!matchesSnap && !matchesAssetDate) return tr;
+          if (noteStr.includes(`Mengetahui: ${trimmedApprover}`) && noteStr.includes(`Snapshot: ${targetId}`)) return tr;
+          transferUpdated = true;
+          const cleaned = noteStr
+            .split(' · ')
+            .filter((part) => !/^Mengetahui:/i.test(part.trim()) && !/^Snapshot:/i.test(part.trim()));
+          cleaned.push(`Mengetahui: ${trimmedApprover}`);
+          cleaned.push(`Snapshot: ${targetId}`);
+          return { ...tr, notes: cleaned.filter(Boolean).join(' · ') };
+        });
+        if (transferUpdated) {
+          db.assetTransfers = nextTransfers;
+          saveLocalErpDb(db, 'asset-transfer-approver');
+        }
         setMutasiFullyLocked(true);
         setMutasiOpen(false);
         await load();
@@ -814,7 +856,6 @@ export function AssetManagementModule({
       const snapshotId = `mutasi-${Date.now()}`;
       const snap = { id: snapshotId, kind:'mutasi', senderParty: JSON.stringify(senderParty), receiverParty: JSON.stringify(receiverParty), item: JSON.stringify(serahTerimaItem), notesList: JSON.stringify(serahTerimaNotes), signDate, senderSignName, senderSignature, receiverSignName, receiverSignature, approverName, approverSignature, photos: JSON.stringify(mutasiPhotos) };
       saveLocalCollection('parkingCardSignatures', [snap, ...loadLocalCollection<Record<string,string>>('parkingCardSignatures')]);
-      (window as any).__mutasiSnapshotId = snapshotId;
       // Aset dicari dari Kode Inventaris / Nama Aset; bila belum terdaftar,
       // aset dibuat dulu dari rincian yang diinput, lalu dimutasi.
       const norm = (v: string) => v.trim().toUpperCase();
@@ -823,6 +864,10 @@ export function AssetManagementModule({
           (item.code.trim() && norm(a.assetCode) === norm(item.code)) ||
           norm(a.name) === norm(item.name),
       );
+      const senderFloor = senderParty.lantai.trim();
+      const senderUnit = senderParty.unit.trim();
+      const receiverFloor = receiverParty.lantai.trim();
+      const receiverUnit = receiverParty.unit.trim();
       if (!asset) {
         const created = await erpApi.createAsset(token, {
           assetCode: item.code.trim(),
@@ -831,8 +876,8 @@ export function AssetManagementModule({
           categoryName: item.merk.trim(),
           assetType: item.tipe.trim(),
           serialNumber: item.serialNumber.trim(),
-          locationName: ASSET_FLOOR_LOCATIONS[0],
-          departmentName: senderParty.unit.trim() || 'GA',
+          locationName: senderFloor || ASSET_FLOOR_LOCATIONS[0],
+          departmentName: senderUnit || 'GA',
           purchaseDate: signDate,
           purchaseValue: 0,
           condition: item.condition,
@@ -845,15 +890,15 @@ export function AssetManagementModule({
           id: created.id,
           assetCode: created.assetCode,
           name: item.name.trim(),
-          locationName: ASSET_FLOOR_LOCATIONS[0],
-          departmentName: senderParty.unit.trim() || 'GA',
+          locationName: senderFloor || ASSET_FLOOR_LOCATIONS[0],
+          departmentName: senderUnit || 'GA',
           photos: mutasiPhotos,
         } as AssetRecord;
       }
       const notes = [
         'Form Serah Terima Aset Non-Medis',
-        `Menyerahkan: ${senderParty.name.trim()} (${senderParty.nik.trim() || '-'}, ${senderParty.jabatan.trim() || '-'}, ${senderParty.unit.trim() || '-'})`,
-        `Menerima: ${receiverParty.name.trim()} (${receiverParty.nik.trim() || '-'}, ${receiverParty.jabatan.trim() || '-'}, ${receiverParty.unit.trim()})`,
+        `Menyerahkan: ${senderParty.name.trim()} (${senderParty.nik.trim() || '-'}, ${senderParty.jabatan.trim() || '-'}, ${senderUnit || '-'})`,
+        `Menerima: ${receiverParty.name.trim()} (${receiverParty.nik.trim() || '-'}, ${receiverParty.jabatan.trim() || '-'}, ${receiverUnit})`,
         item.merk.trim() ? `Merk: ${item.merk.trim()}` : '',
         item.tipe.trim() ? `Tipe: ${item.tipe.trim()}` : '',
         item.serialNumber.trim() ? `No. Seri: ${item.serialNumber.trim()}` : '',
@@ -865,13 +910,15 @@ export function AssetManagementModule({
         receiverSignName.trim() ? `TTD Yang Menerima: ${receiverSignName.trim()}` : '',
         approverName.trim() ? `Mengetahui: ${approverName.trim()}` : '',
         `Tanggal tanda tangan: ${signDate}`,
-        `Snapshot: ${(window as any).__mutasiSnapshotId || ''}`,
+        `Snapshot: ${snapshotId}`,
       ]
         .filter(Boolean)
         .join(' · ');
       await erpApi.transferAsset(token, asset.id, {
-        toLocation: asset.locationName,
-        toDepartment: receiverParty.unit.trim(),
+        fromLocation: senderFloor || asset.locationName,
+        fromDepartment: senderUnit || asset.departmentName,
+        toLocation: receiverFloor || asset.locationName,
+        toDepartment: receiverUnit,
         transferredBy: senderParty.name.trim(),
         transferDate: signDate,
         notes,
@@ -884,6 +931,8 @@ export function AssetManagementModule({
         assetType: item.tipe.trim(),
         serialNumber: item.serialNumber.trim(),
         condition: item.condition,
+        locationName: receiverFloor || asset.locationName,
+        departmentName: receiverUnit || asset.departmentName,
         responsiblePerson: receiverParty.name.trim(),
         photos: [...existingPhotos, ...mutasiPhotos],
         photoUrl: existingPhotos[0]?.dataUrl ?? mutasiPhotos[0]?.dataUrl ?? asset.photoUrl ?? '',
@@ -899,6 +948,47 @@ export function AssetManagementModule({
     }
   };
 
+  const normalizeCode = (v?: string) => (v || '').trim().toUpperCase();
+  const resolveTransferWithParties = (t: AssetTransferRecord): AssetTransferRecord => {
+    const snapMatch = (t.notes || '').match(/Snapshot:\s*([^·\s]+)/i);
+    const snapId = snapMatch?.[1]?.trim() || '';
+    const snaps = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+    const codeKey = normalizeCode(t.assetCode);
+    const snap =
+      (snapId ? snaps.find((x) => x.id === snapId) : undefined) ||
+      snaps.find((x) => {
+        if (x.kind !== 'mutasi') return false;
+        try {
+          const parsedItem = JSON.parse(x.item || '{}') as { code?: string };
+          return (
+            normalizeCode(parsedItem.code) === codeKey &&
+            (x.signDate || '') === (t.transferDate || '')
+          );
+        } catch {
+          return false;
+        }
+      });
+    if (!snap) return t;
+    let sParty: Partial<SerahTerimaParty> = {};
+    let rParty: Partial<SerahTerimaParty> = {};
+    try {
+      sParty = JSON.parse(snap.senderParty || '{}') as Partial<SerahTerimaParty>;
+    } catch {
+      // ignore
+    }
+    try {
+      rParty = JSON.parse(snap.receiverParty || '{}') as Partial<SerahTerimaParty>;
+    } catch {
+      // ignore
+    }
+    return {
+      ...t,
+      fromLocation: (sParty.lantai || '').trim() || t.fromLocation,
+      fromDepartment: (sParty.unit || '').trim() || t.fromDepartment,
+      toLocation: (rParty.lantai || '').trim() || t.toLocation,
+      toDepartment: (rParty.unit || '').trim() || t.toDepartment,
+    };
+  };
   const assetExportColumns = [
     'Kode Aset',
     'Nama Aset',
@@ -912,6 +1002,8 @@ export function AssetManagementModule({
     'Kondisi',
     'Status',
     'PIC',
+    'Jumlah Mutasi',
+    'Riwayat Mutasi',
     'Keterangan Pemusnahan',
     'Tanggal Pemeriksaan',
     'Tanggal Pemusnahan',
@@ -921,40 +1013,72 @@ export function AssetManagementModule({
     'Alasan Pemusnahan',
     'Nomor Berita Acara',
   ];
-  const assetExportRows = (list: AssetRecord[]) =>
-    list.map((a) => ({
-      'Kode Aset': a.assetCode,
-      'Nama Aset': a.name,
-      Merk: a.categoryName || '-',
-      Tipe: a.assetType || '-',
-      Spesifikasi: a.specification || a.description || '-',
-      Supplier: a.supplier || '-',
-      'Harga Beli': a.purchaseValue ? formatIdr(a.purchaseValue) : '-',
-      Unit: a.departmentName || '-',
-      Lokasi: a.locationNote ? `${a.locationName} — ${a.locationNote}` : a.locationName,
-      Kondisi: a.condition,
-      Status: a.status,
-      PIC: a.responsiblePerson,
-      'Keterangan Pemusnahan': (a as any).disposalData?.keterangan || '-',
-      'Tanggal Pemeriksaan': (a as any).disposalData?.tanggalPemeriksaan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemeriksaan) : '-',
-      'Tanggal Pemusnahan': (a as any).disposalData?.tanggalPemusnahan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemusnahan) : '-',
-      'Unit Pemilik Aset': (a as any).disposalData?.unitPemilik || '-',
-      'Lokasi Pemusnahan': (a as any).disposalData?.lokasi || '-',
-      'Penanggung Jawab Pemusnahan': (a as any).disposalData?.penanggungJawab || '-',
-      'Alasan Pemusnahan': (a as any).disposalData?.alasan || '-',
-      'Nomor Berita Acara': (a as any).disposalData?.nomorBeritaAcara || '-',
-    }));
+  const assetExportRows = (list: AssetRecord[]) => {
+    const dbTransfers = loadLocalErpDb().assetTransfers ?? [];
+    const sourceTransfers = dbTransfers.length >= transfers.length ? dbTransfers : transfers;
+    return list.map((a) => {
+      const codeKey = normalizeCode(a.assetCode);
+      const history = sourceTransfers
+        .filter((t) => normalizeCode(t.assetCode) === codeKey)
+        .map(resolveTransferWithParties);
+      const historySummary =
+        history.length > 0
+          ? history
+              .map(
+                (t) =>
+                  `${fmtDdMmYyyy(t.transferDate)}: ${t.fromLocation || '-'} (${t.fromDepartment || '-'}) -> ${t.toLocation || '-'} (${t.toDepartment || '-'})`,
+              )
+              .join(' | ')
+          : '-';
+      return {
+        'Kode Aset': a.assetCode,
+        'Nama Aset': a.name,
+        Merk: a.categoryName || '-',
+        Tipe: a.assetType || '-',
+        Spesifikasi: a.specification || a.description || '-',
+        Supplier: a.supplier || '-',
+        'Harga Beli': a.purchaseValue ? formatIdr(a.purchaseValue) : '-',
+        Unit: a.departmentName || '-',
+        Lokasi: a.locationNote ? `${a.locationName} — ${a.locationNote}` : a.locationName,
+        Kondisi: a.condition,
+        Status: a.status,
+        PIC: a.responsiblePerson,
+        'Jumlah Mutasi': String(history.length),
+        'Riwayat Mutasi': historySummary,
+        'Keterangan Pemusnahan': (a as any).disposalData?.keterangan || '-',
+        'Tanggal Pemeriksaan': (a as any).disposalData?.tanggalPemeriksaan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemeriksaan) : '-',
+        'Tanggal Pemusnahan': (a as any).disposalData?.tanggalPemusnahan ? fmtDdMmYyyy((a as any).disposalData.tanggalPemusnahan) : '-',
+        'Unit Pemilik Aset': (a as any).disposalData?.unitPemilik || '-',
+        'Lokasi Pemusnahan': (a as any).disposalData?.lokasi || '-',
+        'Penanggung Jawab Pemusnahan': (a as any).disposalData?.penanggungJawab || '-',
+        'Alasan Pemusnahan': (a as any).disposalData?.alasan || '-',
+        'Nomor Berita Acara': (a as any).disposalData?.nomorBeritaAcara || '-',
+      };
+    });
+  };
   const fmtDdMmYyyy = (iso: string) => { const [y,m,d] = (iso||'').slice(0,10).split('-'); return y&&m&&d ? `${d}/${m}/${y}` : iso || '-'; };
   const exportAssetPdf = (code: string, mode: 'download' | 'view' = 'download') => {
-    const a = assets.find((x) => x.assetCode === code);
+    const db = loadLocalErpDb();
+    const codeKey = normalizeCode(code);
+    const dbAssets = Array.isArray(db.assets) ? db.assets : [];
+    const dbTransfers = Array.isArray(db.assetTransfers) ? db.assetTransfers : [];
+    const dbMaintenance = Array.isArray(db.assetMaintenance) ? db.assetMaintenance : [];
+    const a =
+      dbAssets.find((x) => normalizeCode(x.assetCode) === codeKey) ||
+      assets.find((x) => normalizeCode(x.assetCode) === codeKey);
+    const allTransferRecords = dbTransfers.length >= transfers.length ? dbTransfers : transfers;
+    const allMaintenanceRecords =
+      dbMaintenance.length >= maintenance.length ? dbMaintenance : maintenance;
     const hasDisposal =
       a?.status === 'Dihapuskan' ||
       Boolean((a as unknown as { disposalData?: Record<string, string> } | undefined)?.disposalData && Object.keys((a as unknown as { disposalData: Record<string, string> }).disposalData).length > 0);
     const commonInput = {
       assetCode: code,
       asset: a,
-      maintenanceList: maintenance.filter((m) => m.assetCode === code),
-      transferList: transfers.filter((t) => t.assetCode === code),
+      maintenanceList: allMaintenanceRecords.filter((m) => normalizeCode(m.assetCode) === codeKey),
+      transferList: allTransferRecords
+        .filter((t) => normalizeCode(t.assetCode) === codeKey)
+        .map(resolveTransferWithParties),
       generatedBy: userName,
       mode,
       onPreviewPdf: (blobUrl: string, fileName: string) => {
@@ -974,26 +1098,29 @@ export function AssetManagementModule({
     'Kode Inventaris',
     'Tanggal',
     'Nama Aset',
-    'Dari Lokasi',
-    'Ke Lokasi',
+    'Dari Lantai',
+    'Ke Lantai',
     'Dari Unit',
     'Ke Unit',
     'Pihak Serah',
     'Pihak Terima',
     'Catatan',
   ];
-  const transferExportRows = filteredTransfers.map((t) => ({
-    'Kode Inventaris': t.assetCode,
-    Tanggal: t.transferDate,
-    'Nama Aset': t.assetName,
-    'Dari Lokasi': t.fromLocation,
-    'Ke Lokasi': t.toLocation,
-    'Dari Unit': t.fromDepartment || '-',
-    'Ke Unit': t.toDepartment || '-',
-    'Pihak Serah': t.transferredBy || parseParty(t.notes || '', 'Menyerahkan'),
-    'Pihak Terima': parseParty(t.notes || '', 'Menerima'),
-    Catatan: formatMutasiCatatan(t),
-  }));
+  const transferExportRows = filteredTransfers.map((raw) => {
+    const t = resolveTransferWithParties(raw);
+    return {
+      'Kode Inventaris': t.assetCode,
+      Tanggal: t.transferDate,
+      'Nama Aset': t.assetName,
+      'Dari Lantai': t.fromLocation,
+      'Ke Lantai': t.toLocation,
+      'Dari Unit': t.fromDepartment || '-',
+      'Ke Unit': t.toDepartment || '-',
+      'Pihak Serah': t.transferredBy || parseParty(t.notes || '', 'Menyerahkan'),
+      'Pihak Terima': parseParty(t.notes || '', 'Menerima'),
+      Catatan: formatMutasiCatatan(t),
+    };
+  });
   const maintenanceExportColumns = [
     'Tanggal',
     'Kode Inventaris',
@@ -1396,8 +1523,8 @@ export function AssetManagementModule({
                 <th className="px-4 py-3 font-semibold">Kode Inventaris</th>
                 <th className="px-4 py-3 font-semibold">Tanggal</th>
                 <th className="px-4 py-3 font-semibold">Nama Aset</th>
-                <th className="px-4 py-3 font-semibold">Dari Lokasi</th>
-                <th className="px-4 py-3 font-semibold">Ke Lokasi</th>
+                <th className="px-4 py-3 font-semibold">Dari Lantai</th>
+                <th className="px-4 py-3 font-semibold">Ke Lantai</th>
                 <th className="px-4 py-3 font-semibold">Dari Unit</th>
                 <th className="px-4 py-3 font-semibold">Ke Unit</th>
                 <th className="px-4 py-3 font-semibold">Pihak Serah</th>
@@ -1413,26 +1540,29 @@ export function AssetManagementModule({
                   </td>
                 </tr>
               ) : (
-                filteredTransfers.map((t) => (
-                  <tr key={t.id}>
-                    <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
-                    <td className="px-4 py-3 font-mono">{t.transferDate}</td>
-                    <td className="px-4 py-3 font-semibold">{t.assetName}</td>
-                    <td className="px-4 py-3">{t.fromLocation}</td>
-                    <td className="px-4 py-3 font-medium text-blue-600">{t.toLocation}</td>
-                    <td className="px-4 py-3">{t.fromDepartment}</td>
-                    <td className="px-4 py-3 font-medium text-blue-600">{t.toDepartment}</td>
-                    <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
-                    <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
-                    <td className="px-4 py-3 text-slate-500">{formatMutasiCatatan(t)}</td>
-                    <td className="px-4 py-3">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button type="button" onClick={() => openMutasiFromTransfer(t)} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Buka</button>
-                        <button type="button" onClick={() => exportAssetPdf(t.assetCode, 'download')} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Export PDF</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                filteredTransfers.map((raw) => {
+                  const t = resolveTransferWithParties(raw);
+                  return (
+                    <tr key={t.id}>
+                      <td className="px-4 py-3 font-mono font-semibold">{t.assetCode}</td>
+                      <td className="px-4 py-3 font-mono">{t.transferDate}</td>
+                      <td className="px-4 py-3 font-semibold">{t.assetName}</td>
+                      <td className="px-4 py-3">{t.fromLocation}</td>
+                      <td className="px-4 py-3 font-medium text-blue-600">{t.toLocation}</td>
+                      <td className="px-4 py-3">{t.fromDepartment}</td>
+                      <td className="px-4 py-3 font-medium text-blue-600">{t.toDepartment}</td>
+                      <td className="px-4 py-3">{t.transferredBy || parseParty(t.notes || '', 'Menyerahkan')}</td>
+                      <td className="px-4 py-3">{parseParty(t.notes || '', 'Menerima')}</td>
+                      <td className="px-4 py-3 text-slate-500">{formatMutasiCatatan(t)}</td>
+                      <td className="px-4 py-3">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button type="button" onClick={() => openMutasiFromTransfer(t)} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Buka</button>
+                          <button type="button" onClick={() => exportAssetPdf(t.assetCode, 'download')} className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer">Export PDF</button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

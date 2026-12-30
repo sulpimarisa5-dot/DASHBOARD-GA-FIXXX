@@ -127,7 +127,7 @@ export function SignaturePad({
             type="button"
             disabled={disabled}
             onClick={handleClear}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-raised text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600 disabled:opacity-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-raised text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <RotateCcw className="w-3 h-3" />
             Ulangi
@@ -138,11 +138,13 @@ export function SignaturePad({
       {onNameChange && (
         <input
           type="text"
+          disabled={disabled}
+          readOnly={disabled}
           value={nameValue ?? ''}
           onChange={(e) => onNameChange(e.target.value)}
           placeholder={namePlaceholder}
           aria-label={`Nama ${label}`}
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:text-slate-500 dark:disabled:text-slate-400 disabled:cursor-not-allowed"
         />
       )}
 

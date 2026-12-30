@@ -44,6 +44,7 @@ interface AuditEntry {
   assetCode: string;
   tanggal: string;
   hasil: 'Sesuai' | 'Tidak Sesuai';
+  ditemukanDiRuang?: string;
   kondisi?: string;
   keterangan: string;
   auditor?: string;
@@ -92,6 +93,7 @@ export function AssetAuditWorkspace({
   const [assetCode, setAssetCode] = useState('');
   const [tanggal, setTanggal] = useState(() => getTodayIso());
   const [hasil, setHasil] = useState<'Sesuai' | 'Tidak Sesuai'>('Sesuai');
+  const [ditemukanDiRuang, setDitemukanDiRuang] = useState('');
   const [kondisi, setKondisi] = useState<'Baik' | 'Rusak'>('Baik');
   const [keterangan, setKeterangan] = useState('');
   const [inspectorName, setInspectorName] = useState('');
@@ -155,10 +157,18 @@ export function AssetAuditWorkspace({
     return map;
   }, [assets]);
 
-  const matchedAsset = useMemo(() => {
+  const rawMatchedAsset = useMemo(() => {
     const key = assetCode.trim().toUpperCase();
     return key ? assetByCode.get(key) : undefined;
   }, [assetCode, assetByCode]);
+
+  const isInactiveAsset = Boolean(rawMatchedAsset && rawMatchedAsset.status === 'Dihapuskan');
+
+  // Hanya aset aktif (status !== 'Dihapuskan') yang datanya boleh muncul & diaudit
+  const matchedAsset = useMemo(() => {
+    if (!rawMatchedAsset || rawMatchedAsset.status === 'Dihapuskan') return undefined;
+    return rawMatchedAsset;
+  }, [rawMatchedAsset]);
 
   // Unique location options for right panel dropdown
   const locationOptions = useMemo(() => {
@@ -196,8 +206,11 @@ export function AssetAuditWorkspace({
     setAssetCode(raw);
     setFormError(null);
     const found = assetByCode.get(raw.trim().toUpperCase());
-    if (found) {
+    if (found && found.status !== 'Dihapuskan') {
       setKondisi(normalizeKondisiOption(found.condition));
+    } else {
+      setKondisi('Baik');
+      setDitemukanDiRuang('');
     }
   };
 
@@ -210,17 +223,47 @@ export function AssetAuditWorkspace({
       setFormError('Kode Inventaris wajib diisi.');
       return;
     }
-    if (!matchedAsset) {
-      setFormError(`Kode Inventaris "${rawCode}" tidak ditemukan pada daftar aset.`);
+    if (isInactiveAsset) {
+      setFormError(
+        `Kode Inventaris "${rawCode}" berstatus Nonaktif (Dihapuskan) dan tidak dapat diinput pada Audit Aset.`,
+      );
       return;
     }
-    if (!tanggal) return;
+    if (!matchedAsset) {
+      setFormError(`Kode Inventaris "${rawCode}" tidak ditemukan pada daftar aset aktif.`);
+      return;
+    }
+    if (!tanggal) {
+      setFormError('Tanggal Audit wajib diisi.');
+      return;
+    }
+    if (hasil === 'Tidak Sesuai' && !ditemukanDiRuang.trim()) {
+      setFormError('Kolom "Ditemukan Di Ruang" wajib diisi jika status kesesuaian Tidak Sesuai.');
+      return;
+    }
+    if (!kondisi) {
+      setFormError('Kondisi Aset wajib dipilih.');
+      return;
+    }
+    if (!keterangan.trim()) {
+      setFormError('Keterangan Audit wajib diisi.');
+      return;
+    }
+    if (!inspectorName.trim() || !inspectorSignature) {
+      setFormError('Nama dan Tanda Tangan Petugas Inspeksi wajib dilengkapi.');
+      return;
+    }
+    if (!ownerName.trim() || !ownerSignature) {
+      setFormError('Nama dan Tanda Tangan Unit Pemilik Aset wajib dilengkapi.');
+      return;
+    }
 
     const newRecord: AuditEntry = {
       id: `audit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       assetCode: matchedAsset.assetCode,
       tanggal,
       hasil,
+      ditemukanDiRuang: hasil === 'Tidak Sesuai' ? ditemukanDiRuang.trim() : undefined,
       kondisi,
       keterangan: keterangan.trim(),
       auditor: userName || 'GA Operations',
@@ -235,6 +278,8 @@ export function AssetAuditWorkspace({
     setAudits(next);
     saveLocalCollection('assetAudits', next);
     setAssetCode('');
+    setHasil('Sesuai');
+    setDitemukanDiRuang('');
     setKeterangan('');
     setKondisi('Baik');
     setSaveNotice(`Hasil audit ${matchedAsset.assetCode} tersimpan & tersinkronisasi.`);
@@ -285,6 +330,7 @@ export function AssetAuditWorkspace({
     'Kondisi',
     'Tgl Audit',
     'Hasil Audit',
+    'Ditemukan Di Ruang',
     'Keterangan',
   ];
 
@@ -296,6 +342,7 @@ export function AssetAuditWorkspace({
     Kondisi: row.kondisiLabel,
     'Tgl Audit': fmtDateDisplay(row.tanggal),
     'Hasil Audit': row.hasil,
+    'Ditemukan Di Ruang': row.hasil === 'Tidak Sesuai' ? row.ditemukanDiRuang || '-' : '-',
     Keterangan: row.keterangan || '-',
   }));
 
@@ -379,19 +426,28 @@ export function AssetAuditWorkspace({
           onSubmit={handleSaveAudit}
           className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3.5"
         >
-          {/* Kode Inventaris (text input) */}
+          {/* Kode Inventaris (hanya aset aktif) */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Kode Inventaris
+              Kode Inventaris <span className="text-rose-600">*</span>
             </label>
             <input
               type="text"
               required
               value={assetCode}
               onChange={(e) => handleKodeChange(e.target.value)}
-              placeholder="Ketik kode inventaris aset..."
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0066B3]/30"
+              placeholder="Ketik kode inventaris aset aktif..."
+              className={`w-full px-3 py-2 rounded-lg border bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 ${
+                isInactiveAsset
+                  ? 'border-rose-500 focus:ring-rose-500/30'
+                  : 'border-slate-300 dark:border-slate-700 focus:ring-[#0066B3]/30'
+              }`}
             />
+            {isInactiveAsset && (
+              <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                Aset berstatus Nonaktif (Dihapuskan) tidak dapat diinput pada Audit Aset.
+              </p>
+            )}
           </div>
 
           {/* Nama Aset (auto-filled & autolock dari Kode Inventaris) */}
@@ -430,12 +486,15 @@ export function AssetAuditWorkspace({
           {/* Status Kesesuaian */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Status Kesesuaian
+              Status Kesesuaian <span className="text-rose-600">*</span>
             </label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setHasil('Sesuai')}
+                onClick={() => {
+                  setHasil('Sesuai');
+                  setDitemukanDiRuang('');
+                }}
                 className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   hasil === 'Sesuai'
                     ? 'bg-[#00A859] text-white shadow-sm'
@@ -460,12 +519,30 @@ export function AssetAuditWorkspace({
             </div>
           </div>
 
+          {/* Ditemukan Di Ruang (muncul saat aset aktif & Tidak Sesuai) */}
+          {matchedAsset && hasil === 'Tidak Sesuai' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Ditemukan Di Ruang <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={ditemukanDiRuang}
+                onChange={(e) => setDitemukanDiRuang(e.target.value)}
+                placeholder="Masukkan ruang tempat aset ditemukan..."
+                className="w-full px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/30"
+              />
+            </div>
+          )}
+
           {/* Kondisi Aset (hanya Baik & Rusak) */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Kondisi Aset
+              Kondisi Aset <span className="text-rose-600">*</span>
             </label>
             <select
+              required
               value={kondisi}
               onChange={(e) => setKondisi(e.target.value as 'Baik' | 'Rusak')}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
@@ -481,9 +558,10 @@ export function AssetAuditWorkspace({
           {/* Keterangan Audit */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Keterangan Audit
+              Keterangan Audit <span className="text-rose-600">*</span>
             </label>
             <textarea
+              required
               rows={2}
               value={keterangan}
               onChange={(e) => setKeterangan(e.target.value)}
@@ -692,8 +770,13 @@ export function AssetAuditWorkspace({
                               {row.hasil}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 max-w-[200px]">
-                            {row.keterangan || '-'}
+                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 max-w-[220px]">
+                            {row.hasil === 'Tidak Sesuai' && row.ditemukanDiRuang && (
+                              <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mb-0.5">
+                                Ditemukan di: {row.ditemukanDiRuang}
+                              </div>
+                            )}
+                            <div>{row.keterangan || '-'}</div>
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             <button
