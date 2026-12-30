@@ -1,5 +1,5 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
-import { HeartHandshake } from 'lucide-react';
+import { ArrowLeftRight, HeartHandshake } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadLocalCollection, loadLocalErpDb, saveLocalCollection } from '../../../utils/localErpStore';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
@@ -265,7 +265,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const usedParkingCards = new Set(saved.filter((r)=>r.section==='rwi').flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean)));
   const parkingCardOptions = (vehicleType: string) => [...new Set(activeParkingCards.filter((c:any)=>!vehicleType || String(c.departmentName||c.notes||'').toLowerCase().includes(vehicleType.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim()).filter(Boolean))].sort();
   const sectionRecords = saved.filter((r) => r.section === section);
-  const historyColumns = [...HISTORY_COLUMNS];
+  const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Aksi'];
 
   return (
     <div className="space-y-4">
@@ -628,7 +628,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   isRwi
                     ? 'Riwayat Formulir Benefit Pasien Rawat Inap'
                     : 'Riwayat Formulir Pasien Pulang',
-                  historyColumns,
+                  [...HISTORY_COLUMNS],
                   rows.map((r) => ({
                     'Nomor Pendaftaran': r.noPendaftaran || '',
                     'Nama Pasien': r.nama || '',
@@ -702,6 +702,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <td className="px-3 py-2">{r.keterangan || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
+                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap"><button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||''); setNomorKartu2(r.nomorKartu2||''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button></td>)}
                   </tr>
                 ))
               )}
