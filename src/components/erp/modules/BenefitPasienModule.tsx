@@ -263,7 +263,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     }
   };
 
-  const usedParkingCards = new Set(saved.filter((r)=>r.section==='rwi').flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean)));
+  const usedParkingCards = new Set(saved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean)));
   const parkingCardOptions = (vehicleType: string) => [...new Set(activeParkingCards.filter((c:any)=>!vehicleType || String(c.departmentName||c.notes||'').toLowerCase().includes(vehicleType.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim()).filter(Boolean))].sort();
   const sectionRecords = saved.filter((r) => r.section === section);
   const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Status', 'Aksi'];
