@@ -77,6 +77,7 @@ const HISTORY_COLUMNS = [
   'No. Kamar',
   'Keterangan',
   'Nama Petugas Regist',
+  'Nama Petugas Kasir',
 ] as const;
 
 export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pulang' }) {
@@ -151,6 +152,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     setNomorKartu2('');
     setKeterangan('');
     setPetugas('');
+    setPetugasKasir('');
     setDeposit('');
     setRealTimeDate(todayIso());
   };
@@ -199,6 +201,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       noKamar: noRuangan.trim(),
       keterangan: keterangan.trim(),
       petugas: petugas.trim(),
+      namaPetugasKasir: petugasKasir.trim(),
       section,
     };
     const next = [record, ...saved];
@@ -260,7 +263,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   };
 
   const sectionRecords = saved.filter((r) => r.section === section);
-  const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Nama Petugas Kasir'];
+  const historyColumns = [...HISTORY_COLUMNS];
 
   return (
     <div className="space-y-4">
@@ -362,6 +365,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   onChange={(e) => {
                     const next = e.target.value;
                     setJenisKartu(next);
+                    setDeposit(next === 'Kartu Parkir dan Kartu Akses' ? '100000' : next ? '50000' : '');
                     if (next === 'Kartu Akses') {
                       setJenisKendaraan('');
                       setNopol('');
@@ -392,14 +396,14 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <span className="absolute left-3 text-xs font-semibold text-slate-500 dark:text-slate-400 pointer-events-none">
                       Rp
                     </span>
-                    <input disabled={!isRwi}
+                    <input disabled={!isRwi} readOnly
                       type="text"
                       required
                       inputMode="numeric"
                       value={formatRupiahDigits(deposit)}
                       onChange={(e) => setDeposit(e.target.value.replace(/\D/g, ''))}
                       placeholder="0"
-                      className={`${inputCls} pl-9 tabular-nums`}
+                      className={`${inputCls} pl-9 tabular-nums bg-slate-100 dark:bg-slate-800 cursor-not-allowed`}
                     />
                   </div>
                 </div>
@@ -537,6 +541,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
                     <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama Petugas Kasir</label>
+                    <input disabled={!isRwi} type="text" required value={petugasKasir} onChange={(e) => setPetugasKasir(e.target.value)} className={inputCls} />
+                  </div>
                 </div>
               </div>
             )}
@@ -555,6 +563,10 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                   <div>
                     <label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label>
                     <input disabled={!isRwi} type="text" required value={petugas} onChange={(e) => setPetugas(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Nama Petugas Kasir</label>
+                    <input disabled={!isRwi} type="text" required value={petugasKasir} onChange={(e) => setPetugasKasir(e.target.value)} className={inputCls} />
                   </div>
                 </div>
               </div>
@@ -690,7 +702,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     </td>
                     <td className="px-3 py-2">{r.keterangan || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
-                    {!isRwi && <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>}
+                    <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
                   </tr>
                 ))
               )}
