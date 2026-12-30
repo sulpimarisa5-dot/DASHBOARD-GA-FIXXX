@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 
 export interface ParkingCardAuditEntry {
   id: string;
-  kind: 'fisik' | 'pasien';
+  kind: 'fisik' | 'pasien' | 'hasil';
   vehicleType: 'Mobil' | 'Motor';
   cardNumber: string; // e.g. 'RWI 1'
   // Fisik fields
@@ -14,6 +14,11 @@ export interface ParkingCardAuditEntry {
   tanggalPeminjaman?: string;
   returned?: string; // 'true' when completed/returned
   tanggalKembali?: string;
+  // Hasil audit fields (snapshot saat Sesuai/Tidak Sesuai diklik)
+  hasilAudit?: 'Sesuai' | 'Tidak Sesuai';
+  totalAudit?: string;
+  adaDiRegist?: string;
+  adaDiPasien?: string;
   // Shared metadata
   tanggalAudit?: string;
   petugas?: string;
@@ -124,12 +129,13 @@ export async function exportParkingCardAuditExcel(opts: {
     });
   }
 
-  const adaDiPosCount = allCards.filter((c) => c.fisik?.statusFisik === 'Ada').length;
+  const adaDiPosCount = allCards.filter((c) => c.fisik?.statusFisik === 'Ada' && !c.pasien).length;
   const diPasienCount = allCards.filter((c) => Boolean(c.pasien)).length;
   const rusakHilangCount = allCards.filter(
     (c) => c.fisik?.statusFisik === 'Rusak' || c.fisik?.statusFisik === 'Hilang',
   ).length;
 
+  const hasilAudit = entries.find((e) => e.kind === 'hasil');
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mayapada Hospital Kuningan - General Affairs Operations';
   wb.created = new Date();
@@ -198,7 +204,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:M3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: ${TOTAL_PARKING_RWI_CARDS} (Mobil RWI 1-85 & Motor RWI 1-30)`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: ${TOTAL_PARKING_RWI_CARDS} (Mobil RWI 1-85 & Motor RWI 1-30)${hasilAudit?.hasilAudit ? `   |   Hasil Audit: ${hasilAudit.hasilAudit} (Total ${hasilAudit.totalAudit || '-'} = Regist ${hasilAudit.adaDiRegist || '-'} + Pasien ${hasilAudit.adaDiPasien || '-'})` : ''}`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -220,8 +226,8 @@ export async function exportParkingCardAuditExcel(opts: {
     {
       range: 'A5:C5',
       valRange: 'A6:C6',
-      label: 'TOTAL KARTU TERDAFTAR',
-      value: TOTAL_PARKING_RWI_CARDS,
+      label: 'TOTAL (REGIST + PASIEN)',
+      value: adaDiPosCount + diPasienCount,
       bg: 'FFEFF6FF',
       accent: 'FF0A366C',
       valColor: 'FF0A366C',
@@ -229,7 +235,7 @@ export async function exportParkingCardAuditExcel(opts: {
     {
       range: 'D5:F5',
       valRange: 'D6:F6',
-      label: 'FISIK KARTU ADA DI POS',
+      label: 'ADA DI REGIST',
       value: adaDiPosCount,
       bg: 'FFECFDF5',
       accent: 'FF00A859',
@@ -238,7 +244,7 @@ export async function exportParkingCardAuditExcel(opts: {
     {
       range: 'G5:J5',
       valRange: 'G6:J6',
-      label: 'KARTU BERADA DI PASIEN',
+      label: 'ADA DI PASIEN',
       value: diPasienCount,
       bg: 'FFF0F9FF',
       accent: 'FF0284C7',

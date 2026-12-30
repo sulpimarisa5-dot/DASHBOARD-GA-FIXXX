@@ -85,7 +85,7 @@ function decodeCardOption(raw: string): { vehicleType: 'Mobil' | 'Motor'; cardNu
 }
 
 export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspaceProps) {
-  const [mode, setMode] = useState<'fisik' | 'pasien'>('fisik');
+  const [mode, setMode] = useState<'total' | 'fisik' | 'pasien'>('total');
   const [entries, setEntries] = useState<ParkingCardAuditEntry[]>(() =>
     loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits'),
   );
@@ -130,7 +130,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   }, []);
 
   // Build latest fisik map & active pasien list
-  const { fisikMap, pasienMap, activeLoans, fisikKpi, pasienKpi } = useMemo(() => {
+  const { fisikMap, pasienMap, activeLoans, fisikKpi, pasienKpi, hasilAudit } = useMemo(() => {
     const fMap = new Map<string, ParkingCardAuditEntry>();
     const pMap = new Map<string, ParkingCardAuditEntry>();
     const loans: ParkingCardAuditEntry[] = [];
@@ -147,8 +147,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
     let adaCount = 0;
     let rusakHilangCount = 0;
-    for (const f of fMap.values()) {
-      if (f.statusFisik === 'Ada') adaCount += 1;
+    for (const [key, f] of fMap.entries()) {
+      // Kartu yang sedang di pasien tidak dihitung dobel di Regist.
+      if (f.statusFisik === 'Ada' && !pMap.has(key)) adaCount += 1;
       else if (f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') rusakHilangCount += 1;
     }
 
@@ -173,6 +174,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         overdue: overdueCount,
         total: loans.length,
       },
+      hasilAudit: entries.find((e) => e.kind === 'hasil') || null,
     };
   }, [entries]);
 
@@ -253,6 +255,31 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const next = entries.filter((x) => x.id !== id);
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
+  };
+
+  const adaDiRegist = fisikKpi.ada;
+  const adaDiPasien = pasienMap.size;
+  const totalAudit = adaDiRegist + adaDiPasien;
+
+  const handleSaveHasilAudit = (hasil: 'Sesuai' | 'Tidak Sesuai') => {
+    const record: ParkingCardAuditEntry = {
+      id: `pca-h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'hasil',
+      vehicleType: 'Mobil',
+      cardNumber: 'RWI 1',
+      hasilAudit: hasil,
+      totalAudit: String(totalAudit),
+      adaDiRegist: String(adaDiRegist),
+      adaDiPasien: String(adaDiPasien),
+      tanggalAudit: getTodayIso(),
+      petugas: userName || 'GA Operations',
+      updatedAt: new Date().toISOString(),
+    };
+    // Satu hasil audit terakhir saja, tersimpan & sinkron bersama data audit kartu.
+    const next = [record, ...entries.filter((x) => x.kind !== 'hasil')];
+    setEntries(next);
+    saveLocalCollection('parkingCardAudits', next);
+    showNotice(`Hasil audit disimpan: ${hasil} (Total ${totalAudit} = Regist ${adaDiRegist} + Pasien ${adaDiPasien}).`);
   };
 
   const handleExportExcel = async () => {
@@ -338,30 +365,6 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
             </div>
           </div>
 
-          <div className="inline-flex rounded-xl bg-white/10 p-1 gap-1 border border-white/15">
-            <button
-              type="button"
-              onClick={() => setMode('fisik')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                mode === 'fisik'
-                  ? 'bg-[#00A859] text-white shadow-sm'
-                  : 'text-white/85 hover:bg-white/10'
-              }`}
-            >
-              Fisik Kartu
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('pasien')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                mode === 'pasien'
-                  ? 'bg-[#00A859] text-white shadow-sm'
-                  : 'text-white/85 hover:bg-white/10'
-              }`}
-            >
-              Ada di Pasien
-            </button>
-          </div>
         </div>
         <div className="h-1.5 bg-[#00A859]" />
       </div>
@@ -372,26 +375,120 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         </div>
       )}
 
-      {mode === 'fisik' ? (
-        <div className="space-y-4">
-          {/* 3 KPI: Total, Ada di GA, Rusak / Hilang */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-[#0A366C] dark:text-sky-400 flex items-center justify-center shrink-0">
-                <CreditCard className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Total
-                </div>
-                <div className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">
-                  {fisikKpi.total}
-                </div>
-              </div>
+      {/* 3 Kartu: TOTAL = ADA DI REGIST + ADA DI PASIEN (klik untuk membuka bagiannya) */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <button
+          type="button"
+          onClick={() => setMode('total')}
+          className={`rounded-2xl bg-white dark:bg-[#0B1528] border shadow-sm px-3 sm:px-4 py-3.5 flex items-center gap-2.5 sm:gap-3 text-left cursor-pointer transition-all hover:brightness-[0.98] ${mode === 'total' ? 'border-[#0A366C] ring-2 ring-[#0A366C]/30 dark:border-sky-400 dark:ring-sky-400/30' : 'border-slate-200 dark:border-slate-800'}`}
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-[#0A366C] dark:text-sky-400 flex items-center justify-center shrink-0">
+            <CreditCard className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total</div>
+            <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">{totalAudit}</div>
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+              {hasilAudit?.hasilAudit ? `Hasil: ${hasilAudit.hasilAudit}` : 'Regist + Pasien'}
             </div>
+          </div>
+        </button>
 
+        <button
+          type="button"
+          onClick={() => setMode('fisik')}
+          className={`rounded-2xl bg-white dark:bg-[#0B1528] border shadow-sm px-3 sm:px-4 py-3.5 flex items-center gap-2.5 sm:gap-3 text-left cursor-pointer transition-all hover:brightness-[0.98] ${mode === 'fisik' ? 'border-[#00A859] ring-2 ring-[#00A859]/30' : 'border-slate-200 dark:border-slate-800'}`}
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#00A859] dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Ada di Regist</div>
+            <div className="text-xl sm:text-2xl font-extrabold text-[#00A859] dark:text-emerald-400 tabular-nums leading-tight">{adaDiRegist}</div>
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">Fisik Kartu</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMode('pasien')}
+          className={`rounded-2xl bg-white dark:bg-[#0B1528] border shadow-sm px-3 sm:px-4 py-3.5 flex items-center gap-2.5 sm:gap-3 text-left cursor-pointer transition-all hover:brightness-[0.98] ${mode === 'pasien' ? 'border-[#00A859] ring-2 ring-[#00A859]/30' : 'border-slate-200 dark:border-slate-800'}`}
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-[#0A366C] dark:text-sky-400 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Ada di Pasien</div>
+            <div className="text-xl sm:text-2xl font-extrabold text-[#0A366C] dark:text-sky-400 tabular-nums leading-tight">{adaDiPasien}</div>
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">Kartu di pasien</div>
+          </div>
+        </button>
+      </div>
+
+      {mode === 'total' ? (
+        <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">Hasil Audit Kartu Parkir</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Total <b className="text-slate-800 dark:text-slate-100 tabular-nums">{totalAudit}</b> = Ada di Regist{' '}
+                <b className="text-[#00A859] tabular-nums">{adaDiRegist}</b> + Ada di Pasien{' '}
+                <b className="text-[#0A366C] dark:text-sky-400 tabular-nums">{adaDiPasien}</b>
+                {' '}dari {TOTAL_PARKING_RWI_CARDS} kartu terdaftar
+                {totalAudit === TOTAL_PARKING_RWI_CARDS ? ' — jumlah lengkap.' : ` — selisih ${TOTAL_PARKING_RWI_CARDS - totalAudit} kartu.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
+              <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
+            </button>
           </div>
 
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleSaveHasilAudit('Sesuai')}
+              className={`py-3 rounded-xl text-sm font-extrabold cursor-pointer transition-colors ${hasilAudit?.hasilAudit === 'Sesuai' ? 'bg-[#00A859] text-white shadow-sm' : 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950'}`}
+            >
+              ✓ Sesuai
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveHasilAudit('Tidak Sesuai')}
+              className={`py-3 rounded-xl text-sm font-extrabold cursor-pointer transition-colors ${hasilAudit?.hasilAudit === 'Tidak Sesuai' ? 'bg-rose-600 text-white shadow-sm' : 'bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950'}`}
+            >
+              ✕ Tidak Sesuai
+            </button>
+          </div>
+
+          {hasilAudit?.hasilAudit && (
+            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              Terakhir: <span className={hasilAudit.hasilAudit === 'Sesuai' ? 'text-[#00A859]' : 'text-rose-600'}>{hasilAudit.hasilAudit}</span>
+              {' '}· Total {hasilAudit.totalAudit || '-'} (Regist {hasilAudit.adaDiRegist || '-'} + Pasien {hasilAudit.adaDiPasien || '-'})
+              {hasilAudit.petugas ? ` · ${hasilAudit.petugas}` : ''}
+              {hasilAudit.tanggalAudit ? ` · ${hasilAudit.tanggalAudit}` : ''}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="w-3.5 h-3.5" /> Rusak / Hilang: {fisikKpi.rusakHilang}
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Aktif di Pasien: {pasienKpi.aktif}
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
+              <Clock className="w-3.5 h-3.5" /> Overdue (&gt;{OVERDUE_DAYS_THRESHOLD} Hari): {pasienKpi.overdue}
+            </span>
+          </div>
+        </div>
+      ) : mode === 'fisik' ? (
+        <div className="space-y-4">
           {/* 1 Baris Input (Jenis, No. RWI, Ada/Rusak/Hilang, Simpan) */}
           <form
             onSubmit={handleSaveFisik}
@@ -461,7 +558,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
                 <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Ada di GA
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Ada di Regist
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
                   <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" /> Rusak
@@ -508,51 +605,6 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         </div>
       ) : (
         <div className="space-y-4">
-          {/* 3 KPI: Aktif, Overdue, Total di Pasien */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#00A859] dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Aktif
-                </div>
-                <div className="text-xl font-extrabold text-[#00A859] dark:text-emerald-400 tabular-nums leading-tight">
-                  {pasienKpi.aktif}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <Clock className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Overdue (&gt;{OVERDUE_DAYS_THRESHOLD} Hari)
-                </div>
-                <div className="text-xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums leading-tight">
-                  {pasienKpi.overdue}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-[#0A366C] dark:text-sky-400 flex items-center justify-center shrink-0">
-                <Users className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Total di Pasien
-                </div>
-                <div className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">
-                  {pasienKpi.total}
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* 1 Baris Input (No. RWI, No. RM / Nama Pasien, Ruang, Tanggal Peminjaman, Simpan) */}
           <form
             onSubmit={handleSavePasien}
