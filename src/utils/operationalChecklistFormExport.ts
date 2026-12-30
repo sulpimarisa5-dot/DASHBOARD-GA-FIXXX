@@ -804,9 +804,9 @@ function populateUnitWorksheet(
         },
       ]
     : [
-        { startCol: 1, endCol: signThird, name: 'Diah Novita Sari', role: 'STAFF GA' },
-        { startCol: signThird + 1, endCol: signThird * 2, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-        { startCol: signThird * 2 + 1, endCol: signAreaEnd, name: 'Suwari', role: 'KADEPT FMSGA' },
+        { startCol: 1, endCol: signThird, name: '', role: 'STAFF GA' },
+        { startCol: signThird + 1, endCol: signThird * 2, name: '', role: 'KANIT GA' },
+        { startCol: signThird * 2 + 1, endCol: signAreaEnd, name: '', role: 'KADEPT FMSGA' },
       ];
 
   ws.getRow(signStartRow).height = 16;
@@ -837,13 +837,13 @@ function populateUnitWorksheet(
     const membuatCell = ws.getCell(signStartRow + 1, 1);
     membuatCell.value = 'Membuat,';
     membuatCell.font = { name: 'Calibri', size: 9, bold: true };
-    membuatCell.alignment = { vertical: 'middle', horizontal: 'left' };
+    membuatCell.alignment = { vertical: 'middle', horizontal: 'center' };
     safeMergeCells(ws, signStartRow + 1, signThird + 1, signStartRow + 1, signAreaEnd);
   }
   const menyetujuiCell = ws.getCell(signStartRow + 1, isAmbulanceUnit ? 1 : signThird + 1);
   menyetujuiCell.value = 'Menyetujui,';
   menyetujuiCell.font = { name: 'Calibri', size: 9, bold: true };
-  menyetujuiCell.alignment = { vertical: 'middle', horizontal: isAmbulanceUnit ? 'center' : 'left' };
+  menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
   for (const block of wetSignBlocks) {
     // Ruang tanda tangan kosong di atas nama.
@@ -853,13 +853,14 @@ function populateUnitWorksheet(
     const nameCell = ws.getCell(signStartRow + 3, block.startCol);
     nameCell.value = block.name;
     nameCell.font = { name: 'Calibri', size: 9, bold: true, underline: true };
-    nameCell.alignment = { vertical: 'middle', horizontal: block.name === 'Diah Novita Sari' ? 'left' : 'center' };
+    nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    if (!isAmbulanceUnit) { const lineStart = block.startCol + Math.floor((block.endCol-block.startCol+1)*0.25); const lineEnd = block.startCol + Math.ceil((block.endCol-block.startCol+1)*0.75); for (let c=lineStart;c<=lineEnd;c++) ws.getCell(signStartRow+3,c).border={bottom:{style:'thin'}}; }
 
     safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
     const roleCell = ws.getCell(signStartRow + 4, block.startCol);
     roleCell.value = block.role;
     roleCell.font = { name: 'Calibri', size: 9, bold: true };
-    roleCell.alignment = { vertical: 'middle', horizontal: block.name === 'Diah Novita Sari' ? 'left' : 'center', wrapText: true };
+    roleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   }
 
   // Right bottom: KETERANGAN & FORM CODE
