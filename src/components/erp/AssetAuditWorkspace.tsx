@@ -16,7 +16,7 @@ import type {
   AssetRecord,
   AssetTransferRecord,
 } from '../../types/erp';
-import { exportAssetMaintenancePdf } from '../../utils/assetMaintenancePdf';
+import { exportAssetAuditPdf } from '../../utils/assetAuditPdf';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import {
   DATA_MUTATED_EVENT,
@@ -346,13 +346,15 @@ export function AssetAuditWorkspace({
     Keterangan: row.keterangan || '-',
   }));
 
-  const handleExportAssetPdf = (code: string) => {
-    const asset = assetByCode.get(code.trim().toUpperCase());
-    exportAssetMaintenancePdf({
-      assetCode: code,
+  const handleExportAssetPdf = (entry: AuditEntry) => {
+    const normCode = entry.assetCode.trim().toUpperCase();
+    const asset = assetByCode.get(normCode);
+    exportAssetAuditPdf({
+      auditEntry: entry,
+      auditHistory: audits.filter((a) => a.assetCode.trim().toUpperCase() === normCode),
       asset,
-      maintenanceList: maintenance.filter((m) => m.assetCode === code),
-      transferList: transfers.filter((t) => t.assetCode === code),
+      transferList: transfers.filter((t) => t.assetCode.trim().toUpperCase() === normCode),
+      maintenanceList: maintenance.filter((m) => m.assetCode.trim().toUpperCase() === normCode),
       generatedBy: userName,
     });
   };
@@ -781,7 +783,7 @@ export function AssetAuditWorkspace({
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             <button
                               type="button"
-                              onClick={() => handleExportAssetPdf(row.assetCode)}
+                              onClick={() => handleExportAssetPdf(row)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                             >
                               <FileText className="w-3 h-3 text-rose-600" />
