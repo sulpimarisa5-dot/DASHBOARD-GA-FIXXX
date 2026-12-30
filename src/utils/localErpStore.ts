@@ -2638,3 +2638,7 @@ if (typeof window !== 'undefined') {
     notifyLocalMutated: notifyLocalDataMutated,
   });
 }
+
+export function syncOverdueWashWeeklySlaToDb(_source = 'vehicle-wash-monitor'): void {
+  // Temuan Weekly dihitung langsung dari jadwal terlewat; tidak ada salinan terpisah.
+}

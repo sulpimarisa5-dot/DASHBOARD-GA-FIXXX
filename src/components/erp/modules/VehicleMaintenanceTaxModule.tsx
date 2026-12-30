@@ -1105,17 +1105,6 @@ export function VehicleMaintenanceModule({
     [filteredWashRecords],
   );
 
-  useEffect(() => {
-    if (!cleaningUnit || cleaningUnit.mode !== 'mengisi') return;
-    const key = `${cleaningUnit.plateNumber}|${getTodayIso()}`;
-    if (autoOpenedCleaningRef.current === key) return;
-    const target = todayWashRecords[0];
-    if (target) {
-      autoOpenedCleaningRef.current = key;
-      handleOpenWashRealization(target);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleaningUnit, todayWashRecords]);
 
   const formatDdMmYyTime = (iso?: string) => {
     if (!iso) return '-';
@@ -2628,7 +2617,7 @@ export function VehicleMaintenanceModule({
       {/* ==================== MODAL: REALISASI PEMBERSIHAN KENDARAAN ==================== */}
       {activeWashRealization && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
+          className={cleaningUnit?.mode === 'mengisi' ? "w-full py-2" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"}
           role="dialog"
           aria-modal="true"
         >

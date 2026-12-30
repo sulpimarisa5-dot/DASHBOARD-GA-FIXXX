@@ -4,7 +4,7 @@
  */
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { PortalFmsgaView } from './components/PortalFmsgaView';
 import { ErpLoginView } from './components/erp/ErpLoginView';
 import { ErpSidebar } from './components/erp/ErpSidebar';
@@ -14,33 +14,29 @@ import { GoogleSheetsSyncModal } from './components/erp/GoogleSheetsSyncModal';
 import { PdfSignatureSettingsModal } from './components/erp/PdfSignatureSettingsModal';
 import { PublicMeetingBookingView } from './components/erp/PublicMeetingBookingView';
 import { PublicVehicleChecklistView } from './components/erp/PublicVehicleChecklistView';
-import { AssetManagementModule } from './components/erp/modules/AssetManagementModule';
-import { AuditCenterModule } from './components/erp/modules/AuditCenterModule';
-import { CardsModule } from './components/erp/modules/CardsModule';
-import { DashboardModule } from './components/erp/modules/DashboardModule';
-import { DatabaseWorksheetModule } from './components/erp/modules/DatabaseWorksheetModule';
-import { DivisionOperationsModule } from './components/erp/modules/DivisionOperationsModule';
-import { FleetManagementModule } from './components/erp/modules/FleetManagementModule';
-import { GoogleDriveModule } from './components/erp/modules/GoogleDriveModule';
-import { BenefitPasienModule } from './components/erp/modules/BenefitPasienModule';
-import { HygieneModule } from './components/erp/modules/HygieneModule';
-import { LinenModule } from './components/erp/modules/LinenModule';
-import {
-  DashboardAccessSettingsModule,
-  MasterDataModule,
-  SettingsModule,
-  UserManagementModule,
-} from './components/erp/modules/MasterDataUsersSettingsModule';
-import { MortuaryModule } from './components/erp/modules/MortuaryModule';
-import { ParkingRevenueModule } from './components/erp/modules/ParkingRevenueModule';
-import { ReportCenterModule } from './components/erp/modules/ReportCenterModule';
-import { SecurityCctvModule } from './components/erp/modules/SecurityCctvModule';
-import { SecuritySlaModule } from './components/erp/modules/SecuritySlaModule';
-import { SlaInspectionModule } from './components/erp/modules/SlaInspectionModule';
-import {
-  VehicleMaintenanceModule,
-  VehicleTaxModule,
-} from './components/erp/modules/VehicleMaintenanceTaxModule';
+const AssetManagementModule = lazy(() => import('./components/erp/modules/AssetManagementModule').then(m => ({ default: m.AssetManagementModule })));
+const AuditCenterModule = lazy(() => import('./components/erp/modules/AuditCenterModule').then(m => ({ default: m.AuditCenterModule })));
+const CardsModule = lazy(() => import('./components/erp/modules/CardsModule').then(m => ({ default: m.CardsModule })));
+const DashboardModule = lazy(() => import('./components/erp/modules/DashboardModule').then(m => ({ default: m.DashboardModule })));
+const DatabaseWorksheetModule = lazy(() => import('./components/erp/modules/DatabaseWorksheetModule').then(m => ({ default: m.DatabaseWorksheetModule })));
+const DivisionOperationsModule = lazy(() => import('./components/erp/modules/DivisionOperationsModule').then(m => ({ default: m.DivisionOperationsModule })));
+const FleetManagementModule = lazy(() => import('./components/erp/modules/FleetManagementModule').then(m => ({ default: m.FleetManagementModule })));
+const GoogleDriveModule = lazy(() => import('./components/erp/modules/GoogleDriveModule').then(m => ({ default: m.GoogleDriveModule })));
+const BenefitPasienModule = lazy(() => import('./components/erp/modules/BenefitPasienModule').then(m => ({ default: m.BenefitPasienModule })));
+const HygieneModule = lazy(() => import('./components/erp/modules/HygieneModule').then(m => ({ default: m.HygieneModule })));
+const LinenModule = lazy(() => import('./components/erp/modules/LinenModule').then(m => ({ default: m.LinenModule })));
+const DashboardAccessSettingsModule = lazy(() => import('./components/erp/modules/MasterDataUsersSettingsModule').then(m => ({ default: m.DashboardAccessSettingsModule })));
+const MasterDataModule = lazy(() => import('./components/erp/modules/MasterDataUsersSettingsModule').then(m => ({ default: m.MasterDataModule })));
+const SettingsModule = lazy(() => import('./components/erp/modules/MasterDataUsersSettingsModule').then(m => ({ default: m.SettingsModule })));
+const UserManagementModule = lazy(() => import('./components/erp/modules/MasterDataUsersSettingsModule').then(m => ({ default: m.UserManagementModule })));
+const MortuaryModule = lazy(() => import('./components/erp/modules/MortuaryModule').then(m => ({ default: m.MortuaryModule })));
+const ParkingRevenueModule = lazy(() => import('./components/erp/modules/ParkingRevenueModule').then(m => ({ default: m.ParkingRevenueModule })));
+const ReportCenterModule = lazy(() => import('./components/erp/modules/ReportCenterModule').then(m => ({ default: m.ReportCenterModule })));
+const SecurityCctvModule = lazy(() => import('./components/erp/modules/SecurityCctvModule').then(m => ({ default: m.SecurityCctvModule })));
+const SecuritySlaModule = lazy(() => import('./components/erp/modules/SecuritySlaModule').then(m => ({ default: m.SecuritySlaModule })));
+const SlaInspectionModule = lazy(() => import('./components/erp/modules/SlaInspectionModule').then(m => ({ default: m.SlaInspectionModule })));
+const VehicleMaintenanceModule = lazy(() => import('./components/erp/modules/VehicleMaintenanceTaxModule').then(m => ({ default: m.VehicleMaintenanceModule })));
+const VehicleTaxModule = lazy(() => import('./components/erp/modules/VehicleMaintenanceTaxModule').then(m => ({ default: m.VehicleTaxModule })));
 import type {
   AssetCategoryRecord,
   DashboardAccessRules,
@@ -1485,7 +1481,7 @@ export default function App() {
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               className="space-y-4"
             >
-              {renderActiveModule()}
+              <Suspense fallback={<div className="p-6 text-xs text-slate-500">Memuat...</div>}>{renderActiveModule()}</Suspense>
             </motion.div>
           </AnimatePresence>
         </main>
