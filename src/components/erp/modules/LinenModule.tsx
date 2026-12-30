@@ -50,7 +50,7 @@ export interface LinenMutationRecord {
   jenisMutasi: string;
   ukuran?: string; spesifikasi?: string; kepemilikan?: string; kondisi?: string;
   senderNik?: string; senderJabatan?: string; senderLantai?: string; senderUnit?: string;
-  receiverNik?: string; receiverJabatan?: string; receiverLantai?: string; receiverUnit?: string;
+  approverName?: string; approverSignature?: string; receiverNik?: string; receiverJabatan?: string; receiverLantai?: string; receiverUnit?: string;
   tanggal: string;
   jumlah: number;
   unitTujuan: string;
@@ -176,6 +176,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [mutSenderSig, setMutSenderSig] = useState('');
   const [mutReceiverName, setMutReceiverName] = useState('');
   const [mutReceiverSig, setMutReceiverSig] = useState('');
+  const [mutApproverName, setMutApproverName] = useState(''); const [mutApproverSig, setMutApproverSig] = useState('');
 
   // Audit Linen form
   const [auditKode, setAuditKode] = useState('');
@@ -276,7 +277,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setMutSenderName('');
     setMutSenderSig('');
     setMutReceiverName('');
-    setMutReceiverSig('');
+    setMutReceiverSig(''); setMutApproverName(''); setMutApproverSig('');
     setMutasiOpen(true);
   };
 
@@ -344,7 +345,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       senderName: mutSenderName.trim(),
       senderSignature: mutSenderSig,
       receiverName: mutReceiverName.trim(),
-      receiverSignature: mutReceiverSig,
+      receiverSignature: mutReceiverSig, approverName: mutApproverName, approverSignature: mutApproverSig,
       createdAt: new Date().toISOString(),
     };
     const nextMutations = [newMut, ...mutations];
@@ -1189,7 +1190,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   required
                   value={ukuran}
                   onChange={(e) => setUkuran(e.target.value)}
-                  placeholder="Masukkan ukuran"
+                  placeholder="Masukkan ukuran" /><datalist id="linen-ukuran-mutasi">{[...new Set(linens.map((l)=>l.ukuran))].map((u)=>(<option key={u} value={u} />))}</datalist><input type="hidden"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
               </div>
@@ -1326,30 +1327,16 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
             <div className="space-y-3"><h3 className="text-xs font-bold">A. Rincian Linen</h3>
 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label className="block text-xs font-semibold mb-1">Tanggal</label><MayapadaDatePicker required value={mutTanggal} onChange={setMutTanggal} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Jenis Mutasi</label><select value={mutJenis} onChange={(e)=>setMutJenis(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Linen Hutang">Linen Hutang</option><option value="Linen Retur">Linen Retur</option><option value="Linen Serah Terima Harian">Linen Serah Terima Harian</option><option value="Peminjaman Linen">Peminjaman Linen</option></select></div></div>
-<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Nama Linen</label><input type="text" required list="linen-names-mutasi" value={mutNama} onChange={(e)=>{setMutNama(e.target.value); const m=linens.find((l)=>l.namaLinen===e.target.value); if(m){setMutKodeLinen(m.kodeLinen); setMutUkuran(m.ukuran); setMutSpesifikasi(m.spesifikasi); setMutKepemilikan(m.kepemilikan); setMutKondisi(m.kondisi);}}} placeholder="Masukkan nama linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><datalist id="linen-names-mutasi">{linens.map((l)=>(<option key={l.id} value={l.namaLinen} />))}</datalist></div><div><label className="block text-xs font-semibold mb-1">Ukuran</label><input type="text" value={mutUkuran} onChange={(e)=>setMutUkuran(e.target.value)} placeholder="Masukkan ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" value={mutSpesifikasi} onChange={(e)=>setMutSpesifikasi(e.target.value)} placeholder="Masukkan spesifikasi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div></div>
-<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><input type="text" value={mutKepemilikan} onChange={(e)=>setMutKepemilikan(e.target.value)} placeholder="Masukkan kepemilikan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Kondisi</label><input type="text" value={mutKondisi} onChange={(e)=>setMutKondisi(e.target.value)} placeholder="Masukkan kondisi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={mutKeterangan} onChange={(e)=>setMutKeterangan(e.target.value)} placeholder="Masukkan keterangan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div></div></div>
+<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Nama Linen</label><input type="text" required list="linen-names-mutasi" value={mutNama} onChange={(e)=>{setMutNama(e.target.value); const m=linens.find((l)=>l.namaLinen.trim().toLowerCase()===e.target.value.trim().toLowerCase() && l.ukuran.trim().toLowerCase()===mutUkuran.trim().toLowerCase()); if(m){setMutKodeLinen(m.kodeLinen); setMutSpesifikasi(m.spesifikasi); setMutKepemilikan(m.kepemilikan);}}} placeholder="Masukkan nama linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><datalist id="linen-names-mutasi">{linens.map((l)=>(<option key={l.id} value={l.namaLinen} />))}</datalist></div><div><label className="block text-xs font-semibold mb-1">Ukuran</label><input type="text" list="linen-ukuran-mutasi" value={mutUkuran} onChange={(e)=>{setMutUkuran(e.target.value); const m=linens.find((l)=>l.namaLinen.trim().toLowerCase()===mutNama.trim().toLowerCase() && l.ukuran.trim().toLowerCase()===e.target.value.trim().toLowerCase()); if(m){setMutKodeLinen(m.kodeLinen); setMutSpesifikasi(m.spesifikasi); setMutKepemilikan(m.kepemilikan);}}} placeholder="Masukkan ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" readOnly={Boolean(mutSpesifikasi && mutKepemilikan)} value={mutSpesifikasi} onChange={(e)=>setMutSpesifikasi(e.target.value)} placeholder="Otomatis dari Nama Linen dan Ukuran" className={`w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs ${mutSpesifikasi && mutKepemilikan ? "bg-slate-100 dark:bg-slate-800 cursor-not-allowed" : "bg-white dark:bg-slate-900"}`} /></div></div>
+<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><input type="text" readOnly={Boolean(mutSpesifikasi && mutKepemilikan)} value={mutKepemilikan} onChange={(e)=>setMutKepemilikan(e.target.value)} placeholder="Otomatis dari Nama Linen dan Ukuran" className={`w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs ${mutSpesifikasi && mutKepemilikan ? "bg-slate-100 dark:bg-slate-800 cursor-not-allowed" : "bg-white dark:bg-slate-900"}`} /></div><div><label className="block text-xs font-semibold mb-1">Kondisi</label><input type="text" value={mutKondisi} onChange={(e)=>setMutKondisi(e.target.value)} placeholder="Masukkan kondisi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={mutKeterangan} onChange={(e)=>setMutKeterangan(e.target.value)} placeholder="Masukkan keterangan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div></div></div>
 <div className="space-y-3"><h3 className="text-xs font-bold">B. Pihak Serah - Terima</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menyerahkan</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutSenderName} onChange={(e)=>setMutSenderName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutSenderNik} onChange={(e)=>setMutSenderNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutSenderJabatan} onChange={(e)=>setMutSenderJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><input type="text" readOnly value="Basement" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><input type="text" readOnly value="Central Linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div></div><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menerima</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutReceiverName} onChange={(e)=>setMutReceiverName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutReceiverNik} onChange={(e)=>setMutReceiverNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutReceiverJabatan} onChange={(e)=>setMutReceiverJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><select value={mutReceiverLantai} onChange={(e)=>setMutReceiverLantai(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Basement">Basement</option><option value="Lantai 1">Lantai 1</option><option value="Lantai 2">Lantai 2</option><option value="Lantai 3">Lantai 3</option><option value="Lantai 5">Lantai 5</option><option value="Lantai 6">Lantai 6</option><option value="Lantai 7">Lantai 7</option><option value="Lantai 8">Lantai 8</option><option value="Lantai 9">Lantai 9</option><option value="Lantai 15 Binakarsa">Lantai 15 Binakarsa</option><option value="Central">Central</option></select></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><select value={mutReceiverUnit} onChange={(e)=>setMutReceiverUnit(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="IPD">IPD</option><option value="ICU">ICU</option><option value="LDR">LDR</option><option value="ENDOSCOPY">ENDOSCOPY</option><option value="HD">HD</option><option value="CATHLAB">CATHLAB</option><option value="POLI 5">POLI 5</option><option value="POLI 3">POLI 3</option><option value="POLI 2">POLI 2</option><option value="POLI 1">POLI 1</option><option value="FISIO">FISIO</option><option value="MCU">MCU</option><option value="RADIOLOGI">RADIOLOGI</option><option value="IGD">IGD</option><option value="OT">OT</option><option value="CSSD">CSSD</option><option value="SITPEC">SITPEC</option><option value="ICCU">ICCU</option></select></div></div></div></div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <SignaturePad
-                label="Tanda Tangan yang menyerahkan"
-                value={mutSenderSig}
-                onChange={setMutSenderSig}
-                height={96}
-                nameValue={mutSenderName}
-                onNameChange={setMutSenderName}
-                namePlaceholder="Nama yang menyerahkan"
-              />
-              <SignaturePad
-                label="Tanda Tangan yang menerima"
-                value={mutReceiverSig}
-                onChange={setMutReceiverSig}
-                height={96}
-                nameValue={mutReceiverName}
-                onNameChange={setMutReceiverName}
-                namePlaceholder="Nama yang menerima"
-              />
-            </div>
+            <div className="space-y-2"><h3 className="text-xs font-bold">C. Tanda Tangan</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <SignaturePad label="Yang Menyerahkan" value={mutSenderSig} onChange={setMutSenderSig} height={96} nameValue={mutSenderName} onNameChange={setMutSenderName} namePlaceholder="Nama yang menyerahkan linen" />
+              <SignaturePad label="Yang Menerima" value={mutReceiverSig} onChange={setMutReceiverSig} height={96} nameValue={mutReceiverName} onNameChange={setMutReceiverName} namePlaceholder="Nama yang menerima linen" />
+              <SignaturePad label="Mengetahui" value={mutApproverSig} onChange={setMutApproverSig} height={96} nameValue={mutApproverName} onNameChange={setMutApproverName} namePlaceholder="Nama GA/Atasan/Central Linen" />
+            </div></div>
 
             {error && (
               <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
