@@ -1140,6 +1140,11 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.assets=[]; merged.assetTransfers=[]; merged.assetMaintenance=[]; merged.assetAudits=[];
       merged.version=10; merged.updatedAt=new Date().toISOString(); persistLocalDb(merged);
     }
+    // Hilangkan data aset MH03NMAA2666 (30 Des 2026)
+    merged.assets=(merged.assets||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
+    merged.assetTransfers=(merged.assetTransfers||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
+    merged.assetMaintenance=(merged.assetMaintenance||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
+    merged.assetAudits=(merged.assetAudits||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
@@ -1184,6 +1189,7 @@ export function applyRemoteDbPatch(
 ): void {
   const current = loadLocalErpDb();
   const changed = mutator(current);
+  current.assets=(current.assets||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetTransfers=(current.assetTransfers||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetMaintenance=(current.assetMaintenance||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetAudits=(current.assetAudits||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
   if (!changed) return;
   current.updatedAt = new Date().toISOString();
   inMemoryDbCache = current;
