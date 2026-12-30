@@ -1181,43 +1181,11 @@ export function LinenModule({ userName }: LinenModuleProps) {
               </div>
             </div>
 
-            {/* Baris 2: Kiri Ukuran, Tengah Kepemilikan (Vendor / MHKN), Kanan Kondisi (Baik / Rusak) */}
+            {/* Baris 2: Kiri Kepemilikan, Tengah Ukuran, Kanan Kondisi */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Ukuran</label>
-                <input
-                  type="text"
-                  required
-                  value={ukuran}
-                  onChange={(e) => setUkuran(e.target.value)}
-                  placeholder="Masukkan ukuran" /><datalist id="linen-ukuran-mutasi">{[...new Set(linens.map((l)=>l.ukuran))].map((u)=>(<option key={u} value={u} />))}</datalist><input type="hidden"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Kepemilikan</label>
-                <select
-                  required
-                  value={kepemilikan}
-                  onChange={(e) => setKepemilikan(e.target.value as 'Vendor' | 'MHKN')}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Vendor">Vendor</option>
-                  <option value="MHKN">MHKN</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Kondisi</label>
-                <select
-                  required
-                  value={kondisi}
-                  onChange={(e) => setKondisi(e.target.value as 'Baik' | 'Rusak')}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Baik">Baik</option>
-                  <option value="Rusak">Rusak</option>
-                </select>
-              </div>
+              <div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><select required value={kepemilikan} onChange={(e) => setKepemilikan(e.target.value as 'Vendor' | 'MHKN')} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Vendor">Vendor</option><option value="MHKN">MHKN</option></select></div>
+              <div><label className="block text-xs font-semibold mb-1">Ukuran</label><input type="text" required value={ukuran} onChange={(e) => setUkuran(e.target.value)} placeholder="Masukkan ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Kondisi</label><select required value={kondisi} onChange={(e) => setKondisi(e.target.value as 'Baik' | 'Rusak')} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Baik">Baik</option><option value="Rusak">Rusak</option></select></div>
             </div>
 
             {/* Baris 3: Kiri Lantai (Basement autolock), Kanan Lokasi (Linen Central autolock) */}
