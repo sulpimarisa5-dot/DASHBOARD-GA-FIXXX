@@ -143,11 +143,11 @@ export function MayapadaDatePicker({
   }>({ top: 0, left: 0, width: 320, maxHeight: 420 });
 
   const initialMonthIdx = useMemo(
-    () => parseMonthIndex(cleanValue || cleanMin || todayIso),
-    [cleanValue, cleanMin, todayIso],
+    () => parseMonthIndex(cleanValue || todayIso),
+    [cleanValue, todayIso],
   );
   const [monthRange, setMonthRange] = useState<{ start: number; end: number }>(() => ({
-    start: initialMonthIdx - 12,
+    start: initialMonthIdx - 6,
     end: initialMonthIdx + 12,
   }));
   const [visibleMonthIdx, setVisibleMonthIdx] = useState<number>(initialMonthIdx);
@@ -157,6 +157,7 @@ export function MayapadaDatePicker({
   const rafRef = useRef<number | null>(null);
   const hasScrolledInitialRef = useRef(false);
   const isPositioningRef = useRef(false);
+  const userHasScrolledRef = useRef(false);
 
   const isFullWidth = /\bw-full\b/.test(className);
 
@@ -199,37 +200,61 @@ export function MayapadaDatePicker({
     setPopoverStyle({ top, left, width: popW, maxHeight });
   }, []);
 
-  const scrollToMonth = useCallback((targetIdx: number, behavior: ScrollBehavior = 'smooth') => {
-    const container = scrollRef.current;
-    if (!container) return;
-    const key = monthIndexToKey(targetIdx);
-    const el = container.querySelector<HTMLElement>(`[data-month-key="${key}"]`);
-    if (el) {
-      const targetTop = Math.max(0, el.offsetTop - container.offsetTop);
-      if (behavior === 'smooth') {
-        container.scrollTo({ top: targetTop, behavior: 'smooth' });
-      } else {
-        isPositioningRef.current = true;
-        container.scrollTop = targetTop;
-        window.requestAnimationFrame(() => {
-          isPositioningRef.current = false;
-        });
-      }
-      setVisibleMonthIdx(targetIdx);
+  const getRelativeSectionTop = useCallback((container: HTMLElement, el: HTMLElement): number => {
+    return Math.max(
+      0,
+      container.scrollTop + (el.getBoundingClientRect().top - container.getBoundingClientRect().top),
+    );
+  }, []);
+
+  const unlockUserScroll = useCallback(() => {
+    if (userHasScrolledRef.current) return;
+    userHasScrolledRef.current = true;
+    if (scrollRef.current) {
+      scrollRef.current.style.scrollSnapType = 'y proximity';
     }
   }, []);
+
+  const scrollToMonth = useCallback(
+    (targetIdx: number, behavior: ScrollBehavior = 'smooth') => {
+      const container = scrollRef.current;
+      if (!container) return;
+      const key = monthIndexToKey(targetIdx);
+      const el = container.querySelector<HTMLElement>(`[data-month-key="${key}"]`);
+      if (el) {
+        const targetTop = getRelativeSectionTop(container, el);
+        if (behavior === 'smooth') {
+          unlockUserScroll();
+          container.scrollTo({ top: targetTop, behavior: 'smooth' });
+        } else {
+          isPositioningRef.current = true;
+          container.style.scrollSnapType = 'none';
+          container.scrollTop = targetTop;
+          window.requestAnimationFrame(() => {
+            isPositioningRef.current = false;
+          });
+        }
+        setVisibleMonthIdx(targetIdx);
+      }
+    },
+    [getRelativeSectionTop, unlockUserScroll],
+  );
 
   useEffect(() => {
     if (!open) {
       hasScrolledInitialRef.current = false;
       isPositioningRef.current = false;
+      userHasScrolledRef.current = false;
       return;
     }
-    const anchor = parseMonthIndex(cleanValue || cleanMin || todayIso);
+    const liveToday = getTodayIsoLocal();
+    const anchor = parseMonthIndex(cleanValue || liveToday);
+    userHasScrolledRef.current = false;
+    hasScrolledInitialRef.current = false;
     setMonthRange((prev) =>
       anchor >= prev.start + 2 && anchor <= prev.end - 2
         ? prev
-        : { start: anchor - 12, end: anchor + 12 },
+        : { start: anchor - 6, end: anchor + 12 },
     );
     setVisibleMonthIdx(anchor);
     updatePopoverPosition();
@@ -252,41 +277,45 @@ export function MayapadaDatePicker({
       window.removeEventListener('scroll', onScrollWindow, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, cleanValue, cleanMin, todayIso, updatePopoverPosition]);
+  }, [open, cleanValue, updatePopoverPosition]);
 
-  // Immediately position on the selected/current month before paint — zero auto-scroll animation
+  // Lock viewport statically on the current ongoing (or selected) month before paint — zero auto-scroll
   useLayoutEffect(() => {
-    if (!open || hasScrolledInitialRef.current) return;
+    if (!open || userHasScrolledRef.current) return;
     const container = scrollRef.current;
     if (!container) return;
-    const anchor = parseMonthIndex(cleanValue || cleanMin || todayIso);
+    const liveToday = getTodayIsoLocal();
+    const anchor = parseMonthIndex(cleanValue || liveToday);
     const key = monthIndexToKey(anchor);
     const el = container.querySelector<HTMLElement>(`[data-month-key="${key}"]`);
     if (el) {
       isPositioningRef.current = true;
-      container.scrollTop = Math.max(0, el.offsetTop - container.offsetTop);
+      container.style.scrollSnapType = 'none';
+      container.style.scrollBehavior = 'auto';
+      container.scrollTop = getRelativeSectionTop(container, el);
       setVisibleMonthIdx(anchor);
       hasScrolledInitialRef.current = true;
       window.requestAnimationFrame(() => {
         isPositioningRef.current = false;
       });
     }
-  }, [open, monthRange, cleanValue, cleanMin, todayIso]);
+  }, [open, isMobile, monthRange, cleanValue, getRelativeSectionTop]);
 
   const handleViewportScroll = useCallback(() => {
-    if (isPositioningRef.current) return;
+    // Never auto-update month header or expand range until the user has actively scrolled
+    if (!userHasScrolledRef.current || isPositioningRef.current) return;
     if (rafRef.current !== null) return;
     rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = null;
       const container = scrollRef.current;
-      if (!container || isPositioningRef.current) return;
+      if (!container || isPositioningRef.current || !userHasScrolledRef.current) return;
 
-      const containerTop = container.scrollTop;
+      const cRect = container.getBoundingClientRect();
       const sections = container.querySelectorAll<HTMLElement>('[data-month-idx]');
       let bestIdx = visibleMonthIdx;
       let bestDist = Number.POSITIVE_INFINITY;
       sections.forEach((sec) => {
-        const dist = Math.abs(sec.offsetTop - container.offsetTop - containerTop);
+        const dist = Math.abs(sec.getBoundingClientRect().top - cRect.top);
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = Number(sec.dataset.monthIdx);
@@ -441,11 +470,14 @@ export function MayapadaDatePicker({
         ))}
       </div>
 
-      {/* Scrollable Month Viewport with scroll-snap */}
+      {/* Scrollable Month Viewport (static on open; smooth snap-y activates once user scrolls) */}
       <div
         ref={scrollRef}
         onScroll={handleViewportScroll}
-        className="flex-1 overflow-y-auto px-3 pb-3 pt-1 divide-y divide-slate-200/50 dark:divide-slate-800/70 min-h-[240px]"
+        onWheel={unlockUserScroll}
+        onTouchMove={unlockUserScroll}
+        onPointerDown={unlockUserScroll}
+        className="relative flex-1 overflow-y-auto [overflow-anchor:none] px-3 pb-3 pt-1 divide-y divide-slate-200/50 dark:divide-slate-800/70 min-h-[240px]"
       >
         {months.map((mIdx) => {
           const mKey = monthIndexToKey(mIdx);

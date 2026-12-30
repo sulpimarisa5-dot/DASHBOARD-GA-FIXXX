@@ -62,6 +62,7 @@ import {
 } from '../../../utils/imageCompress';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { SignaturePad } from '../SignaturePad';
+import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import {
   CLEANING_SLOTS,
   formatWashTypeDisplay,
@@ -1733,19 +1734,19 @@ export function VehicleMaintenanceModule({
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900">
-                        <input
-                          type="date"
+                        <MayapadaDatePicker
                           aria-label="Tanggal mulai export riwayat pencucian (dd/mm/yy)"
                           value={washExportFrom}
-                          onChange={(e) => setWashExportFrom(e.target.value)}
+                          onChange={setWashExportFrom}
+                          hideIcon
                           className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
                         />
                         <span className="text-[10px] text-slate-400">-</span>
-                        <input
-                          type="date"
+                        <MayapadaDatePicker
                           aria-label="Tanggal akhir export riwayat pencucian (dd/mm/yy)"
                           value={washExportTo}
-                          onChange={(e) => setWashExportTo(e.target.value)}
+                          onChange={setWashExportTo}
+                          hideIcon
                           className="bg-transparent text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
                         />
                       </div>
@@ -2019,10 +2020,9 @@ export function VehicleMaintenanceModule({
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                       Tanggal Servis
                     </label>
-                    <input
-                      type="date"
+                    <MayapadaDatePicker
                       value={serviceDate}
-                      onChange={(e) => handleServisDateChange(e.target.value)}
+                      onChange={handleServisDateChange}
                       required
                       className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                     />
@@ -2037,11 +2037,10 @@ export function VehicleMaintenanceModule({
                           Otomatis +{isMotorSelected ? '1' : '6'} Bulan
                         </span>
                       </div>
-                      <input
-                        type="date"
+                      <MayapadaDatePicker
                         required
                         value={nextServiceDate}
-                        onChange={(e) => setNextServiceDate(e.target.value)}
+                        onChange={setNextServiceDate}
                         className="w-full px-2.5 py-2 rounded-xl border border-emerald-300/80 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs font-semibold"
                       />
                     </div>
@@ -2194,10 +2193,9 @@ export function VehicleMaintenanceModule({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Servis
                 </label>
-                <input
-                  type="date"
+                <MayapadaDatePicker
                   value={dahisServiceDate}
-                  onChange={(e) => setDahisServiceDate(e.target.value)}
+                  onChange={setDahisServiceDate}
                   required
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
@@ -2451,12 +2449,36 @@ export function VehicleMaintenanceModule({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                   Tanggal Pencucian
                 </label>
-                <input
-                  type="date"
+                <MayapadaDatePicker
                   value={washDate}
                   min={getTodayIso()}
-                  onChange={(e) => handleWashDateChange(e.target.value < getTodayIso() ? getTodayIso() : e.target.value)}
+                  onChange={(val) => handleWashDateChange(val && val < getTodayIso() ? getTodayIso() : val)}
                   required
+                  isDateDisabled={(iso) =>
+                    washModalVehicleMonthRecords.some(
+                      (w) => (w.washDate || '').trim().slice(0, 10) === iso,
+                    )
+                  }
+                  getDayTitle={(iso) => {
+                    const hit = washModalVehicleMonthRecords.find(
+                      (w) => (w.washDate || '').trim().slice(0, 10) === iso,
+                    );
+                    if (!hit) return undefined;
+                    const slot = getCleaningSlotKeyForRecord(hit);
+                    return `Sudah terjadwal ${slot || formatWashTypeDisplay(hit.washType)}`;
+                  }}
+                  renderDayBadge={(iso) => {
+                    const hit = washModalVehicleMonthRecords.find(
+                      (w) => (w.washDate || '').trim().slice(0, 10) === iso,
+                    );
+                    if (!hit) return null;
+                    const slot = getCleaningSlotKeyForRecord(hit);
+                    return (
+                      <span className="text-[8px] font-extrabold text-rose-600 dark:text-rose-400">
+                        {slot || 'ISI'}
+                      </span>
+                    );
+                  }}
                   className="w-full min-w-0 max-w-full box-border px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs transition-all focus:ring-2 focus:ring-[#0D3B7A]/40 hover:border-[#0D3B7A]"
                 />
                 {washModalOccupiedByDate && <p className="mt-1 text-[11px] font-semibold text-rose-600">Tanggal ini sudah terisi jadwal, pilih tanggal berikutnya.</p>}
@@ -3845,11 +3867,10 @@ export function VehicleTaxModule({
             </div>
             <div>
               <label className="block text-[11px] font-semibold mb-1">Jatuh Tempo</label>
-              <input
-                type="date"
+              <MayapadaDatePicker
                 required
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={setDueDate}
                 className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
               />
             </div>
