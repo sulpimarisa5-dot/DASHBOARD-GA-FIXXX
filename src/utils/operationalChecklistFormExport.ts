@@ -793,9 +793,9 @@ function populateUnitWorksheet(
   const signThird = Math.floor(signAreaEnd / 3);
   const wetSignBlocks = isAmbulanceUnit
     ? [
-        { startCol: 1, endCol: signQuarter, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+        { startCol: 1, endCol: signQuarter, name: '', role: 'KANIT GA' },
         { startCol: signQuarter + 1, endCol: signQuarter * 2, name: '', role: 'KANIT IGD' },
-        { startCol: signQuarter * 2 + 1, endCol: signQuarter * 3, name: 'Suwari', role: 'KADEPT FMSGA' },
+        { startCol: signQuarter * 2 + 1, endCol: signQuarter * 3, name: '', role: 'KADEPT FMSGA' },
         {
           startCol: signQuarter * 3 + 1,
           endCol: signAreaEnd,
@@ -854,7 +854,7 @@ function populateUnitWorksheet(
     nameCell.value = block.name;
     nameCell.font = { name: 'Calibri', size: 9, bold: true, underline: true };
     nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    if (!isAmbulanceUnit) { const lineStart = block.startCol + Math.floor((block.endCol-block.startCol+1)*0.25); const lineEnd = block.startCol + Math.ceil((block.endCol-block.startCol+1)*0.75); for (let c=lineStart;c<=lineEnd;c++) ws.getCell(signStartRow+3,c).border={bottom:{style:'thin'}}; }
+    { const lineStart = block.startCol + Math.floor((block.endCol-block.startCol+1)*0.25); const lineEnd = block.startCol + Math.ceil((block.endCol-block.startCol+1)*0.75); for (let c=lineStart;c<=lineEnd;c++) ws.getCell(signStartRow+3,c).border={bottom:{style:'thin'}}; }
 
     safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
     const roleCell = ws.getCell(signStartRow + 4, block.startCol);
@@ -1369,14 +1369,14 @@ export function exportOperationalMonthlyFormPdf(
     const roleY = nameY + 10;
     const wetSignBlocks = isAmbulanceUnit
       ? [
-          { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
+          { x: marginX, name: '', role: 'KANIT GA' },
           { x: marginX + wetSignBoxW, name: '', role: 'KANIT IGD' },
-          { x: marginX + wetSignBoxW * 2, name: 'Suwari', role: 'KADEPT FMSGA' },
+          { x: marginX + wetSignBoxW * 2, name: '', role: 'KADEPT FMSGA' },
           { x: marginX + wetSignBoxW * 3, name: '', role: 'KADEPT EMERGENCY AND CRITICAL' },
         ]
       : [
-          { x: marginX, name: 'Uly Puspita Sari', role: 'KANIT GA' },
-          { x: marginX + wetSignBoxW, name: 'Suwari', role: 'KADEPT FMSGA' },
+          { x: marginX, name: '', role: 'KANIT GA' },
+          { x: marginX + wetSignBoxW, name: '', role: 'KADEPT FMSGA' },
         ];
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
