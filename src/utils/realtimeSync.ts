@@ -931,7 +931,7 @@ async function handleIncomingRecordBatch(
             changed = true;
           }
         } else if (op.data) {
-        if (Number((op.data as any).createdAtMs||(op.data as any).updatedAtMs||op.incomingMs||0) <= 1798605949781) continue;
+        if (['assets','assetTransfers','assetMaintenance','assetAudits'].includes(op.sliceKey) ? Number((op.data as any).createdAtMs||(op.data as any).updatedAtMs||0) <= 1798606025000 : Number((op.data as any).createdAtMs||(op.data as any).updatedAtMs||op.incomingMs||0) <= 1798605949781) continue;
           atts[op.recordId] = op.data as unknown as LocalErpDatabase['attachments'][string];
           lastAttachmentHashes.set(op.recordId, hashString(stableStringify(op.data)));
           changed = true;

@@ -1136,6 +1136,10 @@ export function loadLocalErpDb(): LocalErpDatabase {
       try { for (let i=window.localStorage.length-1;i>=0;i--) { const k=window.localStorage.key(i); if(k && k.startsWith('mhkn_') && !k.includes('standalone_db') && !k.includes('session') && !k.includes('device_id')) window.localStorage.removeItem(k); } } catch {}
     }
 
+    if (!merged.version || merged.version < 10) {
+      merged.assets=[]; merged.assetTransfers=[]; merged.assetMaintenance=[]; merged.assetAudits=[];
+      merged.version=10; merged.updatedAt=new Date().toISOString(); persistLocalDb(merged);
+    }
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
