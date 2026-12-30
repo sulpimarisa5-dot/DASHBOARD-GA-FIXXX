@@ -2365,15 +2365,23 @@ export function AssetManagementModule({
                 accept="application/pdf"
                 required
                 className="w-full mt-2 text-xs"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
-                  const r = new FileReader();
-                  r.onload = () => {
-                    const data = String(r.result || '');
-                    setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: data }));
-                  };
-                  r.readAsDataURL(f);
+                  try {
+                    const { PDFDocument } = await import('pdf-lib');
+                    const bytes = new Uint8Array(await f.arrayBuffer());
+                    const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+                    pdf.setTitle(''); pdf.setAuthor(''); pdf.setSubject(''); pdf.setKeywords([]); pdf.setProducer(''); pdf.setCreator('');
+                    const compressed = await pdf.save({ useObjectStreams: true });
+                    const out = compressed.length < bytes.length ? compressed : bytes;
+                    let binary=''; out.forEach((b)=>{binary+=String.fromCharCode(b);});
+                    setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: `data:application/pdf;base64,${btoa(binary)}` }));
+                  } catch {
+                    const r = new FileReader();
+                    r.onload = () => setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: String(r.result || '') }));
+                    r.readAsDataURL(f);
+                  }
                 }}
               />
               {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF Berita Acara terlampir (akan otomatis digabung ke hasil Export PDF)</span>}
