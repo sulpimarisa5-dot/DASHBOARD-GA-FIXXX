@@ -105,7 +105,7 @@ export function AssetAuditWorkspace({
 
   // Right panel filter states
   const [searchQuery, setSearchQuery] = useState('');
-  const [exportFrom, setExportFrom] = useState(getTodayIso());
+  const [exportFrom, setExportFrom] = useState(()=>getTodayIso().slice(0,8)+'01');
   const [exportTo, setExportTo] = useState(getTodayIso());
   const [locationFilter, setLocationFilter] = useState('ALL');
 
@@ -284,7 +284,7 @@ export function AssetAuditWorkspace({
     setDitemukanDiRuang('');
     setKeterangan('');
     setKondisi('Baik');
-    setSaveNotice(`Hasil audit ${matchedAsset.assetCode} tersimpan & tersinkronisasi.`);
+    setInspectorName(''); setInspectorSignature(''); setOwnerName(''); setOwnerSignature(''); setSaveNotice(`Hasil audit ${matchedAsset.assetCode} tersimpan & tersinkronisasi.`);
     window.setTimeout(() => setSaveNotice(null), 3500);
   };
 
@@ -312,7 +312,6 @@ export function AssetAuditWorkspace({
         };
       })
       .filter((row) => {
-        const d=(row.tanggal||'').slice(0,10); if(exportFrom && d<exportFrom) return false; if(exportTo && d>exportTo) return false;
         if (locationFilter !== 'ALL' && row.locationName !== locationFilter) return false;
         if (!q) return true;
         return (
@@ -337,7 +336,7 @@ export function AssetAuditWorkspace({
     'Keterangan',
   ];
 
-  const exportRows = enrichedRows.map((row) => ({
+  const exportRows = enrichedRows.filter((row)=>{const d=(row.tanggal||'').slice(0,10); return (!exportFrom||d>=exportFrom)&&(!exportTo||d<=exportTo);}).map((row) => ({
     'Kode Inventaris': row.assetCode,
     'Nama Aset': row.namaAset,
     'Merk / Tipe': row.merkTipe,
@@ -697,7 +696,7 @@ export function AssetAuditWorkspace({
                     'Laporan Hasil Audit Aset Non Medis - Unit GA',
                     exportColumns,
                     exportRows,
-                    { generatedBy: userName },
+                    { generatedBy: userName, periodLabel: `${exportFrom} s/d ${exportTo}` },
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"

@@ -2371,9 +2371,29 @@ export function AssetManagementModule({
                   try {
                     const { PDFDocument } = await import('pdf-lib');
                     const bytes = new Uint8Array(await f.arrayBuffer());
-                    const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
-                    pdf.setTitle(''); pdf.setAuthor(''); pdf.setSubject(''); pdf.setKeywords([]); pdf.setProducer(''); pdf.setCreator('');
-                    const compressed = await pdf.save({ useObjectStreams: true });
+                    let compressed: Uint8Array;
+                    try {
+                      const pdfjs: any = await import('pdfjs-dist');
+                      pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+                      const src = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+                      const outPdf = await PDFDocument.create();
+                      for (let i=1;i<=src.numPages;i++) {
+                        const page = await src.getPage(i);
+                        const viewport = page.getViewport({ scale: 1.5 });
+                        const canvas = document.createElement('canvas'); canvas.width=viewport.width; canvas.height=viewport.height;
+                        const ctx = canvas.getContext('2d')!;
+                        await page.render({ canvasContext: ctx, viewport }).promise;
+                        const jpg = await new Promise<Blob>((res)=>canvas.toBlob((b)=>res(b!),'image/jpeg',0.65));
+                        const img = await outPdf.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+                        const pg = outPdf.addPage([viewport.width/1.5, viewport.height/1.5]);
+                        pg.drawImage(img,{x:0,y:0,width:pg.getWidth(),height:pg.getHeight()});
+                      }
+                      compressed = await outPdf.save({ useObjectStreams: true });
+                    } catch {
+                      const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+                      pdf.setTitle(''); pdf.setAuthor(''); pdf.setSubject(''); pdf.setKeywords([]); pdf.setProducer(''); pdf.setCreator('');
+                      compressed = await pdf.save({ useObjectStreams: true });
+                    }
                     const out = compressed.length < bytes.length ? compressed : bytes;
                     let binary=''; out.forEach((b)=>{binary+=String.fromCharCode(b);});
                     setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: `data:application/pdf;base64,${btoa(binary)}` }));

@@ -153,7 +153,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     setKeterangan('');
     setPetugas('');
     setPetugasKasir('');
-    setDeposit('');
+    setDeposit(''); setKetPulang(''); setTglKembali(todayIso()); setShowNext(false);
     setRealTimeDate(todayIso());
   };
 
@@ -170,6 +170,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     e.preventDefault();
     setError('');
     if (isRwi && saved.some((r)=>r.section==='rwi' && r.noPendaftaran===noPendaftaran.trim() && r.noRm===noRm.trim())) return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
+    if (isRwi && hasParkingCard) { const chosen=[nomorKartu, jenisKendaraan==='Mobil'?nomorKartu2:''].filter(Boolean); const freshSaved=loadLocalCollection<Record<string,string>>('benefitParkirForms'); const used=new Set(freshSaved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean))); const active=new Set((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active' && String(c.departmentName||c.notes||'').toLowerCase().includes(jenisKendaraan.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim())); if(chosen.some((c)=>used.has(c)||!active.has(c))) return setError('Nomor Kartu Parkir sudah terpakai atau tidak aktif, pilih nomor lain.'); }
     if (!isRwi && !foundRecord) {
       return setError('Data pasien RWI tidak ditemukan.');
     }
@@ -252,7 +253,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       setKeterangan(found.keterangan || '');
       setPetugas(found.petugas || '');
       setDeposit((found.deposit || '').replace(/\D/g, ''));
-      setRealTimeDate(todayIso());
+      setRealTimeDate(found.tanggal || todayIso()); setKetPulang(''); setTglKembali(todayIso()); setShowNext(false);
       setFoundRecord(true);
     } else {
       setFoundRecord(false);
@@ -594,7 +595,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             e.preventDefault();
             const a = new Date(`${realTimeDate}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`);
             const totalHari = String(Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000)) + 1);
-            const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
+            if(!noPendaftaran || !noRm || !foundRecord) { setError('Data pasien RWI tidak ditemukan.'); return; } const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
             if (saved.some((r)=>r.section==='pulang' && r.noPendaftaran===noPendaftaran && r.noRm===noRm)) { setError('Data pasien pulang sudah ada, tidak bisa double input.'); return; } const next = [record, ...saved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
           }}>
             <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><MayapadaDatePicker required min={realTimeDate} value={tglKembali} onChange={(val) => setTglKembali(val < realTimeDate ? realTimeDate : val)} className={inputCls} /></div>
@@ -706,7 +707,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
                     {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) ? 'Masih Berjalan' : 'Selesai'}</td>)}
-                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap"><button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||''); setNomorKartu2(r.nomorKartu2||''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button></td>)}
+                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) && (<button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||''); setNomorKartu2(r.nomorKartu2||''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setRealTimeDate(r.tanggal||todayIso()); setKetPulang(''); setTglKembali(todayIso()); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button>)}</td>)}
                   </tr>
                 ))
               )}
