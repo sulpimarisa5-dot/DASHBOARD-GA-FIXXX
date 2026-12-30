@@ -105,6 +105,8 @@ export function AssetAuditWorkspace({
 
   // Right panel filter states
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportFrom, setExportFrom] = useState(getTodayIso());
+  const [exportTo, setExportTo] = useState(getTodayIso());
   const [locationFilter, setLocationFilter] = useState('ALL');
 
   // Real-time auto-sync across devices & tabs (Firestore onSnapshot + BroadcastChannel) without refresh
@@ -310,6 +312,7 @@ export function AssetAuditWorkspace({
         };
       })
       .filter((row) => {
+        const d=(row.tanggal||'').slice(0,10); if(exportFrom && d<exportFrom) return false; if(exportTo && d>exportTo) return false;
         if (locationFilter !== 'ALL' && row.locationName !== locationFilter) return false;
         if (!q) return true;
         return (
@@ -320,7 +323,7 @@ export function AssetAuditWorkspace({
           (row.keterangan || '').toLowerCase().includes(q)
         );
       });
-  }, [audits, assetByCode, searchQuery, locationFilter]);
+  }, [audits, assetByCode, searchQuery, locationFilter, exportFrom, exportTo]);
 
   const exportColumns = [
     'Kode Inventaris',
@@ -685,6 +688,7 @@ export function AssetAuditWorkspace({
                 </select>
               </div>
 
+              <div className="flex items-center gap-1"><MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={exportTo} onChange={setExportTo} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <button
                 type="button"
                 onClick={() =>

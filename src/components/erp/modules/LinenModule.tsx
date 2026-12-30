@@ -204,6 +204,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [auditOwnerName, setAuditOwnerName] = useState('');
   const [auditOwnerSig, setAuditOwnerSig] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditExportFrom, setAuditExportFrom] = useState(getTodayIso());
+  const [auditExportTo, setAuditExportTo] = useState(getTodayIso());
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditNotice, setAuditNotice] = useState<string | null>(null);
 
@@ -387,7 +389,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       setAuditError('Kode Linen tidak ditemukan pada daftar Linen terdaftar.');
       return;
     }
-    if (!auditTanggal) return;
+    if (!auditTanggal || !auditKeterangan.trim() || !auditInspectorName.trim() || !auditInspectorSig || !auditOwnerName.trim() || !auditOwnerSig) { setAuditError('Semua kolom Audit Linen - Unit GA wajib terisi, termasuk Keterangan, nama, dan tanda tangan.'); return; }
     const entry: LinenAuditRecord = {
       id: `linaud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kodeLinen: matchedAuditLinen.kodeLinen,
@@ -455,6 +457,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const filteredAudits = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
     return audits.filter((a) => {
+      const d=(a.tanggal||'').slice(0,10); if(auditExportFrom && d<auditExportFrom) return false; if(auditExportTo && d>auditExportTo) return false;
       if (!q) return true;
       return (
         a.kodeLinen.toLowerCase().includes(q) ||
@@ -463,7 +466,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
         (a.keterangan || '').toLowerCase().includes(q)
       );
     });
-  }, [audits, auditSearch]);
+  }, [audits, auditSearch, auditExportFrom, auditExportTo]);
 
   const linenExportColumns = [
     'Kode Linen',
@@ -747,7 +750,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Keterangan Audit
                 </label>
-                <textarea
+                <textarea required
                   rows={2}
                   value={auditKeterangan}
                   onChange={(e) => setAuditKeterangan(e.target.value)}
@@ -852,6 +855,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                     />
                   </div>
+                  <div className="flex items-center gap-1"><MayapadaDatePicker value={auditExportFrom} onChange={setAuditExportFrom} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={auditExportTo} onChange={setAuditExportTo} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
                   <button
                     type="button"
                     onClick={() =>

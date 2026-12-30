@@ -341,7 +341,6 @@ function drawHeader(
     doc.text(`Kode Inventaris: ${assetCode}   |   Tanggal Cetak: ${printTimestamp} WIB`, textX, 22.8);
     doc.setFontSize(6.6);
     doc.setTextColor(191, 219, 254);
-    doc.text(`No. Dokumen: ${docNumber}`, textX, 26.8);
   }
 
   // Status badge right side
@@ -543,7 +542,6 @@ function drawFooter(doc: jsPDF, pageNum: number, totalPages: number): void {
   doc.text('Mayapada Hospital Kuningan  •  GA Operations  |  Berita Acara & Hasil Audit Aset', MARGIN_X + 4, FOOTER_Y + 4.8);
 
   doc.setTextColor(...SLATE_500);
-  doc.text('Siap Cetak A4', PAGE_W / 2 + 24, FOOTER_Y + 4.8, { align: 'center' });
 
   doc.setTextColor(...NAVY);
   doc.setFont('helvetica', 'bold');
