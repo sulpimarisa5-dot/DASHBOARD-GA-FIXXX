@@ -1306,7 +1306,7 @@ export function resolvePinProfile(pin: string, officerName?: string): {
       createdAt: nowIso,
     };
     const permissions = buildScopedPermissions(['linen', 'division-ops', 'sla', 'inspections']);
-    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'div-linen-stock' };
+    return { token: 'local-pin-linen-2222', user, permissions, targetMenu: 'linen' };
   }
 
   if (cleanPin === '3333') {
@@ -1755,7 +1755,7 @@ export function buildDashboardSummaryFromLocalDb(
   if (typeof window !== 'undefined') {
     const divTargets: Array<{ key: 'security' | 'linen' | 'cleaning'; label: string; menu: ErpMenuId }> = [
       { key: 'security', label: 'Security', menu: 'div-security-patrol' },
-      { key: 'linen', label: 'Linen & Laundry', menu: 'div-linen-stock' },
+      { key: 'linen', label: 'Linen & Laundry', menu: 'linen' },
       { key: 'cleaning', label: 'Cleaning Service', menu: 'div-cleaning-sweeping' },
     ];
     for (const div of divTargets) {

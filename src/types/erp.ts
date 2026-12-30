@@ -495,6 +495,13 @@ export interface AssetRecord {
   supplier?: string;
   /** No. seri aset (form serah terima / mutasi) */
   serialNumber?: string;
+  /** Jumlah unit aset pada saat registrasi */
+  quantity?: number;
+  /** Nama dan tanda tangan serah terima saat registrasi aset */
+  senderName?: string;
+  senderSignature?: string;
+  receiverName?: string;
+  receiverSignature?: string;
   description: string;
   locationId: string;
   locationName: string;
