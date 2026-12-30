@@ -390,33 +390,6 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
               </div>
             </div>
 
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#00A859] dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Ada di GA
-                </div>
-                <div className="text-xl font-extrabold text-[#00A859] dark:text-emerald-400 tabular-nums leading-tight">
-                  {fisikKpi.ada}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Rusak / Hilang
-                </div>
-                <div className="text-xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums leading-tight">
-                  {fisikKpi.rusakHilang}
-                </div>
-              </div>
-            </div>
           </div>
 
           {/* 1 Baris Input (Jenis, No. RWI, Ada/Rusak/Hilang, Simpan) */}
