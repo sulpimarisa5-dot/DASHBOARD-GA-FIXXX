@@ -369,9 +369,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
               <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight">
                 Audit Kartu Parkir — Unit GA
               </h1>
-              <p className="text-xs text-white/75">
-                Pengelolaan Parkir · Kartu Parkir RWI (Mobil 1–85 &amp; Motor 1–30)
-              </p>
+              
             </div>
           </div>
 
@@ -438,63 +436,16 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       {mode === 'total' ? (
         <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">Hasil Audit Kartu Parkir</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Total <b className="text-slate-800 dark:text-slate-100 tabular-nums">{totalAudit}</b> = Ada di Regist{' '}
-                <b className="text-[#00A859] tabular-nums">{adaDiRegist}</b> + Ada di Pasien{' '}
-                <b className="text-[#0A366C] dark:text-sky-400 tabular-nums">{adaDiPasien}</b>
-                {' '}dari {TOTAL_PARKING_RWI_CARDS} kartu terdaftar
-                {totalAudit === TOTAL_PARKING_RWI_CARDS ? ' — jumlah lengkap.' : ` — selisih ${TOTAL_PARKING_RWI_CARDS - totalAudit} kartu.`}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
-              <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
-            </button>
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">Hasil Audit Kartu Parkir</h2>
+            <button type="button" disabled={exporting} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60"><FileSpreadsheet className="w-4 h-4 text-[#00A859]" />{exporting ? 'Menyiapkan...' : 'Export Excel'}</button>
           </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleSaveHasilAudit('Sesuai')}
-              className={`py-3 rounded-xl text-sm font-extrabold cursor-pointer transition-colors ${hasilAudit?.hasilAudit === 'Sesuai' ? 'bg-[#00A859] text-white shadow-sm' : 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950'}`}
-            >
-              ✓ Sesuai
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSaveHasilAudit('Tidak Sesuai')}
-              className={`py-3 rounded-xl text-sm font-extrabold cursor-pointer transition-colors ${hasilAudit?.hasilAudit === 'Tidak Sesuai' ? 'bg-rose-600 text-white shadow-sm' : 'bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950'}`}
-            >
-              ✕ Tidak Sesuai
-            </button>
+          <div>
+            <h3 className="text-xs font-extrabold mb-2">Ada di Regist ({adaDiRegist})</h3>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienMap.has(makeCardKey(e.vehicleType,e.cardNumber))).length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienMap.has(makeCardKey(e.vehicleType,e.cardNumber))).map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{e.tanggalAudit||'-'}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
-
-          {hasilAudit?.hasilAudit && (
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Terakhir: <span className={hasilAudit.hasilAudit === 'Sesuai' ? 'text-[#00A859]' : 'text-rose-600'}>{hasilAudit.hasilAudit}</span>
-              {' '}· Total {hasilAudit.totalAudit || '-'} (Regist {hasilAudit.adaDiRegist || '-'} + Pasien {hasilAudit.adaDiPasien || '-'})
-              {hasilAudit.petugas ? ` · ${hasilAudit.petugas}` : ''}
-              {hasilAudit.tanggalAudit ? ` · ${hasilAudit.tanggalAudit}` : ''}
-            </p>
-          )}
-
-          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
-              <AlertTriangle className="w-3.5 h-3.5" /> Rusak / Hilang: {fisikKpi.rusakHilang}
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Aktif di Pasien: {pasienKpi.aktif}
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
-              <Clock className="w-3.5 h-3.5" /> Overdue (&gt;{OVERDUE_DAYS_THRESHOLD} Hari): {pasienKpi.overdue}
-            </span>
+          <div>
+            <h3 className="text-xs font-extrabold mb-2">Ada di Pasien ({adaDiPasien})</h3>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{activeLoans.length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : activeLoans.map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{e.tanggalPeminjaman||'-'}</td><td className="px-3 py-2.5">{e.statusFisik||'-'}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
         </div>
       ) : mode === 'fisik' ? (
@@ -622,7 +573,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
           >
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
               {[['No. RM',pasienNoRm],['Nama Pasien',matchedBenefit?.nama||''],['Jenis Kendaraan',matchedBenefit?.jenisKendaraan||''],['No. RWI',matchedBenefit?(matchedBenefit.nomorKartuMotor||matchedBenefit.nomorKartuGanjil||matchedBenefit.nomorKartuGenap||''):'' ],['Ruang',matchedBenefit?.noKamar||''],['Tanggal Peminjaman',matchedBenefit?.tanggal||'']].map(([label,val],i)=>(
-              <div key={label} className="sm:col-span-2"><label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">{label}</label><input type="text" required readOnly={i>0} value={val} onChange={i===0?(e)=>setPasienNoRm(e.target.value):undefined} placeholder={i===0?'Input No. RM pasien':'Otomatis terisi'} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>))}
+              <div key={label} className="sm:col-span-2"><label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">{label}</label><input type="text" required readOnly={i>0} value={val} onChange={i===0?(e)=>setPasienNoRm(e.target.value):undefined} placeholder={i===0?'Input No. RM pasien':''} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>))}
               <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Status Fisik</label><select required value={pasienStatusFisik} onChange={(e)=>setPasienStatusFisik(e.target.value as any)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option>Ada</option><option>Hilang</option><option>Rusak</option></select></div>
               <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Nama Petugas Regist</label><input required value={pasienPetugasRegist} onChange={(e)=>setPasienPetugasRegist(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Nama Petugas Kasir</label><input required value={pasienPetugasKasir} onChange={(e)=>setPasienPetugasKasir(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
