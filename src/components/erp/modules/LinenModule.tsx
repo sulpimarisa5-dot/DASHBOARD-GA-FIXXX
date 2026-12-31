@@ -1054,7 +1054,6 @@ export function LinenModule({ userName }: LinenModuleProps) {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Kode Linen</th>
                     <th className="px-4 py-3 font-semibold">Tanggal Penerimaan Linen</th>
                     <th className="px-4 py-3 font-semibold">Nama Linen</th>
                     <th className="px-4 py-3 font-semibold">Spesifikasi</th>
@@ -1069,16 +1068,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredLinens.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                         Belum ada data linen terdaftar.
                       </td>
                     </tr>
                   ) : (
                     filteredLinens.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                        <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">
-                          {item.kodeLinen}
-                        </td>
                         <td className="px-4 py-3 font-mono">
                           {fmtDateDisplay(item.tanggalPermintaan)}
                         </td>
