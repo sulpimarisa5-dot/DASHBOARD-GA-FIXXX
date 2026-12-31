@@ -33,6 +33,7 @@ export interface LinenItemRecord {
   kepemilikan: 'Vendor' | 'MHKN';
   kondisi: 'Baik' | 'Rusak';
   lantai: string;
+  jumlah?: number;
   lokasi: string;
   status: 'Tersedia' | 'Hutang' | 'Retur';
   senderName: string;
@@ -169,7 +170,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [tanggalPermintaan, setTanggalPermintaan] = useState(() => getTodayIso());
   const [namaLinen, setNamaLinen] = useState('');
   const [spesifikasi, setSpesifikasi] = useState('');
-  const [ukuran, setUkuran] = useState('');
+  const [ukuran, setUkuran] = useState(''); const [jumlahLinen,setJumlahLinen]=useState('');
   const [kepemilikan, setKepemilikan] = useState<'Vendor' | 'MHKN'>('MHKN');
   const [kondisi, setKondisi] = useState<'Baik' | 'Rusak'>('Baik');
   const [senderName, setSenderName] = useState('');
@@ -301,8 +302,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const handleSaveLinen = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!tanggalPermintaan || !namaLinen.trim() || !spesifikasi.trim() || !ukuran.trim()) {
-      setError('Tanggal Permintaan Linen, Nama Linen, Spesifikasi, dan Ukuran wajib terisi.');
+    if (!tanggalPermintaan || !namaLinen.trim() || !spesifikasi.trim() || !ukuran.trim() || !kepemilikan || !kondisi || !(Number(jumlahLinen)>0)) {
+      setError('Semua kolom Registrasi Linen wajib terisi, termasuk Jumlah.');
       return;
     }
     if (!senderName.trim() || !senderSignature || !receiverName.trim() || !receiverSignature) {
@@ -321,6 +322,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       kepemilikan,
       kondisi,
       lantai: 'Basement',
+      jumlah: Number(jumlahLinen),
       lokasi: 'Linen Central',
       status: 'Tersedia',
       senderName: senderName.trim(),
@@ -1208,7 +1210,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
             </div>
 
             {/* Baris 3: Kiri Lantai (Basement autolock), Kanan Lokasi (Linen Central autolock) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold">Lantai</label>
@@ -1224,6 +1226,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold cursor-not-allowed select-none"
                 />
               </div>
+              <div><label className="block text-xs font-semibold mb-1">Jumlah</label><input type="number" required min={1} value={jumlahLinen} onChange={(e)=>setJumlahLinen(e.target.value)} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold">Lokasi</label>
