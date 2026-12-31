@@ -12,7 +12,8 @@ export interface ParkingHistoryRow {
   ttdSerah?: string;
   ttdTerima?: string;
   mode?: string;
-  variant?: 'karyawan';
+  variant?: 'karyawan' | 'akses';
+  unit?: string;
   tanggalPermintaan?: string;
   idKaryawan?: string;
   namaLengkap?: string;
@@ -29,7 +30,7 @@ const BORDER: [number, number, number] = [203, 213, 225];
 const TEXT: [number, number, number] = [30, 41, 59];
 const MUTED: [number, number, number] = [100, 116, 139];
 
-function header(doc: jsPDF, logoDataUrl?: string | null) {
+function header(doc: jsPDF, logoDataUrl?: string | null, subtitle = 'Riwayat Registrasi Kartu Parkir') {
   doc.setFillColor(...PALE);
   doc.rect(0, 0, 297, 30, 'F');
   drawMayapadaLogoBadge(doc, { x: 10, y: 5, width: 42, height: 18, radius: 2, dataUrl: logoDataUrl });
@@ -40,7 +41,7 @@ function header(doc: jsPDF, logoDataUrl?: string | null) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10.5);
   doc.setTextColor(...TEXT);
-  doc.text('Riwayat Registrasi Kartu Parkir', 58, 21);
+  doc.text(subtitle, 58, 21);
   doc.setFillColor(...GREEN);
   doc.rect(0, 30, 297, 1.4, 'F');
   doc.setFillColor(...NAVY);
@@ -56,7 +57,9 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     return m.map((x) => ({ tanggal: r.tanggal, title: `Kehilangan ${x[1]}`, detail: x[2].trim() }));
   });
 
-  header(doc, logoDataUrl);
+  const isAkses = latest.variant === 'akses';
+  const subtitle = isAkses ? 'Riwayat Registrasi Kartu Akses' : 'Riwayat Registrasi Kartu Parkir';
+  header(doc, logoDataUrl, subtitle);
   const leftX = 10, leftW = 136, rightX = 151, rightW = 136, top = 38;
   // Left detail card, exactly 13 rows
   const isKaryawan = latest.variant === 'karyawan' || Boolean(latest.idKaryawan);
@@ -71,6 +74,14 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     ['Plat Nomor', latest.platNomor || '-'],
     ['Nomor Kartu', noKartu || latest.noKartu || '-'],
     ['Lampiran Foto STNK', stnkImg ? '' : '-', stnkImg],
+  ] : isAkses ? [
+    ['Tanggal Serah Terima', latest.tanggal || '-'],
+    ['Unit', latest.unit || jenis || latest.jenis || '-'],
+    ['No. Kartu', noKartu || latest.noKartu || '-'],
+    ['Nama Pihak Serah', latest.serah || '-'],
+    ['Nama Pihak Penerima', latest.terima || '-'],
+    ['Status', latest.status || '-'],
+    ['Catatan', latest.catatan || '-'],
   ] : [
     ['Tanggal Serah Terima', latest.tanggal || '-'],
     ['Jenis Kendaraan', jenis || latest.jenis || '-'],
@@ -128,10 +139,10 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
   const events = sorted.length
     ? sorted.map((r, i) => ({
         tanggal: r.tanggal || '-',
-        title: i === 0 ? 'Registrasi Awal Kartu Parkir' : (r.catatan && r.catatan !== '-' ? 'Registrasi Kehilangan Kartu' : 'Registrasi Kartu Parkir'),
+        title: i === 0 ? (isAkses ? 'Registrasi Awal Kartu Akses' : 'Registrasi Awal Kartu Parkir') : (r.catatan && r.catatan !== '-' ? 'Registrasi Kehilangan Kartu' : (isAkses ? 'Registrasi Kartu Akses' : 'Registrasi Kartu Parkir')),
         lines: [`${r.jenis || jenis} · ${r.noKartu || noKartu} · ${r.status || '-'}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`, ...(r.catatan && r.catatan !== '-' ? [r.catatan] : [])],
       }))
-    : [{ tanggal: '-', title: 'Belum ada riwayat', lines: ['Belum ada data registrasi kartu parkir.'] }];
+    : [{ tanggal: '-', title: 'Belum ada riwayat', lines: [isAkses ? 'Belum ada data registrasi kartu akses.' : 'Belum ada data registrasi kartu parkir.'] }];
 
   let ty = top + 19;
   const lineX = rightX + 34;
@@ -139,7 +150,7 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     const wrapped = ev.lines.flatMap((l) => doc.splitTextToSize(l, rightW - 48));
     const blockH = Math.max(16, 7 + wrapped.length * 4.2);
     if (ty + blockH > top + cardH - 4) {
-      doc.addPage('a4', 'landscape'); header(doc, logoDataUrl);
+      doc.addPage('a4', 'landscape'); header(doc, logoDataUrl, subtitle);
       doc.setDrawColor(...BORDER); doc.setFillColor(255, 255, 255);
       doc.roundedRect(rightX, top, rightW, cardH, 2, 2, 'FD');
       doc.setFillColor(...PALE); doc.roundedRect(rightX, top, rightW, 11, 2, 2, 'F'); doc.rect(rightX, top + 8, rightW, 3, 'F');
@@ -165,5 +176,5 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
 }
 
 export function downloadParkingCardHistoryPdf(jenis: string, noKartu: string, rows: ParkingHistoryRow[]) {
-  buildParkingCardHistoryPdf(jenis, noKartu, rows).save(`Riwayat-Registrasi-Kartu-Parkir-${jenis}-${noKartu.replace(/\s+/g, '-')}.pdf`);
+  const isAkses = rows.some((r) => r.variant === 'akses'); buildParkingCardHistoryPdf(jenis, noKartu, rows).save(`Riwayat-Registrasi-Kartu-${isAkses ? 'Akses' : 'Parkir'}-${jenis}-${noKartu.replace(/\s+/g, '-')}.pdf`);
 }

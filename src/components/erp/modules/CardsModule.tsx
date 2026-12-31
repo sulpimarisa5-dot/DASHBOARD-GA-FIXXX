@@ -104,6 +104,17 @@ function matchesVehicleFilter(
   return filter === 'ALL' || cardJenisKendaraan(c) === filter;
 }
 
+function cardLantai(c: { notes?: string; departmentName?: string; accessLocation?: string; cardNumber?: string }): string {
+  const unit = parseNoteValue(c.notes, 'Unit') || c.accessLocation || c.departmentName || '';
+  const m = unit.match(/(?:IPD|Lantai)\s*([5-8])/i);
+  if (m) return m[1];
+  const first = (c.cardNumber || '').trim().charAt(0);
+  return ['5','6','7','8'].includes(first) ? first : '';
+}
+function matchesLantaiFilter(c: Parameters<typeof cardLantai>[0], filter: string): boolean {
+  return filter === 'ALL' || cardLantai(c) === filter;
+}
+
 function collectKehilanganEntries(text: string | undefined, into: Map<number, string>): void {
   for (const m of (text || '').matchAll(/Kehilangan (\d+): ([^|]+)/g)) {
     const value = m[2].trim();
@@ -181,7 +192,7 @@ export function CardsModule({
   useEffect(() => { setShowHistory(section === 'audit'); }, [section]);
   const [createOpen, setCreateOpen] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
-  const [historyView,setHistoryView]=useState<any>(null); const [sigView, setSigView] = useState<Record<string, string> | null>(null);
+  const [historyView,setHistoryView]=useState<any>(null);
   const [registrasiMode, setRegistrasiMode] = useState<'penambahan' | 'kehilangan'>('penambahan');
   const [jenisKendaraan, setJenisKendaraan] = useState('');
   const [tanggalSerahTerima, setTanggalSerahTerima] = useState('');
@@ -341,14 +352,14 @@ export function CardsModule({
       }
       if (kind === 'parking') {
         if (!matchesVehicleFilter(c, statusFilter)) return false;
-      } else if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
+      } else if (!matchesLantaiFilter(c as AccessCardRecord, statusFilter)) return false;
       return true;
     });
   }, [rows, search, statusFilter, kind]);
 
-  // Kotak highlight mengikuti dropdown Semua Kendaraan/Motor/Mobil.
+  // Kotak highlight mengikuti dropdown kendaraan (parkir) / lantai (akses).
   const highlightRows =
-    kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows;
+    kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows.filter((c) => matchesLantaiFilter(c as AccessCardRecord, statusFilter));
 
   const realisasiParkirRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -601,7 +612,7 @@ export function CardsModule({
         await erpApi.actionAccessCard(token, actionCard.id, payload);
       }
       // Nama + tanda tangan Petugas GA/Regist disimpan ke koleksi tersinkron
-      // agar tetap terlihat (Lihat TTD) dan tidak hanya hidup di form ini.
+      // agar tetap terlihat dan tidak hanya hidup di form ini.
       const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
       saveLocalCollection('parkingCardSignatures', [
         {
@@ -680,24 +691,7 @@ export function CardsModule({
       .map(([index, value]) => `Kehilangan ${index}: ${value}`)
       .join(', ');
   };
-  const openHistoryView=(c:any)=>{const jenis=cardJenisKendaraan(c); const sig=latestCardSig(c,(x)=>Boolean(x.ttdSerah||x.ttdTerima)); const rows=parkingCards.filter((x:any)=>x.cardNumber===c.cardNumber&&cardJenisKendaraan(x)===jenis).map((x:any)=>({tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(x)),jenis,noKartu:x.cardNumber,serah:displayNamaSerah(x),terima:displayNamaTerima(x),status:x.status,catatan:displayKehilangan(x),ttdSerah:sig?.ttdSerah||'',ttdTerima:sig?.ttdTerima||'',mode:sig?.mode==='kehilangan'?'Kehilangan':sig?.mode==='penambahan'?'Penambahan':''})); setHistoryView({jenis,noKartu:c.cardNumber,rows});};
-  const openSigView = (c: ParkingCardRecord | AccessCardRecord) => {
-    const registrasi = latestCardSig(c, (sig) => Boolean(sig.ttdSerah || sig.ttdTerima));
-    const tindakan = latestCardSig(c, (sig) => Boolean(sig.ttdPetugasGA || sig.ttdPetugasRegist));
-    setSigView({
-      cardNumber: c.cardNumber,
-      namaSerah: registrasi?.namaSerah || parseNote(c.notes, 'Pihak Serah'),
-      ttdSerah: registrasi?.ttdSerah || '',
-      namaTerima: registrasi?.namaTerima || parseNote(c.notes, 'Penerima') || c.holderName,
-      ttdTerima: registrasi?.ttdTerima || '',
-      namaPetugasGA: tindakan?.namaPetugasGA || '',
-      ttdPetugasGA: tindakan?.ttdPetugasGA || '',
-      namaPetugasRegist: tindakan?.namaPetugasRegist || '',
-      ttdPetugasRegist: tindakan?.ttdPetugasRegist || '',
-      catatanTindakan: tindakan?.catatan || '',
-      tanggalTindakan: tindakan?.tanggal || '',
-    });
-  };
+  const openHistoryView=(c:any)=>{const isAccess=kind!=='parking'; const jenis=isAccess?(parseNote(c.notes,'Unit')||c.accessLocation||'-'):cardJenisKendaraan(c); const sig=latestCardSig(c,(x)=>Boolean(x.ttdSerah||x.ttdTerima)); const source=isAccess?rows:parkingCards; const rowsH=source.filter((x:any)=>x.cardNumber===c.cardNumber&&(isAccess?true:cardJenisKendaraan(x)===jenis)).map((x:any)=>({tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(x)),jenis:isAccess?(parseNote(x.notes,'Unit')||x.accessLocation||jenis):jenis,unit:isAccess?(parseNote(x.notes,'Unit')||x.accessLocation||'-'):undefined,noKartu:x.cardNumber,serah:displayNamaSerah(x),terima:displayNamaTerima(x),status:x.status,catatan:displayKehilangan(x),ttdSerah:sig?.ttdSerah||'',ttdTerima:sig?.ttdTerima||'',mode:sig?.mode==='kehilangan'?'Kehilangan':sig?.mode==='penambahan'?'Penambahan':'',variant:isAccess?'akses' as const:undefined})); setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess});};
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
       void exportRealisasiKartuParkirExcel({
@@ -962,12 +956,12 @@ export function CardsModule({
               />
             </div>
             <select
-              aria-label="Filter status kartu"
+              aria-label={kind === 'parking' ? 'Filter kendaraan' : 'Filter lantai'}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             >
-{kind==='parking' ? (<><option value="ALL">Semua Kendaraan</option><option value="Motor">Motor</option><option value="Mobil">Mobil</option></>) : (<><option value="ALL">Semua Status</option><option value="Active">Active</option><option value="Inactive">Inactive</option><option value="Blocked">Blocked</option><option value="Lost">Lost</option><option value="Returned">Returned</option></>)}
+{kind==='parking' ? (<><option value="ALL">Semua Kendaraan</option><option value="Motor">Motor</option><option value="Mobil">Mobil</option></>) : (<><option value="ALL">Semua Lantai</option><option value="5">Lantai 5</option><option value="6">Lantai 6</option><option value="7">Lantai 7</option><option value="8">Lantai 8</option></>)}
             </select>
           </div>
 
@@ -1021,9 +1015,9 @@ export function CardsModule({
                       <td className="px-4 py-3">{displayKehilangan(c)}</td>
                       </>)}
                       <td className="px-4 py-3 text-center">
-                        {kind === 'parking' && (<button type="button" title="Riwayat Registrasi Kartu" aria-label="Riwayat Registrasi Kartu" onClick={()=>openHistoryView(c)} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Eye className="w-3.5 h-3.5" /></button>)}
+                        {(<button type="button" title="Riwayat Registrasi Kartu" aria-label="Riwayat Registrasi Kartu" onClick={()=>openHistoryView(c)} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Eye className="w-3.5 h-3.5" /></button>)}
                         {kind === 'parking' && canEdit && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { const jenis = cardJenisKendaraan(c); setRegistrasiMode('kehilangan'); openCreateModal(); setKehilanganTargetId(c.id); setJenisKendaraan(jenis); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber, jenis); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
-                        {kind !== 'parking' && (<button type="button" onClick={() => openSigView(c)} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>)}
+                        {kind !== 'parking' && canEdit && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { setRegistrasiMode('kehilangan'); openCreateModal(); setKehilanganTargetId(c.id); setUnitName(parseNote(c.notes, 'Unit') || (c as AccessCardRecord).accessLocation || ''); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
                         {canEdit && (
                           <button
                             type="button"
@@ -1071,34 +1065,7 @@ export function CardsModule({
         </div>
       )}
 
-      {historyView && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={()=>setHistoryView(null)}><div className="w-full max-w-5xl max-h-[92vh] overflow-auto rounded-xl bg-white p-5 space-y-3" onClick={e=>e.stopPropagation()}><div className="flex justify-between items-center"><h2 className="text-sm font-bold">Riwayat Registrasi Kartu Parkir — {historyView.jenis} {historyView.noKartu}</h2><div className="flex gap-2"><button type="button" onClick={()=>downloadParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows)} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Download PDF</button><button type="button" onClick={()=>setHistoryView(null)} className="px-3 py-2 rounded-lg border text-xs font-bold">Tutup</button></div></div><iframe title="Preview PDF A4" className="w-full h-[70vh] border" src={buildParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows).output('datauristring')} /></div></div>)}
-      {sigView && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setSigView(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-sm font-bold">Tanda Tangan Digital — {sigView.cardNumber}</h2>
-            {sigView.ttdSerah || sigView.ttdTerima || sigView.ttdPetugasGA || sigView.ttdPetugasRegist ? (
-              <div className="space-y-3">
-                {(sigView.ttdSerah || sigView.ttdTerima) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div><div className="text-xs font-semibold mb-1">Pihak Serah: {sigView.namaSerah || '-'}</div>{sigView.ttdSerah && <img src={sigView.ttdSerah} alt="TTD Pihak Serah" className="w-full border rounded-lg bg-white" />}</div>
-                    <div><div className="text-xs font-semibold mb-1">Penerima: {sigView.namaTerima || '-'}</div>{sigView.ttdTerima && <img src={sigView.ttdTerima} alt="TTD Penerima" className="w-full border rounded-lg bg-white" />}</div>
-                  </div>
-                )}
-                {(sigView.ttdPetugasGA || sigView.ttdPetugasRegist) && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold">Tindakan Kartu{sigView.tanggalTindakan ? ` — ${fmtDdMmYyyy(sigView.tanggalTindakan)}` : ''}{sigView.catatanTindakan ? `: ${sigView.catatanTindakan}` : ''}</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div><div className="text-xs font-semibold mb-1">Petugas GA: {sigView.namaPetugasGA || '-'}</div>{sigView.ttdPetugasGA && <img src={sigView.ttdPetugasGA} alt="TTD Petugas GA" className="w-full border rounded-lg bg-white" />}</div>
-                      <div><div className="text-xs font-semibold mb-1">Petugas Regist: {sigView.namaPetugasRegist || '-'}</div>{sigView.ttdPetugasRegist && <img src={sigView.ttdPetugasRegist} alt="TTD Petugas Regist" className="w-full border rounded-lg bg-white" />}</div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : <p className="text-xs text-slate-500">Belum ada tanda tangan tersimpan untuk kartu ini.</p>}
-            <button type="button" onClick={() => setSigView(null)} className="w-full px-4 py-2 rounded-xl border text-xs font-semibold">Tutup</button>
-          </div>
-        </div>
-      )}
+      {historyView && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={()=>setHistoryView(null)}><div className="w-full max-w-5xl max-h-[92vh] overflow-auto rounded-xl bg-white p-5 space-y-3" onClick={e=>e.stopPropagation()}><div className="flex justify-between items-center"><h2 className="text-sm font-bold">{historyView.isAccess ? 'Riwayat Registrasi Kartu Akses' : 'Riwayat Registrasi Kartu Parkir'} — {historyView.jenis} {historyView.noKartu}</h2><div className="flex gap-2"><button type="button" onClick={()=>downloadParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows)} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Download PDF</button><button type="button" onClick={()=>setHistoryView(null)} className="px-3 py-2 rounded-lg border text-xs font-bold">Tutup</button></div></div><iframe title="Preview PDF A4" className="w-full h-[70vh] border" src={buildParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows).output('datauristring')} /></div></div>)}
       {/* Create Card Modal */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
