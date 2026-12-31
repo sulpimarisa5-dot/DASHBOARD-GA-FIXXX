@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Generated at build time from assets-src/*.b64
+public/favicon.png
+public/og-thumbnail-ga-mhkn.png
