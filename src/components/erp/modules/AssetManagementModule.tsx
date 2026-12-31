@@ -453,14 +453,12 @@ export function AssetManagementModule({
         regSenderName,
         regReceiverName,
       ].every((v) => v.trim()) ||
-      !Number.isFinite(parsedQty) ||
-      parsedQty < 1 ||
       assetPhotos.length === 0 ||
       !regSenderSignature ||
       !regReceiverSignature
     ) {
       setError(
-        'Semua kolom Registrasi Aset wajib terisi, termasuk Jumlah (min 1), Foto Aset, serta Nama dan Tanda Tangan Pihak Serah & Pihak Penerima.',
+        'Semua kolom Registrasi Aset wajib terisi, termasuk Foto Aset, serta Nama dan Tanda Tangan Pihak Serah & Pihak Penerima.',
       );
       return;
     }
@@ -1482,8 +1480,8 @@ export function AssetManagementModule({
                                       openMutasiModal();
                                       setSenderParty((prev) => ({
                                         ...prev,
-                                        unit: 'GA',
-                                        lantai: 'Basement',
+                                        unit: a.departmentName || '',
+                                        lantai: a.locationName || '',
                                       }));
                                       setSerahTerimaItem({
                                         name: a.name,
@@ -1739,9 +1737,8 @@ export function AssetManagementModule({
               <div><label className="block text-xs font-semibold mb-1">Jenis Aset</label><select required value={jenisAset} onChange={(e) => setJenisAset(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Moving">Moving</option><option value="Permanen">Permanen</option></select></div>
             </div>
             {/* Baris 4: Kondisi, Jumlah, Lantai, Unit Ruang */}
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div><label className="block text-xs font-semibold mb-1">Kondisi</label><select required value={condition} onChange={(e) => setCondition(e.target.value as AssetRecord['condition'])} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Baik">Baik</option><option value="Rusak">Rusak</option></select></div>
-              <div><label className="block text-xs font-semibold mb-1">Jumlah</label><input type="number" min={1} step={1} required value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="1" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div><label className="block text-xs font-semibold mb-1">Lantai</label><select required value={locationName} onChange={(e) => setLocationName(e.target.value)} className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{ASSET_FLOOR_LOCATIONS.map((floor) => (<option key={floor} value={floor}>{floor}</option>))}</select></div>
               <div><label className="block text-xs font-semibold mb-1">Unit Ruang</label><input type="text" required value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} placeholder="Masukkan unit ruang" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             </div>
