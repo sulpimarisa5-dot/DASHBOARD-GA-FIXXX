@@ -119,6 +119,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'div-security-cctv': 'Security · Monitoring CCTV',
   'div-security-sla': 'Security · Service Level Agreement (SLA)',
   'div-cleaning-sweeping': 'Cleaning Service · Checklist & Pelaporan',
+  'div-linen-stock': 'Stok Linen', 'div-linen-cleanroom': 'Ruang Linen Bersih', 'div-linen-vendor': 'Vendor Laundry', 'div-linen-damage': 'Linen Rusak', 'div-linen-storage': 'Penyimpanan Linen', 'div-linen-sla': 'SLA Linen', 'google-drive': 'Google Drive',
   linen: 'Linen · Linen Unit GA',
   fleet: 'Driver & Transport · Ceklist Kendaraan Operasional',
   'fleet-usage': 'Driver & Transport · Rekap Pemakaian Kendaraan',
