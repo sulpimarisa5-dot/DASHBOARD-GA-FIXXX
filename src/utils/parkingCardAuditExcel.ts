@@ -37,11 +37,11 @@ export function makeCardKey(vehicleType: 'Mobil' | 'Motor', cardNumber: string):
   return `${vehicleType.toUpperCase()}::${cardNumber.trim().toUpperCase()}`;
 }
 
-function fmtDdMmYy(iso?: string): string {
+function fmtDdMmYyyy(iso?: string): string {
   const clean = (iso || '').slice(0, 10);
   const parts = clean.split('-');
   if (parts.length === 3 && parts[0].length === 4) {
-    return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
   return clean || '-';
 }
@@ -154,7 +154,6 @@ export async function exportParkingCardAuditExcel(opts: {
   const diPasienCount = pasienMap.size;
   const rusakHilangCount = rusakHilangKeys.size;
 
-  const hasilAudit = entries.find((e) => e.kind === 'hasil');
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mayapada Hospital Kuningan - General Affairs Operations';
   wb.created = new Date();
@@ -180,25 +179,23 @@ export async function exportParkingCardAuditExcel(opts: {
     },
   });
 
-  // Column widths A..M (13 columns) balanced for A4 Landscape
+  // Column widths A..K (11 columns) matching the approved screenshot layout
   ws.columns = [
-    { width: 5.5 },  // A: NO
-    { width: 12 },   // B: JENIS KENDARAAN
-    { width: 12 },   // C: NAMA KARTU
-    { width: 16 },   // D: LOKASI / RUANG
-    { width: 12.5 }, // E: TANGGAL AUDIT
-    { width: 16 },   // F: PETUGAS PEMERIKSA
-    { width: 16 },   // G: STATUS FISIK KARTU (STOK DI POS/GA)
-    { width: 13 },   // H: KONDISI FISIK KARTU
-    { width: 15 },   // I: STATUS KARTU DI PASIEN
-    { width: 13 },   // J: NO. RM PASIEN
-    { width: 22 },   // K: NAMA PASIEN / RUANGAN
-    { width: 22 },   // L: KETERANGAN / TEMUAN
-    { width: 20 },   // M: PARAF VERIFIKASI
+    { width: 6 },   // A: NO
+    { width: 14 },  // B: TANGGAL AUDIT
+    { width: 13 },  // C: JENIS KENDARAAN
+    { width: 18 },  // D: NOMOR KARTU
+    { width: 15 },  // E: STATUS KARTU (ADA DI REGIST)
+    { width: 15 },  // F: STATUS KARTU (ADA DI PASIEN)
+    { width: 14 },  // G: NO. RM PASIEN
+    { width: 14 },  // H: NAMA PASIEN
+    { width: 12 },  // I: RUANGAN
+    { width: 13 },  // J: KONDISI FISIK KARTU
+    { width: 24 },  // K: PETUGAS PEMERIKSA
   ];
 
   // Row 1: Banner Title 1 (#0A366C)
-  ws.mergeCells('A1:M1');
+  ws.mergeCells('A1:K1');
   const r1 = ws.getCell('A1');
   r1.value = 'MAYAPADA HOSPITAL KUNINGAN — GENERAL AFFAIRS OPERATIONS';
   r1.fill = NAVY_FILL;
@@ -207,23 +204,23 @@ export async function exportParkingCardAuditExcel(opts: {
   ws.getRow(1).height = 28;
 
   // Row 2: Banner Title 2 (#0A366C + thick bottom green line #00A859)
-  ws.mergeCells('A2:M2');
+  ws.mergeCells('A2:K2');
   const r2 = ws.getCell('A2');
   r2.value = 'REKAPITULASI AUDIT KARTU PARKIR RWI (MOBIL & MOTOR)';
   r2.fill = NAVY_FILL;
   r2.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   r2.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(2).height = 22;
-  for (let col = 1; col <= 13; col += 1) {
+  for (let col = 1; col <= 11; col += 1) {
     ws.getCell(2, col).border = {
       bottom: { style: 'thick', color: { argb: 'FF00A859' } },
     };
   }
 
   // Row 3: Meta subtitle strip
-  ws.mergeCells('A3:M3');
+  ws.mergeCells('A3:K3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode Audit: ${from ? fmtDdMmYy(from) : '-'} - ${to ? fmtDdMmYy(to) : '-'}   |   Hasil Audit: ${hasilAudit?.hasilAudit || '-'}`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar:`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -232,7 +229,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 4: Spacer
   ws.getRow(4).height = 8;
 
-  // Rows 5-6: 4 KPI Cards across A:M
+  // Rows 5-6: 4 KPI Cards across A:K
   const kpiCards: Array<{
     range: string;
     valRange: string;
@@ -261,8 +258,8 @@ export async function exportParkingCardAuditExcel(opts: {
       valColor: 'FF047857',
     },
     {
-      range: 'G5:J5',
-      valRange: 'G6:J6',
+      range: 'G5:I5',
+      valRange: 'G6:I6',
       label: 'ADA DI PASIEN',
       value: diPasienCount,
       bg: 'FFF0F9FF',
@@ -270,8 +267,8 @@ export async function exportParkingCardAuditExcel(opts: {
       valColor: 'FF0369A1',
     },
     {
-      range: 'K5:M5',
-      valRange: 'K6:M6',
+      range: 'J5:K5',
+      valRange: 'J6:K6',
       label: 'KARTU RUSAK / HILANG',
       value: rusakHilangCount,
       bg: 'FFFFF1F2',
@@ -321,7 +318,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 7: Spacer
   ws.getRow(7).height = 10;
 
-  // Row 8: Table Header (13 columns A..M)
+  // Row 8: Table Header (11 columns A..K)
   const headers = ['NO','TANGGAL AUDIT','JENIS KENDARAAN','NOMOR KARTU','STATUS KARTU (ADA DI REGIST)','STATUS KARTU (ADA DI PASIEN)','NO. RM PASIEN','NAMA PASIEN','RUANGAN','KONDISI FISIK KARTU','PETUGAS PEMERIKSA'];
 
   const headerRow = ws.getRow(8);
@@ -357,11 +354,8 @@ export async function exportParkingCardAuditExcel(opts: {
     const pasienAda = Boolean(p && p.statusFisik !== 'Rusak' && p.statusFisik !== 'Hilang');
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
     const isOverdue = Boolean(pasienAda && loanDays > 7);
-    const tanggalAudit = fmtDdMmYy(parkingAuditDateOf(e));
-    const kasir = e.namaPetugasKasir || e.petugasKasir || '';
-    const petugas = kasir
-      ? `Regist: ${e.namaPetugasRegist || e.petugas || '-'} | Kasir: ${kasir}`
-      : e.petugas || userName || '-';
+    const tanggalAudit = fmtDdMmYyyy(parkingAuditDateOf(e));
+    const petugas = e.petugas || userName || '-';
     const row = ws.getRow(rowIdx);
     row.height = 18;
     const values = [
@@ -369,12 +363,12 @@ export async function exportParkingCardAuditExcel(opts: {
       tanggalAudit,
       e.vehicleType,
       e.cardNumber,
-      f?.statusFisik === 'Ada' ? 'Ada' : '',
-      pasienAda ? 'Ada di Pasien' : '',
-      p?.noRm || '',
-      p?.namaPasien || '',
-      p?.ruang || '',
-      e.statusFisik || (p ? 'Ada' : ''),
+      f?.statusFisik === 'Ada' ? 'Ada' : '-',
+      pasienAda ? 'Ada' : '-',
+      p?.noRm || '-',
+      p?.namaPasien || '-',
+      p?.ruang || '-',
+      e.statusFisik || (p ? 'Ada' : '-'),
       petugas,
     ];
     const isAlt = (rowIdx - 8) % 2 === 0;
@@ -418,12 +412,12 @@ export async function exportParkingCardAuditExcel(opts: {
     rowIdx += 1;
   }
 
-  // 2. Footer Pengesahan & Paraf Tanpa Kotak (Sejajar Kolom A–M)
+  // 2. Footer Pengesahan & Paraf Tanpa Kotak (Sejajar Kolom A–K)
   // Sisakan 2 baris kosong setelah baris terakhir tabel (tanpa border, tanpa warna latar)
   for (let i = 0; i < 2; i += 1) {
     const blankRow = ws.getRow(rowIdx++);
     blankRow.height = 16;
-    for (let c = 1; c <= 13; c += 1) {
+    for (let c = 1; c <= 11; c += 1) {
       const cell = blankRow.getCell(c);
       cell.fill = WHITE_FILL;
       cell.border = NO_BORDER;
@@ -440,32 +434,31 @@ export async function exportParkingCardAuditExcel(opts: {
   ) => {
     const row = ws.getRow(rNum);
     row.height = 20;
-    for (let c = 1; c <= 13; c += 1) {
+    for (let c = 1; c <= 11; c += 1) {
       const cell = row.getCell(c);
       cell.fill = WHITE_FILL;
       cell.border = NO_BORDER;
     }
-    ws.mergeCells(`A${rNum}:B${rNum}`);
-    ws.mergeCells(`D${rNum}:F${rNum}`);
-    ws.mergeCells(`H${rNum}:J${rNum}`);
-    ws.mergeCells(`L${rNum}:M${rNum}`);
+    ws.mergeCells(`B${rNum}:C${rNum}`);
+    ws.mergeCells(`F${rNum}:G${rNum}`);
+    ws.mergeCells(`J${rNum}:K${rNum}`);
 
     const lead = ws.getCell(`A${rNum}`);
     lead.value = leadText;
     lead.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     lead.alignment = { horizontal: 'left', vertical: 'middle' };
 
-    const c1 = ws.getCell(`D${rNum}`);
+    const c1 = ws.getCell(`B${rNum}`);
     c1.value = col1Text;
     c1.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     c1.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    const c2 = ws.getCell(`H${rNum}`);
+    const c2 = ws.getCell(`F${rNum}`);
     c2.value = col2Text;
     c2.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     c2.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    const c3 = ws.getCell(`L${rNum}`);
+    const c3 = ws.getCell(`J${rNum}`);
     c3.value = col3Text;
     c3.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     c3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -478,7 +471,7 @@ export async function exportParkingCardAuditExcel(opts: {
   for (let i = 0; i < 3; i += 1) {
     const sigSpace = ws.getRow(rowIdx++);
     sigSpace.height = 24;
-    for (let c = 1; c <= 13; c += 1) {
+    for (let c = 1; c <= 11; c += 1) {
       const cell = sigSpace.getCell(c);
       cell.fill = WHITE_FILL;
       cell.border = NO_BORDER;
@@ -492,7 +485,7 @@ export async function exportParkingCardAuditExcel(opts: {
   for (let i = 0; i < 3; i += 1) {
     const sigSpace = ws.getRow(rowIdx++);
     sigSpace.height = 24;
-    for (let c = 1; c <= 13; c += 1) {
+    for (let c = 1; c <= 11; c += 1) {
       const cell = sigSpace.getCell(c);
       cell.fill = WHITE_FILL;
       cell.border = NO_BORDER;
