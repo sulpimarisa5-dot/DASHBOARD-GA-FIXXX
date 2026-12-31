@@ -195,7 +195,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [mutApproverName, setMutApproverName] = useState(''); const [mutApproverSig, setMutApproverSig] = useState('');
 
   // Audit Linen form
-  const [auditKode, setAuditKode] = useState('');
+  const [auditNama, setAuditNama] = useState('');
   const [auditTanggal, setAuditTanggal] = useState(() => getTodayIso());
   const [auditHasil, setAuditHasil] = useState<'Sesuai' | 'Tidak Sesuai'>('Sesuai');
   const [auditKondisi, setAuditKondisi] = useState<'Baik' | 'Rusak'>('Baik');
@@ -258,9 +258,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
   );
 
   const matchedAuditLinen = useMemo(
-    () => (auditKode.trim() ? linenByCode.get(auditKode.trim().toUpperCase()) : undefined),
-    [auditKode, linenByCode],
+    () => (auditNama.trim() ? linens.find((l) => l.namaLinen.trim().toLowerCase() === auditNama.trim().toLowerCase()) : undefined),
+    [auditNama, linens],
   );
+  const auditNamaOptions = useMemo(() => Array.from(new Set(linens.map((l) => l.namaLinen.trim()).filter(Boolean))), [linens]);
 
   // Highlight counts (ONLY 3 cards)
   const totalSeluruhLinen = linens.length;
@@ -389,7 +390,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setAuditError(null);
     setAuditNotice(null);
     if (!matchedAuditLinen) {
-      setAuditError('Kode Linen tidak ditemukan pada daftar Linen terdaftar.');
+      setAuditError('Nama Linen tidak ditemukan pada daftar Linen terdaftar. Pilih Nama Linen yang terdaftar.');
       return;
     }
     if (!auditTanggal || !auditKeterangan.trim() || !auditInspectorName.trim() || !auditInspectorSig || !auditOwnerName.trim() || !auditOwnerSig) { setAuditError('Semua kolom Audit Linen - Unit GA wajib terisi, termasuk Keterangan, nama, dan tanda tangan.'); return; }
@@ -413,9 +414,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
     const next = [entry, ...audits];
     setAudits(next);
     saveJsonArray(LINEN_AUDITS_KEY, next);
-    setAuditKode(''); setAuditKeterangan(''); setAuditInspectorName(''); setAuditInspectorSig(''); setAuditOwnerName(''); setAuditOwnerSig('');
+    setAuditNama(''); setAuditKeterangan(''); setAuditInspectorName(''); setAuditInspectorSig(''); setAuditOwnerName(''); setAuditOwnerSig('');
     setAuditKondisi('Baik');
-    setAuditNotice(`Hasil audit ${matchedAuditLinen.kodeLinen} tersimpan.`);
+    setAuditNotice(`Hasil audit ${matchedAuditLinen.namaLinen} tersimpan.`);
     window.setTimeout(() => setAuditNotice(null), 3500);
   };
 
@@ -500,7 +501,6 @@ export function LinenModule({ userName }: LinenModuleProps) {
   }));
 
   const auditExportColumns = [
-    'Kode Linen',
     'Nama Linen',
     'Spesifikasi / Ukuran',
     'Kepemilikan',
@@ -511,7 +511,6 @@ export function LinenModule({ userName }: LinenModuleProps) {
   ];
 
   const auditExportRows = filteredAudits.filter((a)=>{const d=(a.tanggal||'').slice(0,10); return (!auditExportFrom||d>=auditExportFrom)&&(!auditExportTo||d<=auditExportTo);}).map((a) => ({
-    'Kode Linen': a.kodeLinen,
     'Nama Linen': a.namaLinen,
     'Spesifikasi / Ukuran': `${a.spesifikasi} / ${a.ukuran}`,
     Kepemilikan: a.kepemilikan,
@@ -641,35 +640,32 @@ export function LinenModule({ userName }: LinenModuleProps) {
             >
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Kode Linen
+                  Nama Linen
                 </label>
                 <input
                   type="text"
                   required
-                  list="linen-codes-audit"
-                  value={auditKode}
+                  list="linen-names-audit"
+                  value={auditNama}
                   onChange={(e) => {
                     const val = e.target.value;
-                    setAuditKode(val);
+                    setAuditNama(val);
                     setAuditError(null);
-                    const found = linenByCode.get(val.trim().toUpperCase());
+                    const found = linens.find((l) => l.namaLinen.trim().toLowerCase() === val.trim().toLowerCase());
                     if (found) setAuditKondisi(found.kondisi);
                   }}
-                  placeholder="Ketik atau pilih kode linen..."
+                  placeholder="Ketik atau pilih nama linen..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 />
-                <datalist id="linen-codes-audit">
-                  {linens.map((l) => (
-                    <option key={l.id} value={l.kodeLinen}>
-                      {l.namaLinen}
-                    </option>
+                <datalist id="linen-names-audit">
+                  {auditNamaOptions.map((nama) => (
+                    <option key={nama} value={nama} />
                   ))}
                 </datalist>
               </div>
 
               {(
                 [
-                  ['Nama Linen', matchedAuditLinen?.namaLinen ?? ''],
                   ['Spesifikasi', matchedAuditLinen?.spesifikasi ?? ''],
                   ['Ukuran', matchedAuditLinen?.ukuran ?? ''],
                   ['Kepemilikan', matchedAuditLinen?.kepemilikan ?? ''],
@@ -683,7 +679,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     type="text"
                     readOnly
                     value={val}
-                    placeholder="Otomatis terisi dari Kode Linen"
+                    placeholder="Otomatis terisi dari Nama Linen"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 cursor-not-allowed"
                   />
                 </div>
@@ -852,7 +848,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       type="text"
                       value={auditSearch}
                       onChange={(e) => setAuditSearch(e.target.value)}
-                      placeholder="Cari Kode/Nama Linen..."
+                      placeholder="Cari Nama Linen..."
                       className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                     />
                   </div>
@@ -879,7 +875,6 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="bg-[#0A366C] text-white">
-                        <th className="px-3 py-2.5 font-semibold">Kode Linen</th>
                         <th className="px-3 py-2.5 font-semibold">Nama Linen</th>
                         <th className="px-3 py-2.5 font-semibold">Spesifikasi / Ukuran</th>
                         <th className="px-3 py-2.5 font-semibold">Kepemilikan</th>
@@ -892,14 +887,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredAudits.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                          <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
                             Belum ada hasil audit linen tersimpan.
                           </td>
                         </tr>
                       ) : (
                         filteredAudits.map((row) => (
                           <tr key={row.id}>
-                            <td className="px-3 py-2.5 font-mono font-semibold">{row.kodeLinen}</td>
                             <td className="px-3 py-2.5 font-medium">{row.namaLinen}</td>
                             <td className="px-3 py-2.5">
                               {row.spesifikasi} / {row.ukuran}
