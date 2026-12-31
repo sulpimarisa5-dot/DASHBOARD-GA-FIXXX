@@ -52,6 +52,8 @@ interface AuditEntry {
   inspectorSignature?: string;
   ownerName?: string;
   ownerSignature?: string;
+  approverName?: string;
+  approverSignature?: string;
   updatedAt?: string;
 }
 
@@ -100,6 +102,8 @@ export function AssetAuditWorkspace({
   const [inspectorSignature, setInspectorSignature] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [ownerSignature, setOwnerSignature] = useState('');
+  const [approverName, setApproverName] = useState('');
+  const [approverSignature, setApproverSignature] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
@@ -273,6 +277,8 @@ export function AssetAuditWorkspace({
       inspectorSignature,
       ownerName: ownerName.trim(),
       ownerSignature,
+      approverName: approverName.trim(),
+      approverSignature,
       updatedAt: new Date().toISOString(),
     };
 
@@ -284,7 +290,7 @@ export function AssetAuditWorkspace({
     setDitemukanDiRuang('');
     setKeterangan('');
     setKondisi('Baik');
-    setInspectorName(''); setInspectorSignature(''); setOwnerName(''); setOwnerSignature(''); setSaveNotice(`Hasil audit ${matchedAsset.assetCode} tersimpan & tersinkronisasi.`);
+    setInspectorName(''); setInspectorSignature(''); setOwnerName(''); setOwnerSignature(''); setApproverName(''); setApproverSignature(''); setSaveNotice(`Hasil audit ${matchedAsset.assetCode} tersimpan & tersinkronisasi.`);
     window.setTimeout(() => setSaveNotice(null), 3500);
   };
 
@@ -472,6 +478,9 @@ export function AssetAuditWorkspace({
             ['Merk', matchedAsset?.categoryName ?? ''],
             ['Tipe', matchedAsset?.assetType ?? ''],
             ['No. Seri', (matchedAsset as any)?.serialNumber ?? ''],
+            ['Lantai', matchedAsset?.locationName ?? ''],
+            ['Unit', matchedAsset?.departmentName ?? ''],
+            ['Ruang', matchedAsset?.locationNote ?? ''],
           ] as const).map(([label, value]) => (
             <div key={label}>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{label}</label>
@@ -576,15 +585,19 @@ export function AssetAuditWorkspace({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Petugas Inspeksi</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Petugas Inspeksi</label>
               <SignaturePad value={inspectorSignature} onChange={setInspectorSignature} nameValue={inspectorName} onNameChange={setInspectorName} label="" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama dan Tanda Tangan Unit Pemilik Aset</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Unit Pemilik Aset</label>
               <SignaturePad value={ownerSignature} onChange={setOwnerSignature} nameValue={ownerName} onNameChange={setOwnerName} label="" />
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Mengetahui</label>
+            <SignaturePad value={approverSignature} onChange={setApproverSignature} nameValue={approverName} onNameChange={setApproverName} label="" />
+          </div>
           {formError && (
             <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               {formError}

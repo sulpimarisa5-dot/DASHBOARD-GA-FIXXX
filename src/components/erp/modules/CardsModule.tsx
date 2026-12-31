@@ -1,5 +1,5 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
-import { Download, History, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { Wrench, Download, History, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AccessCardRecord,
@@ -259,7 +259,7 @@ export function CardsModule({
       ) {
         return false;
       }
-      if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
+      if (kind==='parking') { if(statusFilter!=='ALL' && !(c.notes||'').includes(`Jenis Kendaraan: ${statusFilter}`) && c.departmentName!==statusFilter) return false; } else if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
       return true;
     });
   }, [rows, search, statusFilter]);
@@ -564,7 +564,7 @@ export function CardsModule({
       )}
       {kind === 'parking' && section === 'registrasi' && canCreate && (
         <div className="flex justify-start">
-          <button type="button" onClick={() => setChoiceOpen(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+          <button type="button" onClick={() => { setRegistrasiMode('penambahan'); openCreateModal(); }} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
             <Plus className="w-3.5 h-3.5" /> Registrasi Kartu
           </button>
         </div>
@@ -673,12 +673,7 @@ export function CardsModule({
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             >
-              <option value="ALL">Semua Status</option>
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-              <option value="Blocked">Blocked</option>
-              <option value="Lost">Lost</option>
-              <option value="Returned">Returned</option>
+{kind==='parking' ? (<><option value="ALL">Semua Kendaraan</option><option value="Motor">Motor</option><option value="Mobil">Mobil</option></>) : (<><option value="ALL">Semua Status</option><option value="Active">Active</option><option value="Inactive">Inactive</option><option value="Blocked">Blocked</option><option value="Lost">Lost</option><option value="Returned">Returned</option></>)}
             </select>
           </div>
 
@@ -732,6 +727,7 @@ export function CardsModule({
                       <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
                       </>)}
                       <td className="px-4 py-3 text-right">
+                        {kind==='parking' && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { setRegistrasiMode('kehilangan'); openCreateModal(); setJenisKendaraan(parseNote(c.notes,'Jenis Kendaraan')||c.departmentName||''); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
                         <button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>
                         {canEdit && (
                           <button
