@@ -759,15 +759,10 @@ export function AssetManagementModule({
   const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
     if (patch.code !== undefined) {
       const codeFilled = patch.code.trim().length > 0;
-      if (codeFilled) {
-        setSenderParty((prev) => ({
-          ...prev,
-          unit: 'GA',
-          lantai: 'Basement',
-        }));
-      }
       const found = assets.find((a) => a.assetCode.trim().toUpperCase() === patch.code!.trim().toUpperCase());
       if (found) {
+        setSenderAutoLocked(true);
+        setSenderParty((prev) => ({ ...prev, unit: found.departmentName || '', lantai: found.locationName || '' }));
         setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: (found as any).brand || found.categoryName || '', tipe: (found as any).model || found.assetType || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
         return;
       }
