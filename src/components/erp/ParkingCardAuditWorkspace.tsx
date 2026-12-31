@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   DATA_MUTATED_EVENT,
   loadLocalCollection,
+  loadLocalErpDb,
   saveLocalCollection,
 } from '../../utils/localErpStore';
 import {
@@ -101,6 +102,14 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   const [pasienRmNama, setPasienRmNama] = useState('');
   const [pasienRuang, setPasienRuang] = useState('');
   const [pasienTanggal, setPasienTanggal] = useState(() => getTodayIso());
+  const [pasienNoRm, setPasienNoRm] = useState('');
+  const [pasienStatusFisik, setPasienStatusFisik] = useState<'Ada'|'Hilang'|'Rusak'>('Ada');
+  const [pasienPetugasRegist, setPasienPetugasRegist] = useState('');
+  const [pasienPetugasKasir, setPasienPetugasKasir] = useState('');
+  const benefitRwi = useMemo(()=> loadLocalCollection<any>('benefitParkirForms').filter((r:any)=>r.section!=='pulang'),[entries]);
+  const matchedBenefit = benefitRwi.find((r:any)=> String(r.noRm||'')===pasienNoRm.trim() && pasienNoRm.trim());
+  const activeRegistered = useMemo(()=>{ const db=loadLocalErpDb(); const used=new Set(benefitRwi.flatMap((r:any)=>[r.nomorKartuMotor,r.nomorKartuGanjil,r.nomorKartuGenap].filter(Boolean).map((x:string)=>`${r.jenisKendaraan}|${x}`))); return db.parkingCards.filter((c:any)=>c.status==='Active').map((c:any)=>{ const jenis=(c.notes||'').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim()||c.departmentName; return {jenis, num:c.cardNumber};}).filter((x:any)=>(x.jenis==='Mobil'||x.jenis==='Motor') && !used.has(`${x.jenis}|${x.num}`)); },[benefitRwi]);
+  const fisikOptions = activeRegistered.filter((x:any)=>x.jenis===fisikType).map((x:any)=>x.num);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Auto-sync live via Firestore onSnapshot / BroadcastChannel without refresh
@@ -185,6 +194,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
   const handleSaveFisik = (e: React.FormEvent) => {
     e.preventDefault();
+    if(!fisikCardOptions.includes(fisikCard)) return;
     const record: ParkingCardAuditEntry = {
       id: `pca-f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'fisik',
@@ -210,9 +220,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
   const handleSavePasien = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pasienRmNama.trim() || !pasienRuang.trim() || !pasienTanggal) return;
-    const { vehicleType, cardNumber } = decodeCardOption(pasienCardOption);
-    const { noRm, namaPasien } = parseRmAndName(pasienRmNama);
+    if (!matchedBenefit || !pasienPetugasRegist.trim() || !pasienPetugasKasir.trim()) return;
+    const vehicleType = matchedBenefit.jenisKendaraan as 'Mobil'|'Motor'; const cardNumber = matchedBenefit.nomorKartuMotor||matchedBenefit.nomorKartuGanjil||matchedBenefit.nomorKartuGenap||''; const noRm = matchedBenefit.noRm; const namaPasien = matchedBenefit.nama;
     const record: ParkingCardAuditEntry = {
       id: `pca-p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'pasien',
@@ -220,11 +229,12 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       cardNumber,
       noRm,
       namaPasien,
-      ruang: pasienRuang.trim(),
-      tanggalPeminjaman: pasienTanggal,
+      ruang: matchedBenefit.noKamar||'',
+      tanggalPeminjaman: matchedBenefit.tanggal||pasienTanggal,
       tanggalAudit: getTodayIso(),
       returned: 'false',
-      petugas: userName || 'GA Operations',
+      petugas: pasienPetugasRegist.trim(),
+      statusFisik: pasienStatusFisik,
       updatedAt: new Date().toISOString(),
     };
     const next = [record, ...entries];
@@ -291,7 +301,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     }
   };
 
-  const fisikCardOptions = fisikType === 'Mobil' ? MOBIL_RWI_LIST : MOTOR_RWI_LIST;
+  const fisikCardOptions = fisikOptions;
 
   const renderCardTile = (vehicleType: 'Mobil' | 'Motor', num: string) => {
     const key = makeCardKey(vehicleType, num);
@@ -611,71 +621,12 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
             className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  No. RWI
-                </label>
-                <select
-                  value={pasienCardOption}
-                  onChange={(e) => setPasienCardOption(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <optgroup label="Mobil (RWI 1–85)">
-                    {MOBIL_RWI_LIST.map((num) => (
-                      <option key={`m-${num}`} value={encodeCardOption('Mobil', num)}>
-                        Mobil · {num}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Motor (RWI 1–30)">
-                    {MOTOR_RWI_LIST.map((num) => (
-                      <option key={`mt-${num}`} value={encodeCardOption('Motor', num)}>
-                        Motor · {num}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </div>
-              <div className="sm:col-span-4">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  No. RM / Nama Pasien
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pasienRmNama}
-                  onChange={(e) => setPasienRmNama(e.target.value)}
-                  placeholder="Contoh: 00123456 / Nama Pasien"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Ruang
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={pasienRuang}
-                  onChange={(e) => setPasienRuang(e.target.value)}
-                  placeholder="Mis. 5002"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Tanggal Peminjaman
-                </label>
-                <MayapadaDatePicker required value={pasienTanggal} onChange={(val) => setPasienTanggal(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-lg bg-[#0A366C] hover:bg-[#082B56] text-white text-xs font-bold cursor-pointer"
-                >
-                  Simpan
-                </button>
-              </div>
+              {[['No. RM',pasienNoRm],['Nama Pasien',matchedBenefit?.nama||''],['Jenis Kendaraan',matchedBenefit?.jenisKendaraan||''],['No. RWI',matchedBenefit?(matchedBenefit.nomorKartuMotor||matchedBenefit.nomorKartuGanjil||matchedBenefit.nomorKartuGenap||''):'' ],['Ruang',matchedBenefit?.noKamar||''],['Tanggal Peminjaman',matchedBenefit?.tanggal||'']].map(([label,val],i)=>(
+              <div key={label} className="sm:col-span-2"><label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">{label}</label><input type="text" required readOnly={i>0} value={val} onChange={i===0?(e)=>setPasienNoRm(e.target.value):undefined} placeholder={i===0?'Input No. RM pasien':'Otomatis terisi'} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>))}
+              <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Status Fisik</label><select required value={pasienStatusFisik} onChange={(e)=>setPasienStatusFisik(e.target.value as any)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option>Ada</option><option>Hilang</option><option>Rusak</option></select></div>
+              <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Nama Petugas Regist</label><input required value={pasienPetugasRegist} onChange={(e)=>setPasienPetugasRegist(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Nama Petugas Kasir</label><input required value={pasienPetugasKasir} onChange={(e)=>setPasienPetugasKasir(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div className="sm:col-span-2"><button type="submit" className="w-full py-2 rounded-lg bg-[#0A366C] hover:bg-[#082B56] text-white text-xs font-bold cursor-pointer">Simpan</button></div>
             </div>
           </form>
 

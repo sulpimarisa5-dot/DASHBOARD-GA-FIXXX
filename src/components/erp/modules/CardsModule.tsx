@@ -165,6 +165,7 @@ export function CardsModule({
   const [actionCard, setActionCard] = useState<(ParkingCardRecord | AccessCardRecord) | null>(null);
   const [actionType, setActionType] = useState<'activate' | 'deactivate' | 'block' | 'lost' | 'return' | 'replace' | 'update_level'>('activate');
   const [actionNotes, setActionNotes] = useState('');
+  const [actionGaName,setActionGaName]=useState(''); const [actionGaSig,setActionGaSig]=useState(''); const [actionRegistName,setActionRegistName]=useState(''); const [actionRegistSig,setActionRegistSig]=useState('');
   const [replacementNum, setReplacementNum] = useState('');
   const [newAccessLevel, setNewAccessLevel] = useState('');
   const [newAccessLoc, setNewAccessLoc] = useState('');
@@ -366,7 +367,7 @@ export function CardsModule({
     try {
       const payload = {
         action: actionType,
-        notes: actionNotes,
+        notes: [actionNotes, `Petugas GA: ${actionGaName}`, `Petugas Regist: ${actionRegistName}`].join(' | '),
         replacementCardNumber: replacementNum,
         accessLevel: newAccessLevel,
         accessLocation: newAccessLoc,
@@ -377,7 +378,7 @@ export function CardsModule({
         await erpApi.actionAccessCard(token, actionCard.id, payload);
       }
       setActionCard(null);
-      setActionNotes('');
+      setActionNotes(''); setActionGaName(''); setActionGaSig(''); setActionRegistName(''); setActionRegistSig('');
       setReplacementNum('');
       await load();
     } catch (err) {
@@ -698,7 +699,7 @@ export function CardsModule({
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Catatan</th>
                   </>)}
-                  <th className="px-4 py-3 font-semibold text-right">Aksi</th>
+                  <th className="px-4 py-3 font-semibold text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -726,9 +727,9 @@ export function CardsModule({
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
                       <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
                       </>)}
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-center">
                         {kind==='parking' && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { setRegistrasiMode('kehilangan'); openCreateModal(); setJenisKendaraan(parseNote(c.notes,'Jenis Kendaraan')||c.departmentName||''); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
-                        <button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>
+                        {kind !== 'parking' && (<button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>)}
                         {canEdit && (
                           <button
                             type="button"
@@ -830,7 +831,7 @@ export function CardsModule({
                         <input type="text" required disabled={i < kehilanganLockedCount} value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
                       </div>
                     ))}
-                    <button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>
+                    {kehilanganLockedCount > 0 && (<button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>)}
                   </div>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -938,13 +939,17 @@ export function CardsModule({
             )}
 
             <div>
-              <label className="block text-xs font-semibold mb-1">Alasan / Catatan Audit</label>
-              <input type="text" value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <label className="block text-xs font-semibold mb-1">Catatan</label>
+              <input type="text" required value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Nama Petugas GA</label><SignaturePad value={actionGaSig} onChange={setActionGaSig} nameValue={actionGaName} onNameChange={setActionGaName} label="Tanda Tangan" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label><SignaturePad value={actionRegistSig} onChange={setActionRegistSig} nameValue={actionRegistName} onNameChange={setActionRegistName} label="Tanda Tangan" /></div>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setActionCard(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Terapkan</button>
+              <button type="submit" disabled={!actionNotes.trim()||!actionGaName.trim()||!actionGaSig||!actionRegistName.trim()||!actionRegistSig} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">Terapkan</button>
             </div>
           </form>
         </div>
