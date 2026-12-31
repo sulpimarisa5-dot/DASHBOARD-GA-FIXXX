@@ -218,6 +218,7 @@ export function AssetManagementModule({
   const [approverName, setApproverName] = useState('');
   const [approverSignature, setApproverSignature] = useState('');
   const [mutasiLocked, setMutasiLocked] = useState(false);
+  const [senderAutoLocked, setSenderAutoLocked] = useState(false);
   const [mutasiFullyLocked, setMutasiFullyLocked] = useState(false);
   const [mutasiSnapshotId, setMutasiSnapshotId] = useState('');
   const [signDate, setSignDate] = useState(() => getTodayIso());
@@ -583,7 +584,7 @@ export function AssetManagementModule({
     setReceiverSignName('');
     setApproverName('');
     setApproverSignature('');
-    setMutasiLocked(false);
+    setMutasiLocked(false); setSenderAutoLocked(false);
     setMutasiFullyLocked(false);
     setMutasiSnapshotId('');
     setSignDate(getTodayIso());
@@ -1477,7 +1478,7 @@ export function AssetManagementModule({
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      openMutasiModal();
+                                      openMutasiModal(); setSenderAutoLocked(true);
                                       setSenderParty((prev) => ({
                                         ...prev,
                                         unit: a.departmentName || '',
@@ -2067,7 +2068,8 @@ export function AssetManagementModule({
                         <input
                           type="text"
                           required
-                          disabled={mutasiLocked || mutasiFullyLocked}
+                          disabled={mutasiLocked || mutasiFullyLocked || (senderAutoLocked && title==='Pihak Yang Menyerahkan' && (key==='lantai'||key==='unit'))}
+                          readOnly={senderAutoLocked && title==='Pihak Yang Menyerahkan' && (key==='lantai'||key==='unit')}
                           value={party[key]}
                           onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); if (title === 'Pihak Yang Menerima' && key === 'name') setReceiverSignName(e.target.value); }}
                           placeholder={placeholder}
