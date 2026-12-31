@@ -860,6 +860,12 @@ export default function App() {
           <AccessDenied />
         );
       case 'linen':
+      case 'div-linen-stock':
+      case 'div-linen-cleanroom':
+      case 'div-linen-vendor':
+      case 'div-linen-damage':
+      case 'div-linen-storage':
+      case 'div-linen-sla':
         return checkAccess('division-ops') ? (
           <LinenModule userName={user.name} />
         ) : (
@@ -1231,8 +1237,44 @@ export default function App() {
           <AccessDenied />
         );
       }
+      case 'google-drive':
       default:
-        return null;
+        return (
+          <DashboardModule
+            subMenu="dashboard"
+            data={dashboardData}
+            loading={dashboardLoading}
+            token={token}
+            userId={user.id}
+            roleCode={user.roleCode}
+            permissions={permissions}
+            divisionScope={user.divisionScope}
+            subDivisionScope={user.subDivisionScope}
+            userName={user.name}
+            dashboardAccessRules={dashboardAccessRules}
+            transportShift={transportMonitorShift}
+            onChangeTransportShift={setTransportMonitorShift}
+            selectedChecklistVehicle={selectedChecklistVehicle}
+            onSelectChecklistVehicle={setSelectedChecklistVehicle}
+            onNavigate={handleSelectMenu}
+            onBack={handleNavigateBack}
+            onOpenPdfSettings={() => handleOpenPdfSettings()}
+            onOpenPublicMeetingBooking={(roomId) => {
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.set('room', roomId);
+                url.searchParams.set('publicBooking', '1');
+                window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
+              }
+              setPublicMeetingTarget({ roomParam: roomId });
+            }}
+            onRefreshDashboard={async (nextMeetingDate?: string) => {
+              const targetDate = nextMeetingDate ?? meetingDate;
+              if (nextMeetingDate) setMeetingDate(nextMeetingDate);
+              await loadDashboard(token, dateFrom, dateTo, targetDate);
+            }}
+          />
+        );
     }
   };
 
@@ -1264,7 +1306,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         <ErpTopBar
           activeMenu={activeMenu}
-          breadcrumb={BREADCRUMBS[activeMenu]}
+          breadcrumb={BREADCRUMBS[activeMenu] ?? 'Dashboard'}
           notifications={dashboardData?.notifications ?? []}
           datePreset={datePreset}
           dateFrom={dateFrom}
