@@ -122,6 +122,7 @@ export const RECORD_SLICE_KEYS = [
   'manpowerSchedules',
   'manpowerCerts',
   'parkingMembers',
+  'parkingCardSignatures',
 ] as const;
 
 export type ValueSliceKey = (typeof VALUE_SLICE_KEYS)[number];

@@ -341,21 +341,23 @@ export function CardsModule({
   const filtered = useMemo(() => {
     return rows.filter((c) => {
       const q = search.trim().toLowerCase();
-      if (
-        q &&
-        !c.cardNumber.toLowerCase().includes(q) &&
-        !c.holderName.toLowerCase().includes(q) &&
-        !c.employeeId.toLowerCase().includes(q) &&
-        !c.departmentName.toLowerCase().includes(q)
-      ) {
-        return false;
+      if (q) {
+        const haystack = [
+          c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status,
+          (c as AccessCardRecord).accessLocation || '',
+          parseNoteValue(c.notes, 'Unit'), parseNoteValue(c.notes, 'Pihak Serah'),
+          parseNoteValue(c.notes, 'Penerima'), parseNoteValue(c.notes, 'Jenis Kendaraan'),
+          ...cardSignatures.filter((sig) => sig.cardNumber === c.cardNumber)
+            .flatMap((sig) => [sig.namaSerah, sig.namaTerima, sig.catatan, sig.unit, sig.jenisKendaraan, sig.mode]),
+        ].join(' ').toLowerCase();
+        if (!haystack.includes(q)) return false;
       }
       if (kind === 'parking') {
         if (!matchesVehicleFilter(c, statusFilter)) return false;
       } else if (!matchesLantaiFilter(c as AccessCardRecord, statusFilter)) return false;
       return true;
     });
-  }, [rows, search, statusFilter, kind]);
+  }, [rows, search, statusFilter, kind, cardSignatures]);
 
   // Kotak highlight mengikuti dropdown kendaraan (parkir) / lantai (akses).
   const highlightRows =
@@ -425,6 +427,19 @@ export function CardsModule({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!namaSerah.trim() || !ttdSerah || !namaTerima.trim() || !ttdTerima) {
+      setError('Nama dan tanda tangan Pihak Serah serta Pihak Penerima wajib dilengkapi.');
+      return;
+    }
+    if (registrasiMode === 'penambahan') {
+      const duplicate = kind === 'parking'
+        ? parkingCards.some((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan && c.status === 'Active')
+        : accessCards.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && (variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]')));
+      if (duplicate) {
+        setError(`Nomor kartu ${cardNumber} sudah terdaftar aktif, tidak bisa diregistrasi ulang sebagai Penambahan.`);
+        return;
+      }
+    }
     try {
       const today = new Date().toISOString().slice(0, 10);
       const kehilanganEntries = kehilanganList
@@ -691,7 +706,51 @@ export function CardsModule({
       .map(([index, value]) => `Kehilangan ${index}: ${value}`)
       .join(', ');
   };
-  const openHistoryView=(c:any)=>{const isAccess=kind!=='parking'; const jenis=isAccess?(parseNote(c.notes,'Unit')||c.accessLocation||'-'):cardJenisKendaraan(c); const sig=latestCardSig(c,(x)=>Boolean(x.ttdSerah||x.ttdTerima)); const source=isAccess?rows:parkingCards; const rowsH=source.filter((x:any)=>x.cardNumber===c.cardNumber&&(isAccess?true:cardJenisKendaraan(x)===jenis)).map((x:any)=>({tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(x)),jenis:isAccess?(parseNote(x.notes,'Unit')||x.accessLocation||jenis):jenis,unit:isAccess?(parseNote(x.notes,'Unit')||x.accessLocation||'-'):undefined,noKartu:x.cardNumber,serah:displayNamaSerah(x),terima:displayNamaTerima(x),status:x.status,catatan:displayKehilangan(x),ttdSerah:sig?.ttdSerah||'',ttdTerima:sig?.ttdTerima||'',mode:sig?.mode==='kehilangan'?'Kehilangan':sig?.mode==='penambahan'?'Penambahan':'',variant:isAccess?'akses' as const:undefined})); setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess});};
+  const displayCatatan = (c: ParkingCardRecord | AccessCardRecord) => {
+    const kehilangan = displayKehilangan(c);
+    const tindakan = latestCardSig(c, (sig) => sig.mode === 'tindakan' && Boolean(sig.catatan));
+    const parts = [kehilangan !== '-' ? kehilangan : '', tindakan?.catatan || ''].filter(Boolean);
+    return parts.length ? parts.join(' | ') : '-';
+  };
+  const openHistoryView=(c:any)=>{
+    const isAccess=kind!=='parking';
+    const jenis=isAccess?(parseNote(c.notes,'Unit')||c.accessLocation||'-'):cardJenisKendaraan(c);
+    const sigs=cardSignatures.filter((sig)=>sigMatchesCard(sig,c)).slice().reverse();
+    const statusForSig=(sig:Record<string,string>,idx:number)=>{
+      if(sig.mode==='tindakan') return sig.action==='lost'?'Lost':sig.action==='deactivate'?'Inactive':'Active';
+      if(sig.mode==='kehilangan') return 'Lost';
+      return idx===sigs.length-1 ? c.status : 'Active';
+    };
+    let rowsH=sigs.map((sig,idx)=>{
+      const iso=sig.tanggalSerahTerima||sig.tanggal||'';
+      const kehilanganEntries=new Map<number,string>();
+      collectKehilanganFromSignature(sig,kehilanganEntries);
+      const catatan=sig.mode==='tindakan' ? (sig.catatan||'-') : (kehilanganEntries.size?[...kehilanganEntries.entries()].sort((a,b)=>a[0]-b[0]).map(([i,v])=>`Kehilangan ${i}: ${v}`).join(', '):'-');
+      return {
+        tanggal:fmtDdMmYyyy(iso||displayTanggalSerahTerima(c)),
+        sortKey:`${iso}|${sig.id||idx}`,
+        jenis:isAccess?(sig.unit||jenis):jenis,
+        unit:isAccess?(sig.unit||jenis):undefined,
+        noKartu:c.cardNumber,
+        serah:sig.mode==='tindakan'?(sig.namaPetugasGA||'-'):(sig.namaSerah||displayNamaSerah(c)),
+        terima:sig.mode==='tindakan'?(sig.namaPetugasRegist||'-'):(sig.namaTerima||displayNamaTerima(c)),
+        status:statusForSig(sig,idx),
+        catatan,
+        ttdSerah:sig.mode==='tindakan'?(sig.ttdPetugasGA||''):(sig.ttdSerah||''),
+        ttdTerima:sig.mode==='tindakan'?(sig.ttdPetugasRegist||''):(sig.ttdTerima||''),
+        mode:sig.mode==='kehilangan'?'Kehilangan':sig.mode==='tindakan'?'Tindakan':'Penambahan',
+        variant:isAccess?'akses' as const:undefined,
+      };
+    });
+    if(!rowsH.length){
+      rowsH=[{tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(c)),sortKey:displayTanggalSerahTerima(c),jenis,unit:isAccess?jenis:undefined,noKartu:c.cardNumber,serah:displayNamaSerah(c),terima:displayNamaTerima(c),status:c.status,catatan:displayCatatan(c),ttdSerah:'',ttdTerima:'',mode:'Penambahan',variant:isAccess?'akses' as const:undefined}];
+    } else {
+      // Detail kiri memakai keadaan kartu terkini untuk Status/Catatan.
+      const lastReg=[...rowsH].reverse().find((r)=>r.mode!=='Tindakan');
+      if(lastReg){ lastReg.status=c.status; (lastReg as any).catatanDetail=displayCatatan(c); }
+    }
+    setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess});
+  };
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
       void exportRealisasiKartuParkirExcel({
@@ -728,7 +787,7 @@ export function CardsModule({
           'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
           'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
           Status: c.status,
-          Catatan: displayKehilangan(c),
+          Catatan: displayCatatan(c),
         })),
         { generatedBy: userName },
       );
@@ -744,7 +803,7 @@ export function CardsModule({
           'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
           'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
           Status: c.status,
-          Catatan: displayKehilangan(c),
+          Catatan: displayCatatan(c),
         })),
         { generatedBy: userName },
       );
@@ -1004,7 +1063,7 @@ export function CardsModule({
                       <td className="px-4 py-3">{displayNamaSerah(c)}</td>
                       <td className="px-4 py-3">{displayNamaTerima(c)}</td>
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
-                      <td className="px-4 py-3">{displayKehilangan(c)}</td>
+                      <td className="px-4 py-3">{displayCatatan(c)}</td>
                       </>) : (<>
                       <td className="px-4 py-3">{fmtDdMmYyyy(displayTanggalSerahTerima(c))}</td>
                       <td className="px-4 py-3">{parseNote(c.notes, 'Unit') || (c as AccessCardRecord).accessLocation || '-'}</td>
@@ -1012,7 +1071,7 @@ export function CardsModule({
                       <td className="px-4 py-3">{displayNamaSerah(c)}</td>
                       <td className="px-4 py-3">{displayNamaTerima(c)}</td>
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
-                      <td className="px-4 py-3">{displayKehilangan(c)}</td>
+                      <td className="px-4 py-3">{displayCatatan(c)}</td>
                       </>)}
                       <td className="px-4 py-3 text-center">
                         {(<button type="button" title="Riwayat Registrasi Kartu" aria-label="Riwayat Registrasi Kartu" onClick={()=>openHistoryView(c)} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Eye className="w-3.5 h-3.5" /></button>)}
@@ -1163,7 +1222,7 @@ export function CardsModule({
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button type="button" onClick={closeCreateModal} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Terbitkan & Aktivasi</button>
+              <button type="submit" disabled={!namaSerah.trim()||!ttdSerah||!namaTerima.trim()||!ttdTerima} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">Terbitkan & Aktivasi</button>
             </div>
           </form>
         </div>

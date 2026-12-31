@@ -435,7 +435,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     }
     setExporting(true);
     try {
-      await exportParkingCardAuditExcel({ entries, userName, from: exportFrom, to: exportTo });
+      const registeredKeys = new Set(loadLocalErpDb().parkingCards.filter((c: any) => c.status === 'Active').map((c: any) => `${(c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName}|${c.cardNumber}`));
+      await exportParkingCardAuditExcel({ entries, userName, from: exportFrom, to: exportTo, totalRegistered: registeredKeys.size });
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Export Excel gagal.');
     } finally {

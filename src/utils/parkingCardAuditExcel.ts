@@ -92,8 +92,9 @@ export async function exportParkingCardAuditExcel(opts: {
   userName?: string;
   from?: string;
   to?: string;
+  totalRegistered?: number;
 }): Promise<void> {
-  const { entries: allEntries, userName, from, to } = opts;
+  const { entries: allEntries, userName, from, to, totalRegistered } = opts;
   if (from && to && from > to) {
     throw new Error('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.');
   }
@@ -103,13 +104,13 @@ export async function exportParkingCardAuditExcel(opts: {
     const d = parkingAuditDateOf(e);
     return Boolean(d) && (!from || d >= from) && (!to || d <= to);
   });
-  const byNewest = [...entries].sort((a, b) =>
+  const byNewest = [...allEntries].sort((a, b) =>
     `${parkingAuditDateOf(b)}|${b.updatedAt || ''}`.localeCompare(
       `${parkingAuditDateOf(a)}|${a.updatedAt || ''}`,
     ),
   );
 
-  // Latest state per card within the filtered range, for KPI counts only.
+  // KPI = keadaan terkini keseluruhan (sama layar), bukan hanya rentang filter.
   // Export rows below keep every audit entry in range (history is not collapsed).
   const fisikMap = new Map<string, ParkingCardAuditEntry>();
   const pasienMap = new Map<string, ParkingCardAuditEntry>(); // status Ada only
@@ -220,7 +221,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:K3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar:`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode: ${fmtDdMmYyyy(from)} - ${fmtDdMmYyyy(to)}   |   Total Kartu Terdaftar: ${totalRegistered ?? TOTAL_PARKING_RWI_CARDS}`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -340,8 +341,12 @@ export async function exportParkingCardAuditExcel(opts: {
   // One row per audit entry in the filtered range (fisik and pasien),
   // chronological, so older audits in the range are never collapsed away
   // by a newer audit of the same card.
+  const newestFisikInRange = new Map<string, ParkingCardAuditEntry>();
+  for (const e of [...entries].sort((a, b) => `${parkingAuditDateOf(b)}|${b.updatedAt || ''}`.localeCompare(`${parkingAuditDateOf(a)}|${a.updatedAt || ''}`))) {
+    if (e.kind === 'fisik' && !newestFisikInRange.has(makeCardKey(e.vehicleType, e.cardNumber))) newestFisikInRange.set(makeCardKey(e.vehicleType, e.cardNumber), e);
+  }
   const rowEntries = entries
-    .filter((e) => e.kind === 'fisik' || e.kind === 'pasien')
+    .filter((e) => (e.kind === 'pasien') || (e.kind === 'fisik' && newestFisikInRange.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id))
     .sort((a, b) =>
       `${parkingAuditDateOf(a)}|${a.vehicleType}|${a.cardNumber}|${a.kind}|${a.updatedAt || ''}`.localeCompare(
         `${parkingAuditDateOf(b)}|${b.vehicleType}|${b.cardNumber}|${b.kind}|${b.updatedAt || ''}`,
@@ -351,11 +356,11 @@ export async function exportParkingCardAuditExcel(opts: {
   for (const e of rowEntries) {
     const f = e.kind === 'fisik' ? e : undefined;
     const p = e.kind === 'pasien' ? e : undefined;
-    const pasienAda = Boolean(p && p.statusFisik !== 'Rusak' && p.statusFisik !== 'Hilang');
+    const pasienAda = Boolean(p && p.returned !== 'true' && p.statusFisik !== 'Rusak' && p.statusFisik !== 'Hilang' && newestPasien.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id);
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
     const isOverdue = Boolean(pasienAda && loanDays > 7);
     const tanggalAudit = fmtDdMmYyyy(parkingAuditDateOf(e));
-    const petugas = e.petugas || userName || '-';
+    const petugas = p && (e.namaPetugasKasir || e.petugasKasir) ? `Regist: ${e.namaPetugasRegist || e.petugas || '-'} | Kasir: ${e.namaPetugasKasir || e.petugasKasir}` : e.petugas || userName || '-';
     const row = ws.getRow(rowIdx);
     row.height = 18;
     const values = [

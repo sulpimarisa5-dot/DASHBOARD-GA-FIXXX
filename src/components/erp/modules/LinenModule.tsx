@@ -274,7 +274,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setTanggalPermintaan(getTodayIso());
     setNamaLinen('');
     setSpesifikasi('');
-    setUkuran('');
+    setUkuran(''); setJumlahLinen('');
     setKepemilikan('MHKN');
     setKondisi('Baik');
     setSenderName('');
@@ -335,6 +335,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setLinens(next);
     saveJsonArray(LINEN_STORAGE_KEY, next);
     setCreateOpen(false);
+    setJumlahLinen(''); setNamaLinen(''); setSpesifikasi(''); setUkuran(''); setSenderName(''); setSenderSignature(''); setReceiverName(''); setReceiverSignature('');
     setTab('all');
   };
 
@@ -469,13 +470,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
   }, [audits, auditSearch, auditExportFrom, auditExportTo]);
 
   const linenExportColumns = [
-    'Kode Linen',
     'Tanggal Penerimaan Linen',
     'Nama Linen',
     'Spesifikasi',
     'Ukuran',
     'Kepemilikan',
     'Kondisi',
+    'Jumlah',
     'Lantai',
     'Lokasi',
     'Status',
@@ -484,13 +485,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
   ];
 
   const linenExportRows = filteredLinens.map((x) => ({
-    'Kode Linen': x.kodeLinen,
     'Tanggal Penerimaan Linen': fmtDateDisplay(x.tanggalPermintaan),
     'Nama Linen': x.namaLinen,
     Spesifikasi: x.spesifikasi,
     Ukuran: x.ukuran,
     Kepemilikan: x.kepemilikan,
     Kondisi: x.kondisi,
+    Jumlah: x.jumlah ?? '-',
     Lantai: x.lantai,
     Lokasi: x.lokasi,
     Status: x.status,
@@ -1060,6 +1061,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     <th className="px-4 py-3 font-semibold">Ukuran</th>
                     <th className="px-4 py-3 font-semibold">Kepemilikan</th>
                     <th className="px-4 py-3 font-semibold">Kondisi</th>
+                    <th className="px-4 py-3 font-semibold">Jumlah</th>
                     <th className="px-4 py-3 font-semibold">Lantai / Lokasi</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold text-right">Aksi</th>
@@ -1068,7 +1070,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredLinens.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
                         Belum ada data linen terdaftar.
                       </td>
                     </tr>
@@ -1093,6 +1095,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                             {item.kondisi}
                           </span>
                         </td>
+                        <td className="px-4 py-3">{item.jumlah ?? '-'}</td>
                         <td className="px-4 py-3">
                           {item.lantai} — {item.lokasi}
                         </td>
@@ -1378,6 +1381,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
               <div><div className="text-slate-500">Ukuran</div><div className="font-semibold">{detailTarget.ukuran}</div></div>
               <div><div className="text-slate-500">Kepemilikan</div><div className="font-semibold">{detailTarget.kepemilikan}</div></div>
               <div><div className="text-slate-500">Kondisi</div><div className="font-semibold">{detailTarget.kondisi}</div></div>
+              <div><div className="text-slate-500">Jumlah</div><div className="font-semibold">{detailTarget.jumlah ?? '-'}</div></div>
               <div><div className="text-slate-500">Lantai / Lokasi</div><div className="font-semibold">{detailTarget.lantai} — {detailTarget.lokasi}</div></div>
               <div><div className="text-slate-500">Status</div><div className="font-semibold">{detailTarget.status}</div></div>
             </div>
