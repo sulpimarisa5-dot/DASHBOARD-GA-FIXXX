@@ -228,8 +228,10 @@ export function ParkingRevenueModule({
           <button type="button" onClick={() => {setMemberMode('baru');setKehilanganList(['']);setMemberFormOpen(true);}} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">+Registrasi Kartu</button>
         </div>
         {memberFormOpen && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 p-3 sm:p-4 overflow-y-auto" onClick={()=>setMemberFormOpen(false)}>
         <form
-          className="space-y-3"
+          onClick={(e)=>e.stopPropagation()}
+          className="w-full max-w-5xl max-h-[94vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-2xl p-4 sm:p-6 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (memberForm.jenisKendaraan === 'Mobil') {
@@ -251,9 +253,14 @@ export function ParkingRevenueModule({
             setMembers(next);
             saveLocalCollection('parkingMembers', next);
             setMemberForm({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'', namaSerah:'', namaTerima:'', ttdSerah:'', ttdTerima:'' }); setKehilanganList(['']);
+            setMemberSearch(''); setMemberVehicleFilter('ALL');
             setMemberFormOpen(false);
           }}
         >
+          <div className="flex items-center justify-between gap-3 pb-1">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">Registrasi Kartu{memberMode==='hilang' ? ' (Kehilangan)' : ''}</h2>
+            <button type="button" aria-label="Tutup" onClick={()=>setMemberFormOpen(false)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">✕</button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><MayapadaDatePicker required value={memberForm.tanggal} onChange={(val) => setMemberForm({...memberForm,tanggal:val})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">ID Karyawan/NIK</label><input type="text" inputMode="numeric" required value={memberForm.idKaryawan} onChange={(e)=>{ const id=e.target.value.replace(/\D/g,''); setMemberForm({...memberForm,idKaryawan:id}); if(memberMode==='hilang'){ const prev=members.filter((m)=>m.idKaryawan===id && m.kehilangan).flatMap((m)=>{ try{const p=JSON.parse(m.kehilangan);return Array.isArray(p)?p.map(String):[];}catch{return [];} }); setKehilanganList(prev.length?[...prev,'']:['']); } }} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
@@ -304,8 +311,9 @@ export function ParkingRevenueModule({
             </div>
           )}
 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label className="block text-xs font-semibold mb-1">Nama Pihak Serah</label><input required value={memberForm.namaSerah||''} onChange={e=>setMemberForm({...memberForm,namaSerah:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><SignaturePad value={memberForm.ttdSerah||''} onChange={v=>setMemberForm(f=>({...f,ttdSerah:v}))} label="Tanda Tangan Digital Pihak Serah" /></div><div><label className="block text-xs font-semibold mb-1">Nama Pihak Penerima</label><input required value={memberForm.namaTerima||''} onChange={e=>setMemberForm({...memberForm,namaTerima:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><SignaturePad value={memberForm.ttdTerima||''} onChange={v=>setMemberForm(f=>({...f,ttdTerima:v}))} label="Tanda Tangan Penerima" /></div></div>
-<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError) || !memberForm.tanggal || !memberForm.idKaryawan || !memberForm.nama || !memberForm.unitBagian || !memberForm.nomorHubungi || !memberForm.nomorKartu || !memberForm.jenisKendaraan || (memberForm.jenisKendaraan==='Mobil' ? (!memberForm.nopolGanjil || !memberForm.nopolGenap) : !memberForm.nopol) || !memberForm.stnk || !memberForm.namaSerah || !memberForm.namaTerima || !memberForm.ttdSerah || !memberForm.ttdTerima || (memberMode==='hilang' && kehilanganList.some((v)=>!v.trim()))} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
+<div className="flex justify-end gap-2"><button type="button" onClick={()=>setMemberFormOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">Batal</button><button type="submit" disabled={Boolean(oddMemberError || evenMemberError) || !memberForm.tanggal || !memberForm.idKaryawan || !memberForm.nama || !memberForm.unitBagian || !memberForm.nomorHubungi || !memberForm.nomorKartu || !memberForm.jenisKendaraan || (memberForm.jenisKendaraan==='Mobil' ? (!memberForm.nopolGanjil || !memberForm.nopolGenap) : !memberForm.nopol) || !memberForm.stnk || !memberForm.namaSerah || !memberForm.namaTerima || !memberForm.ttdSerah || !memberForm.ttdTerima || (memberMode==='hilang' && kehilanganList.some((v)=>!v.trim()))} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
         </form>
+        </div>
         )}
         {memberCameraOpen && <CameraCaptureModal open={memberCameraOpen} title="Foto STNK" onClose={()=>setMemberCameraOpen(false)} onCapture={(photo)=>{ setMemberForm((prev)=>({...prev,stnk:photo.dataUrl})); setMemberCameraOpen(false); }} />}
         <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
