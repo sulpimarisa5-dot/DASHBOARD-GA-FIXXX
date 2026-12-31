@@ -1,4 +1,4 @@
-import jsPDF from 'jspdf';
+import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 export interface ParkingHistoryRow { tanggal:string; jenis:string; noKartu:string; serah:string; terima:string; status:string; catatan:string; }
 export function buildParkingCardHistoryPdf(jenis:string,noKartu:string,rows:ParkingHistoryRow[]){
