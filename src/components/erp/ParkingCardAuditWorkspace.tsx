@@ -93,8 +93,8 @@ function fmtDdMmYy(iso?: string): string {
 }
 
 // Benefit Pasien (Riwayat Rawat Inap) exact fields: section='rwi',
-// jenisKartu, jenisKendaraan, nomorKartu (Mobil Ganjil / Motor),
-// nomorKartu2 (Mobil Genap), noRm, nama, noKamar/noRuangan, tanggal,
+// jenisKartu, jenisKendaraan, nomorKartu (1 kartu Mobil/Motor),
+// nomorKartu2 (data lama Mobil kartu kedua), noRm, nama, noKamar/noRuangan, tanggal,
 // petugas (Regist), namaPetugasKasir. Kartu Akses-only records have no
 // parking card and must never match here.
 function benefitParkingCards(r: any): Array<{ cardNumber: string; label: string }> {
@@ -106,9 +106,9 @@ function benefitParkingCards(r: any): Array<{ cardNumber: string; label: string 
     r.nomorKartu2 || (r.nomorKartu ? '' : r.nomorKartuGenap) || '',
   ).trim();
   const cards: Array<{ cardNumber: string; label: string }> = [];
-  if (primary) cards.push({ cardNumber: primary, label: r.jenisKendaraan === 'Mobil' ? 'Ganjil' : '' });
+  if (primary) cards.push({ cardNumber: primary, label: '' });
   if (secondary && secondary !== primary)
-    cards.push({ cardNumber: secondary, label: r.jenisKendaraan === 'Mobil' ? 'Genap' : '' });
+    cards.push({ cardNumber: secondary, label: '' });
   return cards;
 }
 function isBenefitRwiParking(r: any): boolean {
@@ -156,7 +156,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     .join(' | ');
   const activeRegistered = useMemo(() => {
     const db = loadLocalErpDb();
-    // Exclude every card currently in Benefit RWI (Mobil Ganjil + Genap, Motor).
+    // Exclude every card currently in Benefit RWI (1 kartu Mobil/Motor + data lama).
     const used = new Set(
       benefitRwi.flatMap((r: any) =>
         benefitParkingCards(r).map((c) => `${r.jenisKendaraan}|${c.cardNumber}`),
@@ -344,7 +344,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       showNotice('Kartu pasien ini sudah tercatat di Ada di Pasien, tidak disimpan dobel.');
       return;
     }
-    // Mobil: one entry per card (Ganjil nomorKartu + Genap nomorKartu2).
+    // One entry per card; new Mobil records have a single nomorKartu.
     const records: ParkingCardAuditEntry[] = toSave.map((c, i) => ({
       id: `pca-p-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'pasien',

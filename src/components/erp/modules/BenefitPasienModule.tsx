@@ -51,14 +51,8 @@ const formatNomorKartuSummary = (r: Record<string, string>) => {
   const hasParking =
     r.jenisKartu === 'Kartu Parkir' || r.jenisKartu === 'Kartu Parkir dan Kartu Akses';
   if (!hasParking) return '-';
-  if (r.jenisKendaraan === 'Mobil' || (r.nomorKartu && r.nomorKartu2)) {
-    const parts = [
-      r.nomorKartu ? `Ganjil: ${r.nomorKartu}` : '',
-      r.nomorKartu2 ? `Genap: ${r.nomorKartu2}` : '',
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' | ') : '-';
-  }
-  const parts = [r.nomorKartu, r.nomorKartu2].filter(Boolean);
+  // Mobil mendapat 1 nomor kartu; data lama mungkin punya nomorKartu2.
+  const parts = [...new Set([r.nomorKartu, r.nomorKartu2].filter(Boolean))];
   return parts.length > 0 ? parts.join(' | ') : '-';
 };
 
@@ -170,7 +164,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     e.preventDefault();
     setError('');
     if (isRwi && saved.some((r)=>r.section==='rwi' && r.noPendaftaran===noPendaftaran.trim() && r.noRm===noRm.trim())) return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
-    if (isRwi && hasParkingCard) { const chosen=[nomorKartu, jenisKendaraan==='Mobil'?nomorKartu2:''].filter(Boolean); const freshSaved=loadLocalCollection<Record<string,string>>('benefitParkirForms'); const used=new Set(freshSaved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean))); const active=new Set((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active' && String(c.departmentName||c.notes||'').toLowerCase().includes(jenisKendaraan.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim())); if(chosen.some((c)=>used.has(c)||!active.has(c))) return setError('Nomor Kartu Parkir sudah terpakai atau tidak aktif, pilih nomor lain.'); }
+    if (isRwi && hasParkingCard) { const chosen=[nomorKartu].filter(Boolean); const freshSaved=loadLocalCollection<Record<string,string>>('benefitParkirForms'); const used=new Set(freshSaved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean))); const active=new Set((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active' && String(c.departmentName||c.notes||'').toLowerCase().includes(jenisKendaraan.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim())); if(chosen.some((c)=>used.has(c)||!active.has(c))) return setError('Nomor Kartu Parkir sudah terpakai atau tidak aktif, pilih nomor lain.'); }
     if (!isRwi && !foundRecord) {
       return setError('Data pasien RWI tidak ditemukan.');
     }
@@ -198,7 +192,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       nopolGenap:
         hasParkingCard && jenisKendaraan === 'Mobil' ? nopolGenap.trim().toUpperCase() : '',
       nomorKartu: hasParkingCard ? nomorKartu.trim() : '',
-      nomorKartu2: hasParkingCard && jenisKendaraan === 'Mobil' ? nomorKartu2.trim() : '',
+      nomorKartu2: '',
       noRuangan: noRuangan.trim(),
       noKamar: noRuangan.trim(),
       keterangan: keterangan.trim(),
@@ -246,9 +240,9 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       const hasParking =
         found.jenisKartu === 'Kartu Parkir' ||
         found.jenisKartu === 'Kartu Parkir dan Kartu Akses';
-      setNomorKartu(hasParking ? found.nomorKartu || '' : '');
+      setNomorKartu(hasParking ? found.nomorKartu || found.nomorKartu2 || '' : '');
       setNomorKartu2(
-        hasParking && found.jenisKendaraan === 'Mobil' ? found.nomorKartu2 || '' : '',
+        hasParking && found.nomorKartu && found.nomorKartu2 && found.nomorKartu !== found.nomorKartu2 ? found.nomorKartu2 : '',
       );
       setKeterangan(found.keterangan || '');
       setPetugas(found.petugas || '');
@@ -504,7 +498,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                       </div>
                       <div>
                         <label className="block text-xs font-semibold mb-1">
-                          Nomor Kartu Ganjil
+                          Nomor Kartu
                         </label>
                         <select disabled={!isRwi}
                           required
@@ -512,20 +506,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                           onChange={(e) => setNomorKartu(e.target.value)}
                           className={inputCls}
                         >
-                          <option value="">-- Pilih --</option>{parkingCardOptions(jenisKendaraan).map((card)=>(<option key={card} value={card} disabled={usedParkingCards.has(card) || card===nomorKartu2}>{card}{usedParkingCards.has(card) ? " (Terlock)" : ""}</option>))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">
-                          Nomor Kartu Genap
-                        </label>
-                        <select disabled={!isRwi}
-                          required
-                          value={nomorKartu2}
-                          onChange={(e) => setNomorKartu2(e.target.value)}
-                          className={inputCls}
-                        >
-                          <option value="">-- Pilih --</option>{parkingCardOptions(jenisKendaraan).map((card)=>(<option key={card} value={card} disabled={usedParkingCards.has(card) || card===nomorKartu}>{card}{usedParkingCards.has(card) ? " (Terlock)" : ""}</option>))}
+                          <option value="">-- Pilih --</option>{parkingCardOptions(jenisKendaraan).map((card)=>(<option key={card} value={card} disabled={usedParkingCards.has(card)}>{card}{usedParkingCards.has(card) ? " (Terlock)" : ""}</option>))}
                         </select>
                       </div>
                     </>
@@ -707,7 +688,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
                     <td className="px-3 py-2 whitespace-nowrap">{r.petugas || '-'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{r.namaPetugasKasir || '-'}</td>
                     {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) ? 'Masih Berjalan' : 'Selesai'}</td>)}
-                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) && (<button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||''); setNomorKartu2(r.nomorKartu2||''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setRealTimeDate(r.tanggal||todayIso()); setKetPulang(''); setTglKembali(todayIso()); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button>)}</td>)}
+                    {!isRwi && (<td className="px-3 py-2 whitespace-nowrap">{saved.some((x)=>x.section==='rwi' && x.noPendaftaran===r.noPendaftaran && x.noRm===r.noRm) && (<button type="button" title="Isi Form Pasien Pulang" aria-label="Isi Form Pasien Pulang" onClick={() => { setNoPendaftaran(r.noPendaftaran||''); setNama(r.nama||''); setNoRm(r.noRm||''); setJenisKartu(r.jenisKartu||''); setDeposit((r.deposit||'').replace(/\D/g,'')); setJenisKendaraan(r.jenisKendaraan||''); setNopol(r.nopol||''); setNopolGanjil(r.nopolGanjil||''); setNopolGenap(r.nopolGenap||''); setNomorKartu(r.nomorKartu||r.nomorKartu2||''); setNomorKartu2(r.nomorKartu&&r.nomorKartu2&&r.nomorKartu!==r.nomorKartu2?r.nomorKartu2:''); setNoRuangan(r.noRuangan||r.noKamar||''); setKeterangan(r.keterangan||''); setPetugas(r.petugas||''); setPetugasKasir(r.namaPetugasKasir||''); setRealTimeDate(r.tanggal||todayIso()); setKetPulang(''); setTglKembali(todayIso()); setFoundRecord(true); setShowNext(true); window.scrollTo({top:0,behavior:'smooth'}); }} className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 cursor-pointer"><ArrowLeftRight className="w-4 h-4" /></button>)}</td>)}
                   </tr>
                 ))
               )}

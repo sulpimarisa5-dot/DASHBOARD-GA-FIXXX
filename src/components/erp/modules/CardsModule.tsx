@@ -71,14 +71,7 @@ function formatNopolSummary(r: Record<string, string>): string {
 }
 
 function formatNomorKartuParkir(r: Record<string, string>): string {
-  if (r.jenisKendaraan === 'Mobil' || (r.nomorKartu && r.nomorKartu2)) {
-    const parts = [
-      r.nomorKartu ? `Ganjil: ${r.nomorKartu}` : '',
-      r.nomorKartu2 ? `Genap: ${r.nomorKartu2}` : '',
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' | ') : '-';
-  }
-  const parts = [r.nomorKartu, r.nomorKartu2].filter(Boolean);
+  const parts = [...new Set([r.nomorKartu, r.nomorKartu2].filter(Boolean))];
   return parts.length > 0 ? parts.join(' | ') : '-';
 }
 
