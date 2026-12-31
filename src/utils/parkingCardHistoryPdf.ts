@@ -21,12 +21,6 @@ const BORDER: [number, number, number] = [203, 213, 225];
 const TEXT: [number, number, number] = [30, 41, 59];
 const MUTED: [number, number, number] = [100, 116, 139];
 
-function fmtToday() {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
-}
-
 function header(doc: jsPDF, logoDataUrl?: string | null) {
   doc.setFillColor(...PALE);
   doc.rect(0, 0, 297, 30, 'F');
@@ -64,13 +58,8 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     ['Status Kartu', latest.status || '-'],
     ['Jenis Registrasi', latest.mode || (kehilangan.length ? 'Kehilangan' : 'Penambahan')],
     ['Catatan', latest.catatan || '-'],
-    ['Nama Pihak Serah', latest.serah || '-'],
-    ['Tanda Tangan Pihak Serah', '', latest.ttdSerah],
-    ['Nama Pihak Penerima', latest.terima || '-'],
-    ['Tanda Tangan Pihak Penerima', '', latest.ttdTerima],
-    ['Total Riwayat Registrasi', String(sorted.length)],
-    ['Riwayat Kehilangan Terakhir', kehilangan.length ? `${kehilangan[kehilangan.length - 1].title}: ${kehilangan[kehilangan.length - 1].detail}` : '-'],
-    ['Tanggal Cetak', fmtToday()],
+
+
   ];
   let y = top;
   detail.forEach(([label, value, img], i) => {
@@ -88,6 +77,28 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     }
     y += h;
     void i;
+  });
+
+  // Nama dan tanda tangan di bawah Catatan: kiri pihak serah, kanan pihak penerima
+  const sigH = 34, colW = leftW / 2;
+  [['Nama dan tanda tangan pihak serah', latest.serah, latest.ttdSerah], ['Nama dan tanda tangan pihak penerima', latest.terima, latest.ttdTerima]].forEach(([label, name, img], i) => {
+    const x = leftX + i * colW;
+    doc.setDrawColor(...BORDER); doc.setLineWidth(0.25);
+    doc.setFillColor(255,255,255); doc.rect(x, y, colW, sigH, 'FD');
+    doc.setTextColor(...TEXT); doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
+    doc.text(doc.splitTextToSize(label as string, colW - 6), x + 3, y + 5.5);
+    if (img) { try { doc.addImage(img as string, 'PNG', x + 8, y + 9, colW - 16, 16, undefined, 'FAST'); } catch {} }
+    doc.setFont('helvetica','normal'); doc.text((name as string) || '-', x + 3, y + sigH - 3.5);
+  });
+  y += sigH;
+  [['Total Riwayat Registrasi', String(sorted.length)], ['Riwayat Kehilangan Terakhir', kehilangan.length ? `${kehilangan[kehilangan.length - 1].title}: ${kehilangan[kehilangan.length - 1].detail}` : '-']].forEach(([label, value]) => {
+    const h = 9.2;
+    doc.setDrawColor(...BORDER); doc.setFillColor(...PALE); doc.rect(leftX, y, 48, h, 'FD');
+    doc.setFillColor(255,255,255); doc.rect(leftX + 48, y, leftW - 48, h, 'FD');
+    doc.setTextColor(...TEXT); doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
+    doc.text(doc.splitTextToSize(label, 44), leftX + 3, y + 5.8);
+    doc.setFont('helvetica','normal'); doc.text(doc.splitTextToSize(value || '-', leftW - 54).slice(0,2), leftX + 51, y + 5.8);
+    y += h;
   });
 
   // Right timeline card

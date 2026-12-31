@@ -817,7 +817,7 @@ export function CardsModule({
           {canCreate && !(kind === 'parking' && (section === 'realisasi' || section === 'registrasi' || section === 'audit')) && !(kind === 'access' && section === 'audit') && (
             <button
               type="button"
-              onClick={() => kind === 'access' ? setChoiceOpen(true) : openCreateModal()}
+              onClick={() => { setRegistrasiMode('penambahan'); openCreateModal(); }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
