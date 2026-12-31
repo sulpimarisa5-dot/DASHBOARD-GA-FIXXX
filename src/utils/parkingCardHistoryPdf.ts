@@ -91,15 +91,6 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     doc.setFont('helvetica','normal'); doc.text((name as string) || '-', x + 3, y + sigH - 3.5);
   });
   y += sigH;
-  [['Total Riwayat Registrasi', String(sorted.length)], ['Riwayat Kehilangan Terakhir', kehilangan.length ? `${kehilangan[kehilangan.length - 1].title}: ${kehilangan[kehilangan.length - 1].detail}` : '-']].forEach(([label, value]) => {
-    const h = 9.2;
-    doc.setDrawColor(...BORDER); doc.setFillColor(...PALE); doc.rect(leftX, y, 48, h, 'FD');
-    doc.setFillColor(255,255,255); doc.rect(leftX + 48, y, leftW - 48, h, 'FD');
-    doc.setTextColor(...TEXT); doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
-    doc.text(doc.splitTextToSize(label, 44), leftX + 3, y + 5.8);
-    doc.setFont('helvetica','normal'); doc.text(doc.splitTextToSize(value || '-', leftW - 54).slice(0,2), leftX + 51, y + 5.8);
-    y += h;
-  });
 
   // Right timeline card
   const cardH = y - top;
