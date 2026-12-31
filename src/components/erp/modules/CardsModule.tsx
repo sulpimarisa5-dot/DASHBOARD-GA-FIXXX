@@ -1137,7 +1137,6 @@ export function CardsModule({
                         </div>
                       </div>
                     ))}
-                    {kehilanganLockedCount > 0 && (<button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>)}
                   </div>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1178,7 +1177,6 @@ export function CardsModule({
                         </div>
                       </div>
                     ))}
-                    <button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>
                   </div>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
