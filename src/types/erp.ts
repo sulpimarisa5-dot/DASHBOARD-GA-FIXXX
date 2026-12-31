@@ -65,7 +65,7 @@ export const ROLE_MATRIX_TREE: RoleMatrixGroup[] = [
         key: 'parking-revenue',
         label: 'Member Parkir Karyawan',
         subItems: [
-          { key: 'parking-revenue-member', label: 'Daftar Member Karyawan' },
+          { key: 'parking-revenue-member', label: 'Registrasi Kartu' },
           { key: 'parking-revenue-bulanan', label: 'Rekap Bulanan' },
         ],
       },

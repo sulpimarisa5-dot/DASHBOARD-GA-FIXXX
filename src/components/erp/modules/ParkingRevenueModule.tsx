@@ -222,10 +222,10 @@ export function ParkingRevenueModule({
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Registrasi Kartu</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Registrasi kartu parkir karyawan.</p>
           </div>
-          <button type="button" onClick={() => {setMemberMode('baru');setKehilanganList(['']);setMemberFormOpen(true);}} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5" /> Registrasi Kartu</button>
+          <button type="button" onClick={() => {setMemberMode('baru');setKehilanganList(['']);setMemberFormOpen(true);}} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">+Registrasi Kartu</button>
         </div>
         {memberFormOpen && (
         <form

@@ -98,7 +98,7 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'access-cards-registrasi': 'Security · Kartu Akses · Registrasi Kartu',
   'access-cards-audit': 'Security · Kartu Akses · Audit Kartu',
   'parking-revenue': 'Pengelolaan Parkir · Member Parkir Karyawan',
-  'parking-revenue-member': 'Pengelolaan Parkir · Member Parkir Karyawan · Daftar Member Karyawan',
+  'parking-revenue-member': 'Pengelolaan Parkir · Member Parkir Karyawan · Registrasi Kartu',
   'parking-revenue-bulanan': 'Pengelolaan Parkir · Member Parkir Karyawan · Rekap Bulanan',
   'audit-parking': 'Pengelolaan Parkir · Audit Parkir',
   'audit-registration': 'Pengelolaan Parkir · Audit Registrasi',
@@ -1324,7 +1324,7 @@ export default function App() {
                   ]
                 : activeMenu.startsWith('parking-revenue')
                   ? [
-                      { id: 'parking-revenue-member' as ErpMenuId, label: 'Daftar Member Karyawan', visible: true, row: 2, activeFor: ['parking-revenue-member'] as ErpMenuId[] },
+                      { id: 'parking-revenue-member' as ErpMenuId, label: 'Registrasi Kartu', visible: true, row: 2, activeFor: ['parking-revenue-member'] as ErpMenuId[] },
                       { id: 'parking-revenue-bulanan' as ErpMenuId, label: 'Rekap Bulanan', visible: true, row: 2, activeFor: ['parking-revenue', 'parking-revenue-bulanan'] as ErpMenuId[] },
                     ]
                   : []),
