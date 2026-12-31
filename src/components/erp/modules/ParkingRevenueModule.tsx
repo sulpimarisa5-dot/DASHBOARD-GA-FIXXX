@@ -1,5 +1,7 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
-import { CheckCircle2, Download, Plus } from 'lucide-react';
+import { CheckCircle2, Download, Eye, Plus, RefreshCw, Search, Wrench } from 'lucide-react';
+import { SignaturePad } from '../SignaturePad';
+import { buildParkingCardHistoryPdf, downloadParkingCardHistoryPdf } from '../../../utils/parkingCardHistoryPdf';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ErpRoleCode,
@@ -203,7 +205,13 @@ export function ParkingRevenueModule({
   const [memberCameraOpen, setMemberCameraOpen] = useState(false);
   const [kehilanganList, setKehilanganList] = useState<string[]>(['']);
   const [memberFormOpen, setMemberFormOpen] = useState(false);
-  const [memberForm, setMemberForm] = useState<Record<string,string>>({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'' });
+  const [memberForm, setMemberForm] = useState<Record<string,string>>({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'', namaSerah:'', namaTerima:'', ttdSerah:'', ttdTerima:'' });
+  const [memberSearch,setMemberSearch]=useState(''); const [memberVehicleFilter,setMemberVehicleFilter]=useState('ALL');
+  const [memberHistory,setMemberHistory]=useState<any>(null); const [memberStatusTarget,setMemberStatusTarget]=useState<any>(null);
+  const [memberStatus,setMemberStatus]=useState('Active'); const [memberCatatan,setMemberCatatan]=useState('');
+  const memberRows = members.filter(m=>(memberVehicleFilter==='ALL'||m.jenisKendaraan===memberVehicleFilter)&&(!memberSearch.trim()||JSON.stringify(m).toLowerCase().includes(memberSearch.trim().toLowerCase())));
+  const memberCatatanOf=(m:any)=>{try{const k=m.kehilangan?JSON.parse(m.kehilangan):[];if(Array.isArray(k)&&k.length)return k.map((v:string,j:number)=>`Kehilangan ${j+1}: ${v}`).join(', ');}catch{} return m.catatan||'-';};
+  const openMemberHistory=(m:any)=>{const rows=members.filter(x=>x.idKaryawan===m.idKaryawan&&x.nomorKartu===m.nomorKartu&&x.jenisKendaraan===m.jenisKendaraan).slice().reverse().map(x=>{const [y,mo,d]=(x.tanggal||'').slice(0,10).split('-');return{tanggal:y?`${d}/${mo}/${y}`:'-',jenis:x.jenisKendaraan,noKartu:x.nomorKartu,serah:x.namaSerah||'GA',terima:x.namaTerima||x.nama,status:x.status||'Active',catatan:memberCatatanOf(x),ttdSerah:x.ttdSerah,ttdTerima:x.ttdTerima,mode:x.mode==='hilang'?'Kehilangan':'Penambahan'};});setMemberHistory({jenis:m.jenisKendaraan,noKartu:m.nomorKartu,rows});};
   const oddMemberError =
     memberForm.jenisKendaraan === 'Mobil' ? validateOddPlate(memberForm.nopolGanjil) : null;
   const evenMemberError =
@@ -217,17 +225,8 @@ export function ParkingRevenueModule({
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">Daftar Member Karyawan</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">Daftar member parkir karyawan.</p>
           </div>
-          <button type="button" onClick={() => setMemberChoiceOpen((v) => !v)} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer">Tambah Member</button>
+          <button type="button" onClick={() => {setMemberMode('baru');setKehilanganList(['']);setMemberFormOpen(true);}} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5" /> Registrasi Kartu</button>
         </div>
-        {memberChoiceOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
-            <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0B1528] p-4 space-y-3">
-              <button type="button" onClick={() => { setMemberMode('baru'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Baru</button>
-              <button type="button" onClick={() => { setMemberMode('hilang'); setMemberFormOpen(true); setMemberChoiceOpen(false); }} className="w-full px-4 py-3 rounded-xl bg-red-600 text-white text-sm font-bold">Hilang</button>
-              <button type="button" onClick={() => setMemberChoiceOpen(false)} className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold">Batal</button>
-            </div>
-          </div>
-        )}
         {memberFormOpen && (
         <form
           className="space-y-3"
@@ -244,14 +243,14 @@ export function ParkingRevenueModule({
               nopol: memberForm.jenisKendaraan === 'Motor' ? normalizePlateInput(memberForm.nopol).trim() : '',
               nopolGanjil: memberForm.jenisKendaraan === 'Mobil' ? normalizePlateInput(memberForm.nopolGanjil).trim() : '',
               nopolGenap: memberForm.jenisKendaraan === 'Mobil' ? normalizePlateInput(memberForm.nopolGenap).trim() : '',
-              mode: memberMode,
+              mode: memberMode, status:'Active',
               kehilangan: memberMode==='hilang' ? JSON.stringify(kehilanganList.filter(Boolean)) : '',
               updatedAt: new Date().toISOString(),
             };
             const next = [cleaned, ...members];
             setMembers(next);
             saveLocalCollection('parkingMembers', next);
-            setMemberForm({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'' });
+            setMemberForm({ tanggal:'', idKaryawan:'', nama:'', jenisKendaraan:'Mobil', nopol:'', nopolGanjil:'', nopolGenap:'', nomorKartu:'', stnk:'', namaSerah:'', namaTerima:'', ttdSerah:'', ttdTerima:'' }); setKehilanganList(['']);
             setMemberFormOpen(false);
           }}
         >
@@ -301,39 +300,33 @@ export function ParkingRevenueModule({
             <div className="space-y-2">
               {kehilanganList.map((v,i)=>{ const prevCount = members.filter((m)=>m.idKaryawan===memberForm.idKaryawan && m.kehilangan).flatMap((m)=>{ try{const p=JSON.parse(m.kehilangan);return Array.isArray(p)?p.map(String):[];}catch{return [];} }).length; const locked = i < prevCount; return (
                 <div key={i}><label className="block text-xs font-semibold mb-1">Kehilangan {i+1}</label><input required disabled={locked} value={v} onChange={(e)=>setKehilanganList(kehilanganList.map((x,j)=>j===i?e.target.value:x))} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100" /></div>); })}
-              <button type="button" onClick={()=>setKehilanganList([...kehilanganList,''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length+1}</button>
+              {members.some((m)=>m.idKaryawan===memberForm.idKaryawan&&m.kehilangan) && <button type="button" onClick={()=>setKehilanganList([...kehilanganList,''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length+1}</button>}
             </div>
           )}
-<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError) || !memberForm.tanggal || !memberForm.idKaryawan || !memberForm.nama || !memberForm.unitBagian || !memberForm.nomorHubungi || !memberForm.nomorKartu || !memberForm.jenisKendaraan || (memberForm.jenisKendaraan==='Mobil' ? (!memberForm.nopolGanjil || !memberForm.nopolGenap) : !memberForm.nopol) || !memberForm.stnk || (memberMode==='hilang' && kehilanganList.some((v)=>!v.trim()))} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label className="block text-xs font-semibold mb-1">Nama Pihak Serah</label><input required value={memberForm.namaSerah||''} onChange={e=>setMemberForm({...memberForm,namaSerah:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><SignaturePad value={memberForm.ttdSerah||''} onChange={v=>setMemberForm(f=>({...f,ttdSerah:v}))} label="Tanda Tangan Digital Pihak Serah" /></div><div><label className="block text-xs font-semibold mb-1">Nama Pihak Penerima</label><input required value={memberForm.namaTerima||''} onChange={e=>setMemberForm({...memberForm,namaTerima:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><SignaturePad value={memberForm.ttdTerima||''} onChange={v=>setMemberForm(f=>({...f,ttdTerima:v}))} label="Tanda Tangan Penerima" /></div></div>
+<div className="flex justify-end"><button type="submit" disabled={Boolean(oddMemberError || evenMemberError) || !memberForm.tanggal || !memberForm.idKaryawan || !memberForm.nama || !memberForm.unitBagian || !memberForm.nomorHubungi || !memberForm.nomorKartu || !memberForm.jenisKendaraan || (memberForm.jenisKendaraan==='Mobil' ? (!memberForm.nopolGanjil || !memberForm.nopolGenap) : !memberForm.nopol) || !memberForm.stnk || !memberForm.namaSerah || !memberForm.namaTerima || !memberForm.ttdSerah || !memberForm.ttdTerima || (memberMode==='hilang' && kehilanganList.some((v)=>!v.trim()))} className="px-4 py-2 rounded-xl bg-[#0D3B7A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan Member</button></div>
         </form>
         )}
         {memberCameraOpen && <CameraCaptureModal open={memberCameraOpen} title="Foto STNK" onClose={()=>setMemberCameraOpen(false)} onCapture={(photo)=>{ setMemberForm((prev)=>({...prev,stnk:photo.dataUrl})); setMemberCameraOpen(false); }} />}
-        {members.length === 0 ? (
-          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">Belum ada data member karyawan tercatat.</div>
-        ) : (
-          <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800"><tr>
-                {['Tanggal Permintaan','Jenis Permintaan','ID Karyawan','Nama Karyawan','Jenis Kendaraan (Mobil/Motor)','NOPOL','NOMOR KARTU','DATA RESIGN','STNK','KETERANGAN'].map((h)=><th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>)}
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {members.map((m,i)=>{ let ket='-'; try{ const k=m.kehilangan?JSON.parse(m.kehilangan):[]; if(Array.isArray(k)&&k.length) ket=k.map((v:string,j:number)=>`Kehilangan ${j+1}: ${v}`).join(', ');}catch{}; const [y,mo,d]=(m.tanggal||'').slice(0,10).split('-'); return (
-                  <tr key={m.id||i}>
-                    <td className="px-4 py-3 whitespace-nowrap">{y&&mo&&d?`${d}/${mo}/${y}`:'-'}</td>
-                    <td className="px-4 py-3">{m.mode==='hilang'?'Hilang':'Baru'}</td>
-                    <td className="px-4 py-3">{m.idKaryawan||m.nik||'-'}</td>
-                    <td className="px-4 py-3">{m.nama||'-'}</td>
-                    <td className="px-4 py-3">{m.jenisKendaraan||'-'}</td>
-                    <td className="px-4 py-3">{m.jenisKendaraan==='Mobil' ? [m.nopolGanjil?`${m.nopolGanjil} (Ganjil)`:'', m.nopolGenap?`${m.nopolGenap} (Genap)`:''].filter(Boolean).join(' / ')||'-' : m.nopol||m.plat||'-'}</td>
-                    <td className="px-4 py-3">{m.nomorKartu||'-'}</td>
-                    <td className="px-4 py-3">{m.dataResign||'-'}</td>
-                    <td className="px-4 py-3">{m.stnk?<a href={m.stnk} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold">Lihat STNK</a>:'-'}</td>
-                    <td className="px-4 py-3">{ket}</td>
-                  </tr>);})}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
+          <div className="relative flex-1 min-w-[200px]"><Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" /><input value={memberSearch} onChange={e=>setMemberSearch(e.target.value)} placeholder="Cari nomor kartu, pemegang, ID pegawai/ruangan, atau unit..." className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" /></div>
+          <select value={memberVehicleFilter} onChange={e=>setMemberVehicleFilter(e.target.value)} className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"><option value="ALL">Semua Kendaraan</option><option>Motor</option><option>Mobil</option></select>
+        </div>
+        <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
+          <table className="w-full text-left text-xs"><thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800"><tr>
+            {['Tanggal Serah Terima','Jenis Kendaraan','No. Kartu','Nama Pihak Serah','Nama Pihak Penerima','Status','Catatan'].map(h=><th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>)}<th className="px-4 py-3 font-semibold text-center">Aksi</th>
+          </tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {memberRows.length===0 ? <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">Belum ada data member karyawan tercatat.</td></tr> : memberRows.map((m,i)=>{const [y,mo,d]=(m.tanggal||'').slice(0,10).split('-');return(<tr key={m.id||i} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+              <td className="px-4 py-3 whitespace-nowrap">{y&&mo&&d?`${d}/${mo}/${y}`:'-'}</td><td className="px-4 py-3">{m.jenisKendaraan||'-'}</td><td className="px-4 py-3 font-mono font-semibold text-blue-600">{m.nomorKartu||'-'}</td><td className="px-4 py-3">{m.namaSerah||'GA'}</td><td className="px-4 py-3">{m.namaTerima||m.nama||'-'}</td><td className="px-4 py-3"><span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700">{m.status||'Active'}</span></td><td className="px-4 py-3">{memberCatatanOf(m)}</td>
+              <td className="px-4 py-3 text-center whitespace-nowrap">
+                <button type="button" title="Riwayat Registrasi Kartu" onClick={()=>openMemberHistory(m)} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-black dark:text-white"><Eye className="w-3.5 h-3.5" /></button>
+                {canEdit && <button type="button" title="Registrasi Kehilangan" onClick={()=>{setMemberMode('hilang');setMemberForm({...memberForm,tanggal:new Date().toISOString().slice(0,10),idKaryawan:m.idKaryawan,nama:m.nama,unitBagian:m.unitBagian||'',nomorHubungi:m.nomorHubungi||'',nomorKartu:m.nomorKartu,jenisKendaraan:m.jenisKendaraan,nopol:m.nopol||'',nopolGanjil:m.nopolGanjil||'',nopolGenap:m.nopolGenap||'',stnk:m.stnk||'',namaSerah:'',namaTerima:'',ttdSerah:'',ttdTerima:''});const prev=members.filter(x=>x.idKaryawan===m.idKaryawan&&x.kehilangan).flatMap(x=>{try{const p=JSON.parse(x.kehilangan);return Array.isArray(p)?p.map(String):[];}catch{return[];}});setKehilanganList(prev.length?[...prev,'']:['']);setMemberFormOpen(true);}} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>}
+                {canEdit && <button type="button" onClick={()=>{setMemberStatusTarget(m);setMemberStatus(m.status||'Active');setMemberCatatan('');}} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"><RefreshCw className="w-3 h-3" />Kelola Status</button>}
+              </td></tr>);})}
+          </tbody></table>
+        </div>
+        {memberHistory && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={()=>setMemberHistory(null)}><div className="w-full max-w-5xl max-h-[92vh] overflow-auto rounded-xl bg-white p-5 space-y-3" onClick={e=>e.stopPropagation()}><div className="flex justify-between items-center"><h2 className="text-sm font-bold">Riwayat Registrasi Kartu Parkir — {memberHistory.jenis} {memberHistory.noKartu}</h2><div className="flex gap-2"><button type="button" onClick={()=>downloadParkingCardHistoryPdf(memberHistory.jenis,memberHistory.noKartu,memberHistory.rows)} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Download PDF</button><button type="button" onClick={()=>setMemberHistory(null)} className="px-3 py-2 rounded-lg border text-xs font-bold">Tutup</button></div></div><iframe title="Preview PDF A4" className="w-full h-[70vh] border" src={buildParkingCardHistoryPdf(memberHistory.jenis,memberHistory.noKartu,memberHistory.rows).output('datauristring')} /></div></div>)}
+        {memberStatusTarget && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><form className="w-full max-w-md rounded-xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onSubmit={e=>{e.preventDefault();const next=members.map(m=>m.id===memberStatusTarget.id?{...m,status:memberStatus,catatan:memberCatatan}:m);setMembers(next);saveLocalCollection('parkingMembers',next);setMemberStatusTarget(null);}}><h2 className="text-base font-bold">Tindakan Kartu {memberStatusTarget.nomorKartu}</h2><div><label className="block text-xs font-semibold mb-1">Pilih Tindakan</label><select value={memberStatus} onChange={e=>setMemberStatus(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Active">Aktif</option><option value="Inactive">Tidak Aktif</option><option value="Lost">Hilang</option></select></div><div><label className="block text-xs font-semibold mb-1">Catatan</label><input required value={memberCatatan} onChange={e=>setMemberCatatan(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="flex justify-end gap-2"><button type="button" onClick={()=>setMemberStatusTarget(null)} className="px-3 py-2 rounded-lg border text-xs">Batal</button><button type="submit" disabled={!memberCatatan.trim()} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">Terapkan</button></div></form></div>)}
       </div>
     );
   }
