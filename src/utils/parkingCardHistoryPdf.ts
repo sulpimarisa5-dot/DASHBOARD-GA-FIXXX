@@ -1,14 +1,143 @@
 import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-export interface ParkingHistoryRow { tanggal:string; jenis:string; noKartu:string; serah:string; terima:string; status:string; catatan:string; }
-export function buildParkingCardHistoryPdf(jenis:string,noKartu:string,rows:ParkingHistoryRow[]){
- const doc=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
- doc.setFillColor(10,54,108); doc.rect(0,0,297,24,'F');
- doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(14);
- doc.text('MAYAPADA HOSPITAL KUNINGAN — GENERAL AFFAIRS OPERATIONS',148.5,10,{align:'center'});
- doc.setFontSize(11); doc.text(`RIWAYAT REGISTRASI KARTU PARKIR — ${jenis} ${noKartu}`,148.5,18,{align:'center'});
- doc.setTextColor(0,0,0);
- autoTable(doc,{startY:30,head:[['No','Tanggal Serah Terima','Jenis Kendaraan','No. Kartu','Nama Pihak Serah','Nama Pihak Penerima','Status','Catatan']],body:rows.map((r,i)=>[i+1,r.tanggal,r.jenis,r.noKartu,r.serah,r.terima,r.status,r.catatan]),styles:{fontSize:9},headStyles:{fillColor:[10,54,108]}});
- return doc;
+import { drawMayapadaLogoBadge, MAYAPADA_GREEN_RGB, MAYAPADA_NAVY_RGB } from './pdfBrandLogo';
+
+export interface ParkingHistoryRow {
+  tanggal: string;
+  jenis: string;
+  noKartu: string;
+  serah: string;
+  terima: string;
+  status: string;
+  catatan: string;
+  ttdSerah?: string;
+  ttdTerima?: string;
+  mode?: string;
 }
-export function downloadParkingCardHistoryPdf(jenis:string,noKartu:string,rows:ParkingHistoryRow[]){buildParkingCardHistoryPdf(jenis,noKartu,rows).save(`Riwayat-Registrasi-Kartu-Parkir-${jenis}-${noKartu.replace(/\s+/g,'-')}.pdf`);}
+
+const NAVY = MAYAPADA_NAVY_RGB;
+const GREEN = MAYAPADA_GREEN_RGB;
+const PALE: [number, number, number] = [232, 245, 238];
+const BORDER: [number, number, number] = [203, 213, 225];
+const TEXT: [number, number, number] = [30, 41, 59];
+const MUTED: [number, number, number] = [100, 116, 139];
+
+function fmtToday() {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+function header(doc: jsPDF, logoDataUrl?: string | null) {
+  doc.setFillColor(...PALE);
+  doc.rect(0, 0, 297, 30, 'F');
+  drawMayapadaLogoBadge(doc, { x: 10, y: 5, width: 42, height: 18, radius: 2, dataUrl: logoDataUrl });
+  doc.setTextColor(...NAVY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(17);
+  doc.text('Mayapada Hospital Kuningan', 58, 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...TEXT);
+  doc.text('Riwayat Registrasi Kartu Parkir', 58, 21);
+  doc.setFillColor(...GREEN);
+  doc.rect(0, 30, 297, 1.4, 'F');
+  doc.setFillColor(...NAVY);
+  doc.rect(0, 31.4, 297, 0.7, 'F');
+}
+
+export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows: ParkingHistoryRow[], logoDataUrl?: string | null) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+  const sorted = [...rows];
+  const latest = sorted[sorted.length - 1] || { tanggal: '-', jenis, noKartu, serah: '-', terima: '-', status: '-', catatan: '-' };
+  const kehilangan = sorted.flatMap((r) => {
+    const m = [...(r.catatan || '').matchAll(/Kehilangan\s*(\d+)\s*:\s*([^,|]+)/gi)];
+    return m.map((x) => ({ tanggal: r.tanggal, title: `Kehilangan ${x[1]}`, detail: x[2].trim() }));
+  });
+
+  header(doc, logoDataUrl);
+  const leftX = 10, leftW = 136, rightX = 151, rightW = 136, top = 38;
+  // Left detail card, exactly 13 rows
+  const detail: Array<[string, string, string?]> = [
+    ['Tanggal Serah Terima', latest.tanggal || '-'],
+    ['Jenis Kendaraan', jenis || latest.jenis || '-'],
+    ['Nomor Kartu', noKartu || latest.noKartu || '-'],
+    ['Status Kartu', latest.status || '-'],
+    ['Jenis Registrasi', latest.mode || (kehilangan.length ? 'Kehilangan' : 'Penambahan')],
+    ['Catatan', latest.catatan || '-'],
+    ['Nama Pihak Serah', latest.serah || '-'],
+    ['Tanda Tangan Pihak Serah', '', latest.ttdSerah],
+    ['Nama Pihak Penerima', latest.terima || '-'],
+    ['Tanda Tangan Pihak Penerima', '', latest.ttdTerima],
+    ['Total Riwayat Registrasi', String(sorted.length)],
+    ['Riwayat Kehilangan Terakhir', kehilangan.length ? `${kehilangan[kehilangan.length - 1].title}: ${kehilangan[kehilangan.length - 1].detail}` : '-'],
+    ['Tanggal Cetak', fmtToday()],
+  ];
+  let y = top;
+  detail.forEach(([label, value, img], i) => {
+    const h = img !== undefined ? 22 : 9.2;
+    doc.setDrawColor(...BORDER); doc.setLineWidth(0.25);
+    doc.setFillColor(...PALE); doc.rect(leftX, y, 48, h, 'FD');
+    doc.setFillColor(255, 255, 255); doc.rect(leftX + 48, y, leftW - 48, h, 'FD');
+    doc.setTextColor(...TEXT); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+    doc.text(doc.splitTextToSize(label, 44), leftX + 3, y + 5.8);
+    doc.setFont('helvetica', 'normal');
+    if (img) {
+      try { doc.addImage(img, 'PNG', leftX + 58, y + 2, 62, h - 4, undefined, 'FAST'); } catch { doc.text('-', leftX + 51, y + 5.8); }
+    } else {
+      doc.text(doc.splitTextToSize(value || '-', leftW - 54).slice(0, 2), leftX + 51, y + 5.8);
+    }
+    y += h;
+    void i;
+  });
+
+  // Right timeline card
+  const cardH = y - top;
+  doc.setDrawColor(...BORDER); doc.setFillColor(255, 255, 255);
+  doc.roundedRect(rightX, top, rightW, cardH, 2, 2, 'FD');
+  doc.setFillColor(...PALE); doc.roundedRect(rightX, top, rightW, 11, 2, 2, 'F');
+  doc.rect(rightX, top + 8, rightW, 3, 'F');
+  doc.setTextColor(...NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+  doc.text('Riwayat Kehilangan Kartu', rightX + 5, top + 7.5);
+
+  const events = sorted.length
+    ? sorted.map((r, i) => ({
+        tanggal: r.tanggal || '-',
+        title: i === 0 ? 'Registrasi Awal Kartu Parkir' : (r.catatan && r.catatan !== '-' ? 'Registrasi Kehilangan Kartu' : 'Registrasi Kartu Parkir'),
+        lines: [`${r.jenis || jenis} · ${r.noKartu || noKartu} · ${r.status || '-'}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`, ...(r.catatan && r.catatan !== '-' ? [r.catatan] : [])],
+      }))
+    : [{ tanggal: '-', title: 'Belum ada riwayat', lines: ['Belum ada data registrasi kartu parkir.'] }];
+
+  let ty = top + 19;
+  const lineX = rightX + 34;
+  events.forEach((ev, idx) => {
+    const wrapped = ev.lines.flatMap((l) => doc.splitTextToSize(l, rightW - 48));
+    const blockH = Math.max(16, 7 + wrapped.length * 4.2);
+    if (ty + blockH > top + cardH - 4) {
+      doc.addPage('a4', 'landscape'); header(doc, logoDataUrl);
+      doc.setDrawColor(...BORDER); doc.setFillColor(255, 255, 255);
+      doc.roundedRect(rightX, top, rightW, cardH, 2, 2, 'FD');
+      doc.setFillColor(...PALE); doc.roundedRect(rightX, top, rightW, 11, 2, 2, 'F'); doc.rect(rightX, top + 8, rightW, 3, 'F');
+      doc.setTextColor(...NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+      doc.text('Riwayat Kehilangan Kartu (lanjutan)', rightX + 5, top + 7.5);
+      ty = top + 19;
+    }
+    doc.setTextColor(...MUTED); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+    doc.text(ev.tanggal, rightX + 4, ty + 3.5);
+    if (idx < events.length - 1) { doc.setDrawColor(...BORDER); doc.setLineWidth(0.35); doc.line(lineX, ty + 5, lineX, ty + blockH); }
+    doc.setFillColor(...GREEN); doc.circle(lineX, ty + 2.8, 1.7, 'F');
+    doc.setFillColor(255, 255, 255); doc.circle(lineX, ty + 2.8, 0.65, 'F');
+    doc.setTextColor(...TEXT); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+    doc.text(ev.title, lineX + 6, ty + 3.5);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED);
+    doc.text(wrapped, lineX + 6, ty + 8.5);
+    ty += blockH + 3;
+  });
+
+  doc.setTextColor(...MUTED); doc.setFontSize(7.5);
+  doc.text('Dokumen ini dicetak dari Dashboard GA Mayapada Hospital Kuningan.', 10, 203);
+  return doc;
+}
+
+export function downloadParkingCardHistoryPdf(jenis: string, noKartu: string, rows: ParkingHistoryRow[]) {
+  buildParkingCardHistoryPdf(jenis, noKartu, rows).save(`Riwayat-Registrasi-Kartu-Parkir-${jenis}-${noKartu.replace(/\s+/g, '-')}.pdf`);
+}

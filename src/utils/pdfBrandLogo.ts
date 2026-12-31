@@ -1,6 +1,6 @@
 import type jsPDF from 'jspdf';
 
-export const MAYAPADA_LOGO_URL = '/assets/aistudio/image_e90d32ae.png';
+export const MAYAPADA_LOGO_URL = '/assets/aistudio/logo_mayapada_684a4f40.png';
 export const MAYAPADA_LOGO_ASPECT = 1122 / 329;
 
 export const MAYAPADA_NAVY_RGB: [number, number, number] = [10, 54, 108]; // #0A366C

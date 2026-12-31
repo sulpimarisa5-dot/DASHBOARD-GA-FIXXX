@@ -687,7 +687,7 @@ export function CardsModule({
       .map(([index, value]) => `Kehilangan ${index}: ${value}`)
       .join(', ');
   };
-  const openHistoryView=(c:any)=>{const jenis=cardJenisKendaraan(c); const rows=parkingCards.filter((x:any)=>x.cardNumber===c.cardNumber&&cardJenisKendaraan(x)===jenis).map((x:any)=>({tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(x)),jenis,noKartu:x.cardNumber,serah:displayNamaSerah(x),terima:displayNamaTerima(x),status:x.status,catatan:displayKehilangan(x)})); setHistoryView({jenis,noKartu:c.cardNumber,rows});};
+  const openHistoryView=(c:any)=>{const jenis=cardJenisKendaraan(c); const sig=latestCardSig(c,(x)=>Boolean(x.ttdSerah||x.ttdTerima)); const rows=parkingCards.filter((x:any)=>x.cardNumber===c.cardNumber&&cardJenisKendaraan(x)===jenis).map((x:any)=>({tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(x)),jenis,noKartu:x.cardNumber,serah:displayNamaSerah(x),terima:displayNamaTerima(x),status:x.status,catatan:displayKehilangan(x),ttdSerah:sig?.ttdSerah||'',ttdTerima:sig?.ttdTerima||'',mode:sig?.mode==='kehilangan'?'Kehilangan':sig?.mode==='penambahan'?'Penambahan':''})); setHistoryView({jenis,noKartu:c.cardNumber,rows});};
   const openSigView = (c: ParkingCardRecord | AccessCardRecord) => {
     const registrasi = latestCardSig(c, (sig) => Boolean(sig.ttdSerah || sig.ttdTerima));
     const tindakan = latestCardSig(c, (sig) => Boolean(sig.ttdPetugasGA || sig.ttdPetugasRegist));
