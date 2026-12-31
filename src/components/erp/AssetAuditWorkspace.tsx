@@ -45,6 +45,11 @@ interface AuditEntry {
   tanggal: string;
   hasil: 'Sesuai' | 'Tidak Sesuai';
   ditemukanDiRuang?: string;
+  // Lantai/Unit/Ruang saat audit disimpan (snapshot, bukan master terkini).
+  // Entri lama tanpa field ini memakai fallback data master aset.
+  lantai?: string;
+  unit?: string;
+  ruang?: string;
   kondisi?: string;
   keterangan: string;
   auditor?: string;
@@ -270,6 +275,9 @@ export function AssetAuditWorkspace({
       tanggal,
       hasil,
       ditemukanDiRuang: hasil === 'Tidak Sesuai' ? ditemukanDiRuang.trim() : undefined,
+      lantai: matchedAsset.locationName || '',
+      unit: matchedAsset.departmentName || '',
+      ruang: matchedAsset.locationNote || '',
       kondisi,
       keterangan: keterangan.trim(),
       auditor: userName || 'GA Operations',
@@ -302,17 +310,20 @@ export function AssetAuditWorkspace({
         const asset = assetByCode.get((entry.assetCode || '').trim().toUpperCase());
         const merk = asset?.categoryName || '-';
         const tipe = asset?.assetType || '-';
-        const lokasiUnit = asset
-          ? [asset.locationName, asset.locationNote || asset.departmentName]
-              .filter(Boolean)
-              .join(' - ')
-          : '-';
+        // Baca snapshot Lantai/Unit/Ruang yang tersimpan saat audit; entri lama
+        // (field belum ada) fallback ke master. Unit selalu ditampilkan walau
+        // Ruang terisi.
+        const savedLantai = entry.lantai !== undefined ? entry.lantai : asset?.locationName || '';
+        const savedUnit = entry.unit !== undefined ? entry.unit : asset?.departmentName || '';
+        const savedRuang = entry.ruang !== undefined ? entry.ruang : asset?.locationNote || '';
+        const lokasiUnit =
+          [savedLantai, savedUnit, savedRuang].filter(Boolean).join(' - ') || '-';
         return {
           ...entry,
           asset,
           namaAset: asset?.name || entry.assetCode,
           merkTipe: `${merk} / ${tipe}`,
-          locationName: asset?.locationName || '',
+          locationName: savedLantai,
           lokasiUnit,
           kondisiLabel: entry.kondisi || asset?.condition || '-',
         };
@@ -325,6 +336,7 @@ export function AssetAuditWorkspace({
           row.namaAset.toLowerCase().includes(q) ||
           row.merkTipe.toLowerCase().includes(q) ||
           row.lokasiUnit.toLowerCase().includes(q) ||
+          (row.approverName || '').toLowerCase().includes(q) ||
           (row.keterangan || '').toLowerCase().includes(q)
         );
       });
@@ -340,6 +352,7 @@ export function AssetAuditWorkspace({
     'Hasil Audit',
     'Ditemukan Di Ruang',
     'Keterangan',
+    'Mengetahui',
   ];
 
   const exportRows = enrichedRows.filter((row)=>{const d=(row.tanggal||'').slice(0,10); return (!exportFrom||d>=exportFrom)&&(!exportTo||d<=exportTo);}).map((row) => ({
@@ -352,6 +365,7 @@ export function AssetAuditWorkspace({
     'Hasil Audit': row.hasil,
     'Ditemukan Di Ruang': row.hasil === 'Tidak Sesuai' ? row.ditemukanDiRuang || '-' : '-',
     Keterangan: row.keterangan || '-',
+    Mengetahui: row.approverName || '-',
   }));
 
   const handleExportAssetPdf = (entry: AuditEntry) => {
@@ -724,6 +738,8 @@ export function AssetAuditWorkspace({
                       hasil: row.hasil,
                       ditemukanDiRuang: row.ditemukanDiRuang,
                       keterangan: row.keterangan,
+                      approverName: row.approverName,
+                      approverSignature: row.approverSignature,
                     })),
                     generatedBy: userName,
                     periodLabel: parts.join(' · '),
@@ -753,6 +769,7 @@ export function AssetAuditWorkspace({
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Tgl Audit</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Hasil Audit</th>
                     <th className="px-3 py-2.5 font-semibold">Keterangan</th>
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Mengetahui</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right">
                       Export PDF
                     </th>
@@ -762,7 +779,7 @@ export function AssetAuditWorkspace({
                   {enrichedRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                       >
                         Belum ada hasil audit aset tersimpan.
@@ -812,6 +829,16 @@ export function AssetAuditWorkspace({
                               </div>
                             )}
                             <div>{row.keterangan || '-'}</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            <div>{row.approverName || '-'}</div>
+                            {row.approverSignature && (
+                              <img
+                                src={row.approverSignature}
+                                alt={`Tanda tangan Mengetahui ${row.approverName || ''}`}
+                                className="mt-1 h-8 w-auto max-w-[110px] object-contain"
+                              />
+                            )}
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             <button

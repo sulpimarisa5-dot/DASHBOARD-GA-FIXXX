@@ -85,6 +85,40 @@ function decodeCardOption(raw: string): { vehicleType: 'Mobil' | 'Motor'; cardNu
   };
 }
 
+function fmtDdMmYy(iso?: string): string {
+  const clean = (iso || '').slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length === 3 && parts[0].length === 4) return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
+  return clean || '-';
+}
+
+// Benefit Pasien (Riwayat Rawat Inap) exact fields: section='rwi',
+// jenisKartu, jenisKendaraan, nomorKartu (Mobil Ganjil / Motor),
+// nomorKartu2 (Mobil Genap), noRm, nama, noKamar/noRuangan, tanggal,
+// petugas (Regist), namaPetugasKasir. Kartu Akses-only records have no
+// parking card and must never match here.
+function benefitParkingCards(r: any): Array<{ cardNumber: string; label: string }> {
+  const hasParking =
+    !r?.jenisKartu || r.jenisKartu === 'Kartu Parkir' || r.jenisKartu === 'Kartu Parkir dan Kartu Akses';
+  if (!hasParking) return [];
+  const primary = String(r.nomorKartu || r.nomorKartuMotor || r.nomorKartuGanjil || '').trim();
+  const secondary = String(
+    r.nomorKartu2 || (r.nomorKartu ? '' : r.nomorKartuGenap) || '',
+  ).trim();
+  const cards: Array<{ cardNumber: string; label: string }> = [];
+  if (primary) cards.push({ cardNumber: primary, label: r.jenisKendaraan === 'Mobil' ? 'Ganjil' : '' });
+  if (secondary && secondary !== primary)
+    cards.push({ cardNumber: secondary, label: r.jenisKendaraan === 'Mobil' ? 'Genap' : '' });
+  return cards;
+}
+function isBenefitRwiParking(r: any): boolean {
+  return (
+    r?.section === 'rwi' &&
+    (r.jenisKendaraan === 'Mobil' || r.jenisKendaraan === 'Motor') &&
+    benefitParkingCards(r).length > 0
+  );
+}
+
 export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspaceProps) {
   const [mode, setMode] = useState<'total' | 'fisik' | 'pasien'>('total');
   const [entries, setEntries] = useState<ParkingCardAuditEntry[]>(() =>
@@ -107,9 +141,39 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   const [pasienStatusFisik, setPasienStatusFisik] = useState<'Ada'|'Hilang'|'Rusak'>('Ada');
   const [pasienPetugasRegist, setPasienPetugasRegist] = useState('');
   const [pasienPetugasKasir, setPasienPetugasKasir] = useState('');
-  const benefitRwi = useMemo(()=> loadLocalCollection<any>('benefitParkirForms').filter((r:any)=>r.section!=='pulang'),[entries]);
-  const matchedBenefit = benefitRwi.find((r:any)=> String(r.noRm||'')===pasienNoRm.trim() && pasienNoRm.trim());
-  const activeRegistered = useMemo(()=>{ const db=loadLocalErpDb(); const used=new Set(benefitRwi.flatMap((r:any)=>[r.nomorKartuMotor,r.nomorKartuGanjil,r.nomorKartuGenap].filter(Boolean).map((x:string)=>`${r.jenisKendaraan}|${x}`))); return db.parkingCards.filter((c:any)=>c.status==='Active').map((c:any)=>{ const jenis=(c.notes||'').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim()||c.departmentName; return {jenis, num:c.cardNumber};}).filter((x:any)=>(x.jenis==='Mobil'||x.jenis==='Motor') && !used.has(`${x.jenis}|${x.num}`)); },[benefitRwi]);
+  const benefitRwi = useMemo(
+    () => loadLocalCollection<any>('benefitParkirForms').filter(isBenefitRwiParking),
+    [entries],
+  );
+  const matchedBenefit = pasienNoRm.trim()
+    ? benefitRwi.find(
+        (r: any) => String(r.noRm || '').trim().toLowerCase() === pasienNoRm.trim().toLowerCase(),
+      )
+    : undefined;
+  const matchedCards = matchedBenefit ? benefitParkingCards(matchedBenefit) : [];
+  const matchedCardsLabel = matchedCards
+    .map((c) => (c.label ? `${c.label}: ${c.cardNumber}` : c.cardNumber))
+    .join(' | ');
+  const activeRegistered = useMemo(() => {
+    const db = loadLocalErpDb();
+    // Exclude every card currently in Benefit RWI (Mobil Ganjil + Genap, Motor).
+    const used = new Set(
+      benefitRwi.flatMap((r: any) =>
+        benefitParkingCards(r).map((c) => `${r.jenisKendaraan}|${c.cardNumber}`),
+      ),
+    );
+    return db.parkingCards
+      .filter((c: any) => c.status === 'Active')
+      .map((c: any) => {
+        const jenis =
+          (c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName;
+        return { jenis, num: String(c.cardNumber || '').trim() };
+      })
+      .filter(
+        (x: any) =>
+          (x.jenis === 'Mobil' || x.jenis === 'Motor') && x.num && !used.has(`${x.jenis}|${x.num}`),
+      );
+  }, [benefitRwi]);
   const fisikOptions = activeRegistered.filter((x:any)=>x.jenis===fisikType).map((x:any)=>x.num);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -139,54 +203,81 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     };
   }, []);
 
+  // Prefill Nama Petugas Regist/Kasir from the matched Benefit RWI record.
+  const matchedBenefitId = matchedBenefit?.id || (matchedBenefit ? `${matchedBenefit.noRm}|${matchedCardsLabel}` : '');
+  useEffect(() => {
+    if (!matchedBenefit) return;
+    setPasienPetugasRegist(matchedBenefit.petugas || '');
+    setPasienPetugasKasir(matchedBenefit.namaPetugasKasir || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchedBenefitId]);
+
+  // Keep No. RWI (Ada di Regist) on a card that is actually in the dropdown
+  // (Benefit RWI cards are excluded, so a stale default must not be saved).
+  useEffect(() => {
+    if (fisikOptions.length > 0 && !fisikOptions.includes(fisikCard)) {
+      setFisikCard(fisikOptions[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fisikType, fisikOptions.join('|')]);
+
   // Build latest fisik map & active pasien list
-  const { fisikMap, pasienMap, activeLoans, fisikKpi, pasienKpi, hasilAudit } = useMemo(() => {
-    const fMap = new Map<string, ParkingCardAuditEntry>();
-    const pMap = new Map<string, ParkingCardAuditEntry>();
-    const loans: ParkingCardAuditEntry[] = [];
-
-    for (const e of entries) {
-      const key = makeCardKey(e.vehicleType, e.cardNumber);
-      if (e.kind === 'fisik') {
-        if (!fMap.has(key)) fMap.set(key, e);
-      } else if (e.kind === 'pasien' && e.returned !== 'true') {
-        if (!pMap.has(key)) pMap.set(key, e);
-        loans.push(e);
+  const { fisikMap, pasienMap, pasienStatusMap, activeLoans, fisikKpi, pasienKpi, hasilAudit } =
+    useMemo(() => {
+      const byNewest = [...entries].sort((a, b) =>
+        `${(b.tanggalAudit || b.updatedAt || '').slice(0, 10)}|${b.updatedAt || ''}`.localeCompare(
+          `${(a.tanggalAudit || a.updatedAt || '').slice(0, 10)}|${a.updatedAt || ''}`,
+        ),
+      );
+      const fMap = new Map<string, ParkingCardAuditEntry>();
+      const newestPasien = new Map<string, ParkingCardAuditEntry>();
+      for (const e of byNewest) {
+        const key = makeCardKey(e.vehicleType, e.cardNumber);
+        if (e.kind === 'fisik') {
+          if (!fMap.has(key)) fMap.set(key, e);
+        } else if (e.kind === 'pasien' && e.returned !== 'true') {
+          if (!newestPasien.has(key)) newestPasien.set(key, e);
+        }
       }
-    }
-
-    let adaCount = 0;
-    let rusakHilangCount = 0;
-    for (const [key, f] of fMap.entries()) {
-      // Kartu yang sedang di pasien tidak dihitung dobel di Regist.
-      if (f.statusFisik === 'Ada' && !pMap.has(key)) adaCount += 1;
-      else if (f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') rusakHilangCount += 1;
-    }
-
-    let aktifCount = 0;
-    let overdueCount = 0;
-    for (const l of loans) {
-      if (calcLoanDays(l.tanggalPeminjaman) > OVERDUE_DAYS_THRESHOLD) overdueCount += 1;
-      else aktifCount += 1;
-    }
-
-    return {
-      fisikMap: fMap,
-      pasienMap: pMap,
-      activeLoans: loans,
-      fisikKpi: {
-        total: TOTAL_PARKING_RWI_CARDS,
-        ada: adaCount,
-        rusakHilang: rusakHilangCount,
-      },
-      pasienKpi: {
-        aktif: aktifCount,
-        overdue: overdueCount,
-        total: loans.length,
-      },
-      hasilAudit: entries.find((e) => e.kind === 'hasil') || null,
-    };
-  }, [entries]);
+      // Ada di Pasien = newest pasien entry per card with status Ada only.
+      // Hilang/Rusak in pasien counts as Kartu Rusak/Hilang, never Ada di Pasien.
+      const pMap = new Map<string, ParkingCardAuditEntry>();
+      const rusakHilangKeys = new Set<string>();
+      for (const [key, e] of newestPasien) {
+        if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') rusakHilangKeys.add(key);
+        else pMap.set(key, e);
+      }
+      for (const [key, f] of fMap) {
+        if ((f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') && !pMap.has(key)) {
+          rusakHilangKeys.add(key);
+        }
+      }
+      let adaCount = 0;
+      for (const [key, f] of fMap) {
+        if (f.statusFisik === 'Ada' && !pMap.has(key) && !rusakHilangKeys.has(key)) adaCount += 1;
+      }
+      // Deduped list: one row per card (newest), so duplicates never double-count.
+      const loans = [...newestPasien.values()];
+      let aktifCount = 0;
+      let overdueCount = 0;
+      for (const l of pMap.values()) {
+        if (calcLoanDays(l.tanggalPeminjaman) > OVERDUE_DAYS_THRESHOLD) overdueCount += 1;
+        else aktifCount += 1;
+      }
+      return {
+        fisikMap: fMap,
+        pasienMap: pMap,
+        pasienStatusMap: newestPasien,
+        activeLoans: loans,
+        fisikKpi: {
+          total: TOTAL_PARKING_RWI_CARDS,
+          ada: adaCount,
+          rusakHilang: rusakHilangKeys.size,
+        },
+        pasienKpi: { aktif: aktifCount, overdue: overdueCount, total: pMap.size },
+        hasilAudit: byNewest.find((e) => e.kind === 'hasil') || null,
+      };
+    }, [entries]);
 
   const showNotice = (msg: string) => {
     setFeedback(msg);
@@ -195,7 +286,10 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
   const handleSaveFisik = (e: React.FormEvent) => {
     e.preventDefault();
-    if(!fisikCardOptions.includes(fisikCard)) return;
+    if (!fisikCardOptions.includes(fisikCard)) {
+      showNotice('No. RWI tidak ada di daftar Ada di Regist (mungkin sedang di Benefit RWI), pilih nomor lain.');
+      return;
+    }
     const record: ParkingCardAuditEntry = {
       id: `pca-f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'fisik',
@@ -206,14 +300,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    // Keep only the latest fisik record per card so grid & sync stay lean
-    const key = makeCardKey(fisikType, fisikCard);
-    const next = [
-      record,
-      ...entries.filter(
-        (x) => !(x.kind === 'fisik' && makeCardKey(x.vehicleType, x.cardNumber) === key),
-      ),
-    ];
+    // Keep fisik history: older audits of this card must stay exportable
+    // for their own date range. Current state uses the newest entry per card.
+    const next = [record, ...entries];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
     showNotice(`Status ${fisikType} ${fisikCard} disimpan: ${fisikStatus}`);
@@ -221,29 +310,74 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
   const handleSavePasien = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!matchedBenefit || !pasienPetugasRegist.trim() || !pasienPetugasKasir.trim()) return;
-    const vehicleType = matchedBenefit.jenisKendaraan as 'Mobil'|'Motor'; const cardNumber = matchedBenefit.nomorKartuMotor||matchedBenefit.nomorKartuGanjil||matchedBenefit.nomorKartuGenap||''; const noRm = matchedBenefit.noRm; const namaPasien = matchedBenefit.nama;
-    const record: ParkingCardAuditEntry = {
-      id: `pca-p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    if (!matchedBenefit) {
+      showNotice('No. RM tidak ditemukan di Riwayat Benefit RWI dengan Kartu Parkir, tidak bisa disimpan.');
+      return;
+    }
+    if (matchedCards.length === 0) {
+      showNotice('Nomor Kartu Benefit RWI kosong, tidak bisa disimpan.');
+      return;
+    }
+    if (!pasienPetugasRegist.trim() || !pasienPetugasKasir.trim()) {
+      showNotice('Nama Petugas Regist dan Nama Petugas Kasir wajib terisi.');
+      return;
+    }
+    const vehicleType = matchedBenefit.jenisKendaraan as 'Mobil' | 'Motor';
+    // Dedupe: a card already recorded (not returned) for this No. RM is not saved again.
+    const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+    const base = fresh.length > 0 ? fresh : entries;
+    const already = new Set(
+      base
+        .filter(
+          (x) =>
+            x.kind === 'pasien' &&
+            x.returned !== 'true' &&
+            String(x.noRm || '').trim().toLowerCase() ===
+              String(matchedBenefit.noRm || '').trim().toLowerCase(),
+        )
+        .map((x) => makeCardKey(x.vehicleType, x.cardNumber)),
+    );
+    const toSave = matchedCards.filter(
+      (c) => !already.has(makeCardKey(vehicleType, c.cardNumber)),
+    );
+    if (toSave.length === 0) {
+      showNotice('Kartu pasien ini sudah tercatat di Ada di Pasien, tidak disimpan dobel.');
+      return;
+    }
+    // Mobil: one entry per card (Ganjil nomorKartu + Genap nomorKartu2).
+    const records: ParkingCardAuditEntry[] = toSave.map((c, i) => ({
+      id: `pca-p-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'pasien',
       vehicleType,
-      cardNumber,
-      noRm,
-      namaPasien,
-      ruang: matchedBenefit.noKamar||'',
-      tanggalPeminjaman: matchedBenefit.tanggal||pasienTanggal,
+      cardNumber: c.cardNumber,
+      noRm: matchedBenefit.noRm,
+      namaPasien: matchedBenefit.nama,
+      ruang: matchedBenefit.noRuangan || matchedBenefit.noKamar || '',
+      tanggalPeminjaman: matchedBenefit.tanggal || pasienTanggal,
       tanggalAudit: getTodayIso(),
       returned: 'false',
       petugas: pasienPetugasRegist.trim(),
+      namaPetugasRegist: pasienPetugasRegist.trim(),
+      namaPetugasKasir: pasienPetugasKasir.trim(),
+      petugasKasir: pasienPetugasKasir.trim(),
       statusFisik: pasienStatusFisik,
       updatedAt: new Date().toISOString(),
-    };
-    const next = [record, ...entries];
+    }));
+    const next = [...records, ...base];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
+    // Clear the whole form after Simpan.
+    setPasienNoRm('');
     setPasienRmNama('');
     setPasienRuang('');
-    showNotice(`Kartu ${vehicleType} ${cardNumber} dicatat di pasien.`);
+    setPasienTanggal(getTodayIso());
+    setPasienStatusFisik('Ada');
+    setPasienPetugasRegist('');
+    setPasienPetugasKasir('');
+    setPasienCardOption(encodeCardOption('Mobil', 'RWI 1'));
+    showNotice(
+      `Kartu ${vehicleType} ${records.map((r) => r.cardNumber).join(' & ')} dicatat di pasien.`,
+    );
   };
 
   const handleReturnLoan = (id: string) => {
@@ -286,21 +420,45 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    // Satu hasil audit terakhir saja, tersimpan & sinkron bersama data audit kartu.
-    const next = [record, ...entries.filter((x) => x.kind !== 'hasil')];
+    // Keep hasil history too; display uses the newest hasil entry.
+    const next = [record, ...entries];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
     showNotice(`Hasil audit disimpan: ${hasil} (Total ${totalAudit} = Regist ${adaDiRegist} + Pasien ${adaDiPasien}).`);
   };
 
+  const exportRangeReversed = Boolean(exportFrom && exportTo && exportFrom > exportTo);
   const handleExportExcel = async () => {
+    if (exportRangeReversed) {
+      showNotice('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.');
+      return;
+    }
     setExporting(true);
     try {
       await exportParkingCardAuditExcel({ entries, userName, from: exportFrom, to: exportTo });
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Export Excel gagal.');
     } finally {
       setExporting(false);
     }
   };
+  // Same date filter (dd/mm/yy) wherever an Export Excel button appears.
+  const renderExportControls = () => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+      <span className="text-xs">-</span>
+      <MayapadaDatePicker value={exportTo} onChange={setExportTo} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+      <span className={`text-[11px] font-semibold ${exportRangeReversed ? 'text-rose-600' : 'text-slate-500 dark:text-slate-400'}`}>
+        {exportRangeReversed
+          ? 'Rentang tanggal terbalik'
+          : `${fmtDdMmYy(exportFrom)} - ${fmtDdMmYy(exportTo)}`}
+      </span>
+      <button type="button" disabled={exporting || exportRangeReversed} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60">
+        <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
+        {exporting ? 'Menyiapkan...' : 'Export Excel'}
+      </button>
+    </div>
+  );
 
   const fisikCardOptions = fisikOptions;
 
@@ -308,13 +466,26 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const key = makeCardKey(vehicleType, num);
     const fisik = fisikMap.get(key);
     const loaned = pasienMap.has(key);
+    const pasienEntry = pasienStatusMap.get(key);
+    const pasienRusakHilang =
+      pasienEntry?.statusFisik === 'Rusak' || pasienEntry?.statusFisik === 'Hilang'
+        ? pasienEntry.statusFisik
+        : null;
     const isSelected = fisikType === vehicleType && fisikCard === num;
 
     let styleCls =
       'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
     let subLabel = loaned ? 'Pasien' : '-';
 
-    if (fisik?.statusFisik === 'Ada') {
+    if (pasienRusakHilang === 'Rusak') {
+      styleCls =
+        'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200';
+      subLabel = 'Rusak';
+    } else if (pasienRusakHilang === 'Hilang') {
+      styleCls =
+        'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200';
+      subLabel = 'Hilang';
+    } else if (fisik?.statusFisik === 'Ada') {
       styleCls =
         'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
       subLabel = loaned ? 'Pasien' : 'Ada';
@@ -438,15 +609,18 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">Hasil Audit Kartu Parkir</h2>
-            <div className="flex items-center gap-1.5"><MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={exportTo} onChange={setExportTo} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" /><button type="button" disabled={exporting} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60"><FileSpreadsheet className="w-4 h-4 text-[#00A859]" />{exporting ? 'Menyiapkan...' : 'Export Excel'}</button></div>
+            {renderExportControls()}
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Regist ({adaDiRegist})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienMap.has(makeCardKey(e.vehicleType,e.cardNumber))).length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienMap.has(makeCardKey(e.vehicleType,e.cardNumber))).map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{e.tanggalAudit||'-'}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienStatusMap.has(makeCardKey(e.vehicleType,e.cardNumber))).length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienStatusMap.has(makeCardKey(e.vehicleType,e.cardNumber))).map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Pasien ({adaDiPasien})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{activeLoans.length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : activeLoans.map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{e.tanggalPeminjaman||'-'}</td><td className="px-3 py-2.5">{e.statusFisik||'-'}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...pasienMap.values()].length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : [...pasienMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalPeminjaman)}</td><td className="px-3 py-2.5">{e.statusFisik||'Ada'}</td><td className="px-3 py-2.5">{e.namaPetugasKasir||e.petugasKasir ? `Regist: ${e.namaPetugasRegist||e.petugas||'-'} | Kasir: ${e.namaPetugasKasir||e.petugasKasir}` : e.petugas||'-'}</td></tr>)}</tbody></table></div>
+          </div>
+          <div className="text-xs font-bold text-rose-600 dark:text-rose-400">
+            Kartu Rusak / Hilang: {fisikKpi.rusakHilang}
           </div>
         </div>
       ) : mode === 'fisik' ? (
@@ -466,7 +640,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                   onChange={(e) => {
                     const nextType = e.target.value as 'Mobil' | 'Motor';
                     setFisikType(nextType);
-                    setFisikCard('RWI 1');
+                    setFisikCard(
+                      activeRegistered.find((x: any) => x.jenis === nextType)?.num || 'RWI 1',
+                    );
                   }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
@@ -535,15 +711,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                   <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 dark:bg-slate-600" /> Belum Diaudit
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
-                <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
-              </button>
+              {renderExportControls()}
             </div>
 
             <div className="space-y-2">
@@ -573,7 +741,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
             className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-              {[['No. RM',pasienNoRm],['Nama Pasien',matchedBenefit?.nama||''],['Jenis Kendaraan',matchedBenefit?.jenisKendaraan||''],['No. RWI',matchedBenefit?(matchedBenefit.nomorKartuMotor||matchedBenefit.nomorKartuGanjil||matchedBenefit.nomorKartuGenap||''):'' ],['Ruang',matchedBenefit?.noKamar||''],['Tanggal Peminjaman',matchedBenefit?.tanggal||'']].map(([label,val],i)=>(
+              {[['No. RM',pasienNoRm],['Nama Pasien',matchedBenefit?.nama||''],['Jenis Kendaraan',matchedBenefit?.jenisKendaraan||''],['No. RWI',matchedCardsLabel],['Ruang',matchedBenefit?.noRuangan||matchedBenefit?.noKamar||''],['Tanggal Peminjaman',matchedBenefit?.tanggal?fmtDdMmYy(matchedBenefit.tanggal):'']].map(([label,val],i)=>(
               <div key={label} className="sm:col-span-2"><label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">{label}</label><input type="text" required readOnly={i>0} value={val} onChange={i===0?(e)=>setPasienNoRm(e.target.value):undefined} placeholder={i===0?'Input No. RM pasien':''} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>))}
               <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Status Fisik</label><select required value={pasienStatusFisik} onChange={(e)=>setPasienStatusFisik(e.target.value as any)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option>Ada</option><option>Hilang</option><option>Rusak</option></select></div>
               <div className="sm:col-span-2"><label className="block text-[11px] font-semibold mb-1">Nama Petugas Regist</label><input required value={pasienPetugasRegist} onChange={(e)=>setPasienPetugasRegist(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
@@ -588,15 +756,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Daftar Kartu Parkir Berada di Pasien ({activeLoans.length})
               </h2>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
-                <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
-              </button>
+              {renderExportControls()}
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
@@ -625,7 +785,10 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                   ) : (
                     activeLoans.map((loan) => {
                       const days = calcLoanDays(loan.tanggalPeminjaman);
-                      const isOverdue = days > OVERDUE_DAYS_THRESHOLD;
+                      const isOverdue =
+                        loan.statusFisik !== 'Rusak' &&
+                        loan.statusFisik !== 'Hilang' &&
+                        days > OVERDUE_DAYS_THRESHOLD;
                       return (
                         <tr
                           key={loan.id}
@@ -654,7 +817,11 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                                   : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
                               }`}
                             >
-                              {isOverdue ? 'Overdue' : 'Aktif'}
+                              {loan.statusFisik === 'Rusak' || loan.statusFisik === 'Hilang'
+                                ? loan.statusFisik
+                                : isOverdue
+                                  ? 'Overdue'
+                                  : 'Aktif'}
                             </span>
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">

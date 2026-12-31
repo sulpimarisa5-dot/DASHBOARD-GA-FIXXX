@@ -19,6 +19,10 @@ export interface AssetAuditPdfEntry {
   tanggal: string;
   hasil: 'Sesuai' | 'Tidak Sesuai';
   ditemukanDiRuang?: string;
+  // Snapshot Lantai/Unit/Ruang saat audit disimpan; entri lama fallback master.
+  lantai?: string;
+  unit?: string;
+  ruang?: string;
   kondisi?: string;
   keterangan: string;
   auditor?: string;
@@ -26,6 +30,8 @@ export interface AssetAuditPdfEntry {
   inspectorSignature?: string;
   ownerName?: string;
   ownerSignature?: string;
+  approverName?: string;
+  approverSignature?: string;
   updatedAt?: string;
 }
 
@@ -113,11 +119,13 @@ function isEmbeddableDataUrl(url?: string): url is string {
   return /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(url.trim());
 }
 
-function getRegisteredLocation(asset?: AssetRecord): string {
-  if (!asset) return '-';
-  const parts = [asset.locationName, asset.locationNote || asset.departmentName]
-    .map((p) => cleanText(p))
-    .filter(Boolean);
+function getRegisteredLocation(asset?: AssetRecord, entry?: AssetAuditPdfEntry): string {
+  // Utamakan snapshot Lantai/Unit/Ruang tersimpan pada entri audit; entri lama
+  // tanpa snapshot fallback ke master. Unit tetap tampil walau Ruang terisi.
+  const lantai = entry?.lantai !== undefined ? entry.lantai : asset?.locationName;
+  const unit = entry?.unit !== undefined ? entry.unit : asset?.departmentName;
+  const ruang = entry?.ruang !== undefined ? entry.ruang : asset?.locationNote;
+  const parts = [lantai, unit, ruang].map((p) => cleanText(p)).filter(Boolean);
   return parts.length > 0 ? parts.join(' - ') : '-';
 }
 
@@ -479,8 +487,12 @@ function drawApprovalBlock(
     {
       title: 'Mengetahui',
       role: 'Kepala Unit GA / Manajemen',
-      name: '( ________________________ )',
-      dateLabel: 'Tgl: ____ / ____ / ________',
+      name: cleanText(auditEntry.approverName) || '( ________________________ )',
+      sig: auditEntry.approverSignature,
+      dateLabel:
+        auditEntry.approverName || auditEntry.approverSignature
+          ? `Tgl: ${auditDateLabel}`
+          : 'Tgl: ____ / ____ / ________',
     },
   ];
 
@@ -566,7 +578,7 @@ export function exportAssetAuditPdf(payload: AssetAuditPdfPayload): void {
     const isMatch = auditEntry.hasil !== 'Tidak Sesuai';
     const printTimestamp = fmtPrintTimestamp(new Date());
     const docNumber = `BA-AUD/${sanitizeFilePart(assetCode)}/${fmtCompactDate(auditEntry.tanggal)}`;
-    const registeredLocation = getRegisteredLocation(asset);
+    const registeredLocation = getRegisteredLocation(asset, auditEntry);
     const foundLocation = isMatch
       ? registeredLocation
       : cleanText(auditEntry.ditemukanDiRuang) || 'Belum diisi';

@@ -22,6 +22,9 @@ export interface ParkingCardAuditEntry {
   // Shared metadata
   tanggalAudit?: string;
   petugas?: string;
+  namaPetugasRegist?: string;
+  namaPetugasKasir?: string;
+  petugasKasir?: string;
   keterangan?: string;
   updatedAt?: string;
 }
@@ -34,13 +37,18 @@ export function makeCardKey(vehicleType: 'Mobil' | 'Motor', cardNumber: string):
   return `${vehicleType.toUpperCase()}::${cardNumber.trim().toUpperCase()}`;
 }
 
-function fmtDdMmYyyy(iso?: string): string {
+function fmtDdMmYy(iso?: string): string {
   const clean = (iso || '').slice(0, 10);
   const parts = clean.split('-');
   if (parts.length === 3 && parts[0].length === 4) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
   }
   return clean || '-';
+}
+
+// TANGGAL AUDIT is always the audit date (legacy fallback: updatedAt), never Tanggal Peminjaman.
+export function parkingAuditDateOf(e: ParkingCardAuditEntry): string {
+  return (e.tanggalAudit || e.updatedAt || '').slice(0, 10);
 }
 
 function fmtNowTimestamp(): string {
@@ -86,57 +94,65 @@ export async function exportParkingCardAuditExcel(opts: {
   to?: string;
 }): Promise<void> {
   const { entries: allEntries, userName, from, to } = opts;
-  const entries = allEntries.filter(e=>{const d=(e.tanggalAudit||e.tanggalPeminjaman||'').slice(0,10); return (!from||d>=from)&&(!to||d<=to);});
+  if (from && to && from > to) {
+    throw new Error('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.');
+  }
+  // Filter strictly by TANGGAL AUDIT so an old-range export still contains
+  // audits performed in that range, even if a newer audit exists outside it.
+  const entries = allEntries.filter((e) => {
+    const d = parkingAuditDateOf(e);
+    return Boolean(d) && (!from || d >= from) && (!to || d <= to);
+  });
+  const byNewest = [...entries].sort((a, b) =>
+    `${parkingAuditDateOf(b)}|${b.updatedAt || ''}`.localeCompare(
+      `${parkingAuditDateOf(a)}|${a.updatedAt || ''}`,
+    ),
+  );
 
-  // Build lookup maps (latest record wins)
+  // Latest state per card within the filtered range, for KPI counts only.
+  // Export rows below keep every audit entry in range (history is not collapsed).
   const fisikMap = new Map<string, ParkingCardAuditEntry>();
-  const pasienMap = new Map<string, ParkingCardAuditEntry>();
-
-  for (const e of entries) {
+  const pasienMap = new Map<string, ParkingCardAuditEntry>(); // status Ada only
+  const pasienRusakHilang = new Set<string>();
+  for (const e of byNewest) {
     const key = makeCardKey(e.vehicleType, e.cardNumber);
     if (e.kind === 'fisik') {
       if (!fisikMap.has(key)) fisikMap.set(key, e);
     } else if (e.kind === 'pasien' && e.returned !== 'true') {
-      if (!pasienMap.has(key)) pasienMap.set(key, e);
+      if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') {
+        if (!pasienMap.has(key)) pasienRusakHilang.add(key);
+      } else if (!pasienMap.has(key)) {
+        pasienMap.set(key, e);
+        pasienRusakHilang.delete(key);
+      }
     }
   }
-
-  // Assemble all 115 registered RWI cards
-  const allCards: Array<{
-    no: number;
-    vehicleType: 'Mobil' | 'Motor';
-    cardNumber: string;
-    fisik?: ParkingCardAuditEntry;
-    pasien?: ParkingCardAuditEntry;
-  }> = [];
-
-  let no = 1;
-  for (const num of MOBIL_RWI_LIST) {
-    const key = makeCardKey('Mobil', num);
-    allCards.push({
-      no: no++,
-      vehicleType: 'Mobil',
-      cardNumber: num,
-      fisik: fisikMap.get(key),
-      pasien: pasienMap.get(key),
-    });
+  // A newer Ada-di-Pasien entry supersedes an older Rusak/Hilang for that card,
+  // and vice versa: resolve by comparing the newest pasien entry per card.
+  const newestPasien = new Map<string, ParkingCardAuditEntry>();
+  for (const e of byNewest) {
+    if (e.kind !== 'pasien' || e.returned === 'true') continue;
+    const key = makeCardKey(e.vehicleType, e.cardNumber);
+    if (!newestPasien.has(key)) newestPasien.set(key, e);
   }
-  for (const num of MOTOR_RWI_LIST) {
-    const key = makeCardKey('Motor', num);
-    allCards.push({
-      no: no++,
-      vehicleType: 'Motor',
-      cardNumber: num,
-      fisik: fisikMap.get(key),
-      pasien: pasienMap.get(key),
-    });
+  pasienMap.clear();
+  pasienRusakHilang.clear();
+  for (const [key, e] of newestPasien) {
+    if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') pasienRusakHilang.add(key);
+    else pasienMap.set(key, e);
   }
 
-  const adaDiPosCount = allCards.filter((c) => c.fisik?.statusFisik === 'Ada' && !c.pasien).length;
-  const diPasienCount = allCards.filter((c) => Boolean(c.pasien)).length;
-  const rusakHilangCount = allCards.filter(
-    (c) => c.fisik?.statusFisik === 'Rusak' || c.fisik?.statusFisik === 'Hilang',
+  const rusakHilangKeys = new Set<string>(pasienRusakHilang);
+  for (const [key, f] of fisikMap) {
+    if ((f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') && !pasienMap.has(key)) {
+      rusakHilangKeys.add(key);
+    }
+  }
+  const adaDiPosCount = [...fisikMap.entries()].filter(
+    ([key, f]) => f.statusFisik === 'Ada' && !pasienMap.has(key) && !rusakHilangKeys.has(key),
   ).length;
+  const diPasienCount = pasienMap.size;
+  const rusakHilangCount = rusakHilangKeys.size;
 
   const hasilAudit = entries.find((e) => e.kind === 'hasil');
   const wb = new ExcelJS.Workbook();
@@ -207,7 +223,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:M3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: |   Hasil Audit: Sesuai "Total" Tidak Sesuai "Total"`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode Audit: ${from ? fmtDdMmYy(from) : '-'} - ${to ? fmtDdMmYy(to) : '-'}   |   Hasil Audit: ${hasilAudit?.hasilAudit || '-'}`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -324,56 +340,51 @@ export async function exportParkingCardAuditExcel(opts: {
     };
   });
 
-  // Rows 9..123: All 115 cards
+  // One row per audit entry in the filtered range (fisik and pasien),
+  // chronological, so older audits in the range are never collapsed away
+  // by a newer audit of the same card.
+  const rowEntries = entries
+    .filter((e) => e.kind === 'fisik' || e.kind === 'pasien')
+    .sort((a, b) =>
+      `${parkingAuditDateOf(a)}|${a.vehicleType}|${a.cardNumber}|${a.kind}|${a.updatedAt || ''}`.localeCompare(
+        `${parkingAuditDateOf(b)}|${b.vehicleType}|${b.cardNumber}|${b.kind}|${b.updatedAt || ''}`,
+      ),
+    );
   let rowIdx = 9;
-  for (const item of allCards.filter(c=>c.fisik||c.pasien)) {
-    const f = item.fisik;
-    const p = item.pasien;
+  for (const e of rowEntries) {
+    const f = e.kind === 'fisik' ? e : undefined;
+    const p = e.kind === 'pasien' ? e : undefined;
+    const pasienAda = Boolean(p && p.statusFisik !== 'Rusak' && p.statusFisik !== 'Hilang');
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
-    const isOverdue = Boolean(p && loanDays > 7);
-
-    const statusFisikLabel = f?.statusFisik
-      ? f.statusFisik === 'Ada'
-        ? 'Ada di Pos/GA'
-        : f.statusFisik
-      : p
-        ? 'Tidak di Pos (Di Pasien)'
-        : 'Belum Diaudit';
-
-    const kondisiFisikLabel = f?.statusFisik
-      ? f.statusFisik === 'Ada'
-        ? 'Baik'
-        : f.statusFisik
-      : '-';
-
-    const statusPasienLabel = p ? (isOverdue ? `Overdue (${loanDays} hr)` : `Aktif (${loanDays} hr)`) : '-';
-    const namaRuangLabel = p
-      ? [p.namaPasien || '-', p.ruang ? `Ruang ${p.ruang}` : ''].filter(Boolean).join(' / ')
-      : '-';
-    const lokasiRuang = p?.ruang ? p.ruang : f ? 'Pos / Unit GA' : '-';
-    const tanggalAudit = f?.tanggalAudit
-      ? fmtDdMmYyyy(f.tanggalAudit)
-      : p?.tanggalPeminjaman
-        ? fmtDdMmYyyy(p.tanggalPeminjaman)
-        : '-';
-    const petugas = f?.petugas || p?.petugas || userName || '-';
-    const keterangan = [f?.keterangan, p?.keterangan].filter(Boolean).join(' | ') || '-';
-
+    const isOverdue = Boolean(pasienAda && loanDays > 7);
+    const tanggalAudit = fmtDdMmYy(parkingAuditDateOf(e));
+    const kasir = e.namaPetugasKasir || e.petugasKasir || '';
+    const petugas = kasir
+      ? `Regist: ${e.namaPetugasRegist || e.petugas || '-'} | Kasir: ${kasir}`
+      : e.petugas || userName || '-';
     const row = ws.getRow(rowIdx);
     row.height = 18;
-    const values = [rowIdx-8,tanggalAudit,item.vehicleType,item.cardNumber,f?.statusFisik==='Ada'&&!p?'Ada':'',p?'Ada di Pasien':'',p?.noRm||'',p?.namaPasien||'',p?.ruang||'',f?.statusFisik||p?.statusFisik||'',petugas];
-
-    const isAlt = item.no % 2 === 0;
+    const values = [
+      rowIdx - 8,
+      tanggalAudit,
+      e.vehicleType,
+      e.cardNumber,
+      f?.statusFisik === 'Ada' ? 'Ada' : '',
+      pasienAda ? 'Ada di Pasien' : '',
+      p?.noRm || '',
+      p?.namaPasien || '',
+      p?.ruang || '',
+      e.statusFisik || (p ? 'Ada' : ''),
+      petugas,
+    ];
+    const isAlt = (rowIdx - 8) % 2 === 0;
     values.forEach((v, cIdx) => {
       const cell = row.getCell(cIdx + 1);
       cell.value = v;
       cell.border = THIN_BORDER;
       cell.font = { name: 'Calibri', size: 9, color: { argb: 'FF1E293B' } };
       cell.alignment = {
-        horizontal:
-          cIdx === 0 || cIdx === 1 || cIdx === 2 || cIdx === 4 || cIdx === 6 || cIdx === 7 || cIdx === 8 || cIdx === 9
-            ? 'center'
-            : 'left',
+        horizontal: cIdx <= 6 || cIdx === 8 || cIdx === 9 ? 'center' : 'left',
         vertical: 'middle',
         wrapText: true,
       };
@@ -381,22 +392,17 @@ export async function exportParkingCardAuditExcel(opts: {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
       }
     });
-
-    // Subtle semantic tints for status cells
-    const statusFisikCell = row.getCell(7);
-    if (f?.statusFisik === 'Ada') {
-      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
-      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF166534' } };
-    } else if (f?.statusFisik === 'Rusak') {
-      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
-    } else if (f?.statusFisik === 'Hilang') {
-      statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
-      statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF991B1B' } };
+    // Semantic tints: KONDISI FISIK (col J) and ADA DI PASIEN (col F)
+    const kondisiCell = row.getCell(10);
+    if (e.statusFisik === 'Rusak') {
+      kondisiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+      kondisiCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
+    } else if (e.statusFisik === 'Hilang') {
+      kondisiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+      kondisiCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF991B1B' } };
     }
-
-    if (p) {
-      const statusPasienCell = row.getCell(9);
+    if (pasienAda) {
+      const statusPasienCell = row.getCell(6);
       statusPasienCell.fill = {
         type: 'pattern',
         pattern: 'solid',
@@ -409,7 +415,6 @@ export async function exportParkingCardAuditExcel(opts: {
         color: { argb: isOverdue ? 'FF991B1B' : 'FF075985' },
       };
     }
-
     rowIdx += 1;
   }
 

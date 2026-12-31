@@ -89,6 +89,9 @@ interface SerahTerimaParty {
   jabatan: string;
   lantai: string;
   unit: string;
+  // Ruang tujuan (khusus Pihak Yang Menerima, opsional): dipakai memperbarui
+  // locationNote aset saat mutasi agar Ruang audit berikutnya tidak basi.
+  ruang?: string;
 }
 
 interface SerahTerimaItem {
@@ -106,7 +109,7 @@ interface SerahTerimaNoteRow {
   text: string;
 }
 
-const emptyParty = (): SerahTerimaParty => ({ name: '', nik: '', jabatan: '', lantai: '', unit: '' });
+const emptyParty = (): SerahTerimaParty => ({ name: '', nik: '', jabatan: '', lantai: '', unit: '', ruang: '' });
 const emptySerahTerimaItem = (): SerahTerimaItem => ({
   name: '',
   code: '',
@@ -225,7 +228,9 @@ export function AssetManagementModule({
   const [approverName, setApproverName] = useState('');
   const [approverSignature, setApproverSignature] = useState('');
   const [mutasiLocked, setMutasiLocked] = useState(false);
-  const [senderAutoLocked, setSenderAutoLocked] = useState(false);
+  // Kunci per kolom: Lantai/Unit pengirim hanya terkunci bila nilai aset sumbernya terisi;
+  // bila kosong kolom tetap bisa diisi manual (dan wajib terisi saat Simpan).
+  const [senderAutoLocked, setSenderAutoLocked] = useState<{ lantai: boolean; unit: boolean }>({ lantai: false, unit: false });
   const [mutasiFullyLocked, setMutasiFullyLocked] = useState(false);
   const [mutasiSnapshotId, setMutasiSnapshotId] = useState('');
   const [signDate, setSignDate] = useState(() => getTodayIso());
@@ -529,6 +534,8 @@ export function AssetManagementModule({
         toDepartment: toDepartment.trim() || transferTarget.departmentName,
         notes: transferNotes,
       });
+      // Ruang lama tidak berlaku di lokasi tujuan; kosongkan agar tidak basi di audit.
+      await erpApi.updateAsset(token, transferTarget.id, { locationNote: '' });
       setTransferTarget(null);
       setTransferNotes('');
       await load();
@@ -591,7 +598,7 @@ export function AssetManagementModule({
     setReceiverSignName('');
     setApproverName('');
     setApproverSignature('');
-    setMutasiLocked(false); setSenderAutoLocked(false);
+    setMutasiLocked(false); setSenderAutoLocked({ lantai: false, unit: false });
     setMutasiFullyLocked(false);
     setMutasiSnapshotId('');
     setSignDate(getTodayIso());
@@ -600,6 +607,7 @@ export function AssetManagementModule({
 
   const openMutasiFromTransfer = (t: AssetTransferRecord) => {
     setError(null);
+    setSenderAutoLocked({ lantai: false, unit: false });
     const safeParse = <T,>(raw: string | undefined, fallback: T): T => {
       if (!raw) return fallback;
       try {
@@ -765,12 +773,40 @@ export function AssetManagementModule({
 
   const updateSerahTerimaItem = (patch: Partial<SerahTerimaItem>) => {
     if (patch.code !== undefined) {
-      const codeFilled = patch.code.trim().length > 0;
       const found = assets.find((a) => a.assetCode.trim().toUpperCase() === patch.code!.trim().toUpperCase());
       if (found) {
-        setSenderAutoLocked(true);
+        // Hanya kolom yang nilainya ada di aset sumber yang dikunci; yang kosong
+        // (Lantai/Unit) tetap editable agar bisa dilengkapi manual.
+        setSenderAutoLocked({
+          lantai: Boolean((found.locationName || '').trim()),
+          unit: Boolean((found.departmentName || '').trim()),
+        });
         setSenderParty((prev) => ({ ...prev, unit: found.departmentName || '', lantai: found.locationName || '' }));
         setSerahTerimaItem((prev) => ({ ...prev, ...patch, name: found.name || '', merk: (found as any).brand || found.categoryName || '', tipe: (found as any).model || found.assetType || '', serialNumber: found.serialNumber || '', condition: found.condition === 'Rusak' ? 'Rusak' : 'Baik' }));
+        return;
+      }
+      // Kode diubah/dikosongkan setelah sebelumnya ter-autofill dari aset terdaftar:
+      // bersihkan & buka kunci rincian hasil autofill + Lantai/Unit pengirim agar
+      // tidak ada data aset lama yang tertinggal/terkunci saat koreksi kode.
+      const prevCode = serahTerimaItem.code.trim().toUpperCase();
+      const wasAutofilled =
+        Boolean(prevCode) &&
+        prevCode !== patch.code.trim().toUpperCase() &&
+        (assets.some((a) => a.assetCode.trim().toUpperCase() === prevCode) ||
+          senderAutoLocked.lantai ||
+          senderAutoLocked.unit);
+      if (wasAutofilled) {
+        setSenderAutoLocked({ lantai: false, unit: false });
+        setSenderParty((prev) => ({ ...prev, lantai: '', unit: '' }));
+        setSerahTerimaItem((prev) => ({
+          ...prev,
+          ...patch,
+          name: '',
+          merk: '',
+          tipe: '',
+          serialNumber: '',
+          condition: 'Baik',
+        }));
         return;
       }
     }
@@ -904,13 +940,12 @@ export function AssetManagementModule({
       const snapshotId = `mutasi-${Date.now()}`;
       const snap = { id: snapshotId, kind:'mutasi', senderParty: JSON.stringify(senderParty), receiverParty: JSON.stringify(receiverParty), item: JSON.stringify(serahTerimaItem), notesList: JSON.stringify(serahTerimaNotes), signDate, senderSignName, senderSignature, receiverSignName, receiverSignature, approverName, approverSignature, photos: JSON.stringify(mutasiPhotos) };
       saveLocalCollection('parkingCardSignatures', [snap, ...loadLocalCollection<Record<string,string>>('parkingCardSignatures')]);
-      // Aset dicari dari Kode Inventaris / Nama Aset; bila belum terdaftar,
-      // aset dibuat dulu dari rincian yang diinput, lalu dimutasi.
+      // Aset dicari HANYA dari Kode Inventaris (bukan Nama Aset, agar nama lama
+      // hasil autofill tidak menemukan aset lama setelah kode dikoreksi); bila
+      // belum terdaftar, aset dibuat dulu dari rincian yang diinput, lalu dimutasi.
       const norm = (v: string) => v.trim().toUpperCase();
       let asset = assets.find(
-        (a) =>
-          (item.code.trim() && norm(a.assetCode) === norm(item.code)) ||
-          norm(a.name) === norm(item.name),
+        (a) => item.code.trim() && norm(a.assetCode) === norm(item.code),
       );
       const senderFloor = senderParty.lantai.trim();
       const senderUnit = senderParty.unit.trim();
@@ -947,6 +982,7 @@ export function AssetManagementModule({
         'Form Serah Terima Aset Non-Medis',
         `Menyerahkan: ${senderParty.name.trim()} (${senderParty.nik.trim() || '-'}, ${senderParty.jabatan.trim() || '-'}, ${senderUnit || '-'})`,
         `Menerima: ${receiverParty.name.trim()} (${receiverParty.nik.trim() || '-'}, ${receiverParty.jabatan.trim() || '-'}, ${receiverUnit})`,
+        receiverParty.ruang?.trim() ? `Ruang Penerima: ${receiverParty.ruang.trim()}` : '',
         item.merk.trim() ? `Merk: ${item.merk.trim()}` : '',
         item.tipe.trim() ? `Tipe: ${item.tipe.trim()}` : '',
         item.serialNumber.trim() ? `No. Seri: ${item.serialNumber.trim()}` : '',
@@ -981,6 +1017,9 @@ export function AssetManagementModule({
         condition: item.condition,
         locationName: receiverFloor || asset.locationName,
         departmentName: receiverUnit || asset.departmentName,
+        // Ruang mengikuti ruang penerima bila diisi; bila tidak, dikosongkan agar
+        // Ruang lama tidak tampil terkunci/basi pada Audit Aset berikutnya.
+        locationNote: receiverParty.ruang?.trim() || '',
         responsiblePerson: receiverParty.name.trim(),
         photos: [...existingPhotos, ...mutasiPhotos],
         photoUrl: existingPhotos[0]?.dataUrl ?? mutasiPhotos[0]?.dataUrl ?? asset.photoUrl ?? '',
@@ -1506,7 +1545,7 @@ export function AssetManagementModule({
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      openMutasiModal(); setSenderAutoLocked(true);
+                                      openMutasiModal(); setSenderAutoLocked({ lantai: Boolean((a.locationName || '').trim()), unit: Boolean((a.departmentName || '').trim()) });
                                       setSenderParty((prev) => ({
                                         ...prev,
                                         unit: a.departmentName || '',
@@ -2106,16 +2145,19 @@ export function AssetManagementModule({
                         ['jabatan', 'Jabatan', 'Masukkan jabatan'],
                         ['lantai', 'Lantai', 'Masukkan lantai'],
                         ['unit', 'Unit', 'Masukkan unit'],
+                        ...(title === 'Pihak Yang Menerima'
+                          ? ([['ruang', 'Ruang', 'Masukkan ruang penerima (opsional)']] as const)
+                          : []),
                       ] as const
                     ).map(([key, label, placeholder]) => (
                       <div key={key} className="grid grid-cols-[110px_1fr] items-center gap-2">
                         <label className="text-xs font-semibold">{label}</label>
                         <input
                           type="text"
-                          required
-                          disabled={mutasiLocked || mutasiFullyLocked || (senderAutoLocked && title==='Pihak Yang Menyerahkan' && (key==='lantai'||key==='unit'))}
-                          readOnly={senderAutoLocked && title==='Pihak Yang Menyerahkan' && (key==='lantai'||key==='unit')}
-                          value={party[key]}
+                          required={key !== 'ruang'}
+                          disabled={mutasiLocked || mutasiFullyLocked || (title==='Pihak Yang Menyerahkan' && ((key==='lantai' && senderAutoLocked.lantai) || (key==='unit' && senderAutoLocked.unit)))}
+                          readOnly={title==='Pihak Yang Menyerahkan' && ((key==='lantai' && senderAutoLocked.lantai) || (key==='unit' && senderAutoLocked.unit))}
+                          value={party[key] ?? ''}
                           onChange={(e) => { setParty({ ...party, [key]: e.target.value }); if (title === 'Pihak Yang Menyerahkan' && key === 'name') setSenderSignName(e.target.value); if (title === 'Pihak Yang Menerima' && key === 'name') setReceiverSignName(e.target.value); }}
                           placeholder={placeholder}
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:cursor-not-allowed"

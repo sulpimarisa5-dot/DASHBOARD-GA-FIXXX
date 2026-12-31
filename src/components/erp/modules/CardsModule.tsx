@@ -94,6 +94,49 @@ function formatExpirationDisplay(value: string): string {
   return value.includes('T') ? value.replace('T', ' ') : value;
 }
 
+function parseNoteValue(notes: string | undefined, label: string): string {
+  const m = (notes || '').match(new RegExp(label + ': ([^|]+)'));
+  return m ? m[1].trim() : '';
+}
+
+function cardJenisKendaraan(c: { notes?: string; departmentName?: string }): string {
+  return parseNoteValue(c.notes, 'Jenis Kendaraan') || c.departmentName || '';
+}
+
+function matchesVehicleFilter(
+  c: { notes?: string; departmentName?: string },
+  filter: string,
+): boolean {
+  return filter === 'ALL' || cardJenisKendaraan(c) === filter;
+}
+
+function collectKehilanganEntries(text: string | undefined, into: Map<number, string>): void {
+  for (const m of (text || '').matchAll(/Kehilangan (\d+): ([^|]+)/g)) {
+    const value = m[2].trim();
+    if (value) into.set(Number(m[1]), value);
+  }
+}
+
+function collectKehilanganFromSignature(
+  sig: Record<string, string>,
+  into: Map<number, string>,
+): void {
+  if (sig.kehilangan) {
+    try {
+      const parsed = JSON.parse(sig.kehilangan) as unknown;
+      if (Array.isArray(parsed)) {
+        parsed.forEach((value, i) => {
+          const text = String(value || '').trim();
+          if (text) into.set(i + 1, text);
+        });
+      }
+    } catch {
+      // Abaikan data lama yang bukan JSON; catatan teks di bawah tetap dibaca.
+    }
+  }
+  collectKehilanganEntries(sig.notes, into);
+}
+
 interface CardsModuleProps {
   kind: 'parking' | 'access';
   section?: 'registrasi' | 'realisasi' | 'audit';
@@ -126,6 +169,9 @@ export function CardsModule({
   const [benefitRecords, setBenefitRecords] = useState<Array<Record<string, string>>>(() =>
     loadLocalCollection<Record<string, string>>('benefitParkirForms'),
   );
+  const [cardSignatures, setCardSignatures] = useState<Array<Record<string, string>>>(() =>
+    loadLocalCollection<Record<string, string>>('parkingCardSignatures'),
+  );
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [rangeStart, setRangeStart] = useState('');
@@ -147,16 +193,53 @@ export function CardsModule({
   const [tanggalSerahTerima, setTanggalSerahTerima] = useState('');
   const [kehilanganList, setKehilanganList] = useState<string[]>(['']);
   const [kehilanganLockedCount, setKehilanganLockedCount] = useState(0);
-  const applyKehilanganHistory = (num: string) => {
+  const [kehilanganTargetId, setKehilanganTargetId] = useState('');
+  // Tanda tangan tersimpan dicocokkan per jenis kartu; untuk parkir juga per
+  // Jenis Kendaraan agar Motor RWI 1 dan Mobil RWI 1 tidak tercampur.
+  const sigMatchesCardNumber = (sig: Record<string, string>, num: string, jenis?: string) => {
+    if (!num || sig.cardNumber !== num) return false;
+    if (sig.kind && sig.kind !== kind) return false;
+    if (kind === 'parking') {
+      if (sig.jenisKendaraan) return !jenis || sig.jenisKendaraan === jenis;
+      // Data lama tanpa Jenis Kendaraan: hanya dipakai bila tidak ambigu.
+      const sameNumber = parkingCards.filter((c) => c.cardNumber === num);
+      if (sameNumber.length === 0) return true;
+      return Boolean(jenis) && sameNumber.every((c) => cardJenisKendaraan(c) === jenis);
+    }
+    return !sig.variant || sig.variant === variant;
+  };
+  const applyKehilanganHistory = (num: string, jenisOverride?: string) => {
+    const jenis = jenisOverride ?? jenisKendaraan;
+    if (!num || (kind === 'parking' && !jenis)) {
+      setKehilanganLockedCount(0);
+      setKehilanganList(['']);
+      return;
+    }
     const all = kind === 'parking' ? parkingCards : accessCards;
-    const prev: string[] = [];
-    all.filter((c) => c.cardNumber === num).forEach((c) => {
-      const matches = (c.notes || '').matchAll(/Kehilangan (\d+): ([^|]+)/g);
-      for (const m of matches) prev[Number(m[1]) - 1] = m[2].trim();
-    });
-    const filled = prev.filter(Boolean);
-    setKehilanganLockedCount(filled.length);
-    setKehilanganList(filled.length ? [...filled, ''] : ['']);
+    const matching = all.filter(
+      (c) =>
+        c.cardNumber === num &&
+        (kind === 'parking'
+          ? cardJenisKendaraan(c) === jenis
+          : variant === 'visitor'
+            ? (c.notes || '').includes('[Kartu Visitor]')
+            : !(c.notes || '').includes('[Kartu Visitor]')),
+    );
+    const entries = new Map<number, string>();
+    [...matching].reverse().forEach((c) => collectKehilanganEntries(c.notes, entries));
+    const matchingIds = new Set(matching.map((c) => c.id));
+    [...history]
+      .reverse()
+      .filter((h) => matchingIds.has(h.cardId))
+      .forEach((h) => collectKehilanganEntries(h.notes, entries));
+    [...cardSignatures]
+      .reverse()
+      .filter((sig) => sigMatchesCardNumber(sig, num, jenis))
+      .forEach((sig) => collectKehilanganFromSignature(sig, entries));
+    const maxIndex = entries.size ? Math.max(...entries.keys()) : 0;
+    const locked = Array.from({ length: maxIndex }, (_, i) => entries.get(i + 1) || '');
+    setKehilanganLockedCount(maxIndex);
+    setKehilanganList([...locked, '']);
   };
   const [namaSerah, setNamaSerah] = useState('');
   const [ttdSerah, setTtdSerah] = useState('');
@@ -195,6 +278,7 @@ export function CardsModule({
     setLoading(true);
     try {
       setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
+      setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
       if (kind === 'parking') {
         const res = await erpApi.getParkingCards(token);
         setParkingCards(res.cards);
@@ -215,10 +299,11 @@ export function CardsModule({
     load();
     const syncBenefitRecords = () => {
       setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
+      setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
     };
     const onMutated = (e: Event) => {
       const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'benefitParkirForms') {
+      if (source === 'benefitParkirForms' || source === 'parkingCardSignatures') {
         syncBenefitRecords();
         return;
       }
@@ -260,10 +345,16 @@ export function CardsModule({
       ) {
         return false;
       }
-      if (kind==='parking') { if(statusFilter!=='ALL' && !(c.notes||'').includes(`Jenis Kendaraan: ${statusFilter}`) && c.departmentName!==statusFilter) return false; } else if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
+      if (kind === 'parking') {
+        if (!matchesVehicleFilter(c, statusFilter)) return false;
+      } else if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
       return true;
     });
-  }, [rows, search, statusFilter]);
+  }, [rows, search, statusFilter, kind]);
+
+  // Kotak highlight mengikuti dropdown Semua Kendaraan/Motor/Mobil.
+  const highlightRows =
+    kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows;
 
   const realisasiParkirRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -303,56 +394,159 @@ export function CardsModule({
     setVehiclePlate('');
     setCardType(PARKING_CARD_TYPE_OPTIONS[0]);
     setExpirationDate(kind === 'parking' ? getDefaultParkingDateTime() : '2027-11-30');
-    setNotes(''); setJenisKendaraan(''); setTanggalSerahTerima(''); setKehilanganList(['']); setNamaSerah(''); setTtdSerah(''); setNamaTerima(''); setTtdTerima('');
+    setNotes(''); setJenisKendaraan(''); setTanggalSerahTerima(''); setKehilanganList(['']); setKehilanganLockedCount(0); setKehilanganTargetId(''); setNamaSerah(''); setTtdSerah(''); setNamaTerima(''); setTtdTerima('');
     setCreateOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    setCreateOpen(false);
+    setCardNumber('');
+    setHolderName('');
+    setEmployeeId('');
+    setUnitName('');
+    setVehiclePlate('');
+    setNotes('');
+    setJenisKendaraan('');
+    setTanggalSerahTerima('');
+    setKehilanganList(['']);
+    setKehilanganLockedCount(0);
+    setKehilanganTargetId('');
+    setNamaSerah('');
+    setTtdSerah('');
+    setNamaTerima('');
+    setTtdTerima('');
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
+      const today = new Date().toISOString().slice(0, 10);
+      const kehilanganEntries = kehilanganList
+        .map((value, i) => ({ index: i + 1, value: value.trim() }))
+        .filter((entry) => entry.value);
+      const kehilanganJson = JSON.stringify(
+        Array.from(
+          { length: kehilanganEntries.length ? Math.max(...kehilanganEntries.map((entry) => entry.index)) : 0 },
+          (_, i) => kehilanganEntries.find((entry) => entry.index === i + 1)?.value || '',
+        ),
+      );
       if (kind === 'parking') {
+        const notes = [
+          registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
+          `Jenis Kendaraan: ${jenisKendaraan}`,
+          `Tanggal Serah Terima: ${today}`,
+          ...(registrasiMode === 'kehilangan'
+            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${entry.value}`)
+            : []),
+          `Pihak Serah: ${namaSerah}`,
+          `Penerima: ${namaTerima}`,
+        ].join(' | ');
+        // Kehilangan memakai ulang baris kartu asal (Jenis Kendaraan + No. Kartu
+        // yang sama) dan mengubah statusnya menjadi Hilang, bukan membuat
+        // baris kartu aktif duplikat.
+        const sameCard = (c: ParkingCardRecord) =>
+          c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan;
+        const existing =
+          registrasiMode === 'kehilangan'
+            ? parkingCards.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
+              parkingCards.find((c) => sameCard(c) && c.status !== 'Lost') ||
+              parkingCards.find(sameCard)
+            : undefined;
+        if (existing) {
+          await erpApi.actionParkingCard(token, existing.id, { action: 'lost', notes });
+        } else {
+          await erpApi.createParkingCard(token, {
+            cardNumber,
+            holderName: namaTerima || holderName,
+            employeeId: '-',
+            departmentId: '',
+            departmentName: jenisKendaraan,
+            vehiclePlate: '-',
+            cardType: registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
+            expirationDate: `${today}T23:59`,
+            status: registrasiMode === 'kehilangan' ? 'Lost' : 'Active',
+            notes,
+          });
+        }
         const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
-        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, namaSerah, ttdSerah, namaTerima, ttdTerima, tanggalSerahTerima: new Date().toISOString().slice(0,10) }, ...sigs]);
-        await erpApi.createParkingCard(token, {
-          cardNumber,
-          holderName: namaTerima || holderName,
-          employeeId: '-',
-          departmentId: '',
-          departmentName: jenisKendaraan,
-          vehiclePlate: '-',
-          cardType: registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
-          expirationDate: `${new Date().toISOString().slice(0,10)}T23:59`,
-          notes: [
-            registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
-            `Jenis Kendaraan: ${jenisKendaraan}`,
-            `Tanggal Serah Terima: ${new Date().toISOString().slice(0,10)}`,
-            ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []),
-            `Pihak Serah: ${namaSerah}`,
-            `Penerima: ${namaTerima}`,
-          ].join(' | '),
-        });
+        saveLocalCollection('parkingCardSignatures', [
+          {
+            id: `sig-${Date.now()}`,
+            kind: 'parking',
+            cardNumber,
+            jenisKendaraan,
+            mode: registrasiMode,
+            namaSerah,
+            ttdSerah,
+            namaTerima,
+            ttdTerima,
+            tanggalSerahTerima: today,
+            kehilangan: kehilanganJson,
+            notes,
+          },
+          ...sigs,
+        ]);
       } else {
+        const notes = [
+          variant === 'visitor' ? '[Kartu Visitor]' : '[Kartu Akses]',
+          registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan',
+          `Unit: ${unitName}`,
+          `Tanggal Serah Terima: ${today}`,
+          ...(registrasiMode === 'kehilangan'
+            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${entry.value}`)
+            : []),
+          `Pihak Serah: ${namaSerah}`,
+          `Penerima: ${namaTerima}`,
+        ].join(' | ');
+        const sameCard = (c: AccessCardRecord) =>
+          c.cardNumber === cardNumber &&
+          (variant === 'visitor'
+            ? (c.notes || '').includes('[Kartu Visitor]')
+            : !(c.notes || '').includes('[Kartu Visitor]'));
+        const existing =
+          registrasiMode === 'kehilangan'
+            ? accessCards.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
+              accessCards.find((c) => sameCard(c) && c.status !== 'Lost') ||
+              accessCards.find(sameCard)
+            : undefined;
+        if (existing) {
+          await erpApi.actionAccessCard(token, existing.id, { action: 'lost', notes });
+        } else {
+          await erpApi.createAccessCard(token, {
+            cardNumber,
+            holderName: namaTerima || holderName,
+            employeeId: '-',
+            departmentId,
+            accessLevel,
+            accessLocation: unitName,
+            expirationDate,
+            status: registrasiMode === 'kehilangan' ? 'Lost' : 'Active',
+            notes,
+          });
+        }
         const sigsA = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
-        saveLocalCollection('parkingCardSignatures', [{ id: `sig-${Date.now()}`, cardNumber, mode: registrasiMode, variant, namaSerah, ttdSerah, namaTerima, ttdTerima }, ...sigsA]);
-        await erpApi.createAccessCard(token, {
-          cardNumber,
-          holderName: namaTerima || holderName,
-          employeeId: '-',
-          departmentId,
-          accessLevel,
-          accessLocation: unitName,
-          expirationDate,
-          notes: [variant === 'visitor' ? '[Kartu Visitor]' : '[Kartu Akses]', registrasiMode === 'kehilangan' ? 'Kehilangan' : 'Penambahan', `Unit: ${unitName}`, `Tanggal Serah Terima: ${new Date().toISOString().slice(0,10)}`, ...(registrasiMode === 'kehilangan' ? kehilanganList.map((v, i) => `Kehilangan ${i + 1}: ${v}`) : []), `Pihak Serah: ${namaSerah}`, `Penerima: ${namaTerima}`].join(' | '),
-        });
+        saveLocalCollection('parkingCardSignatures', [
+          {
+            id: `sig-${Date.now()}`,
+            kind: 'access',
+            cardNumber,
+            variant,
+            unit: unitName,
+            mode: registrasiMode,
+            namaSerah,
+            ttdSerah,
+            namaTerima,
+            ttdTerima,
+            tanggalSerahTerima: today,
+            kehilangan: kehilanganJson,
+            notes,
+          },
+          ...sigsA,
+        ]);
       }
-      setCreateOpen(false);
-      setCardNumber('');
-      setHolderName('');
-      setEmployeeId('');
-      setUnitName('');
-      setVehiclePlate('');
-      setNotes('');
+      setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
+      closeCreateModal();
       await load();
       await onChecklistChanged?.();
     } catch (err) {
@@ -360,13 +554,48 @@ export function CardsModule({
     }
   };
 
+  // Default tindakan harus selalu salah satu opsi dropdown
+  // (Aktif/Tidak Aktif/Hilang) mengikuti status kartu saat ini,
+  // tidak pernah menjadi Blocked secara default.
+  const defaultActionForStatus = (status: string): typeof actionType =>
+    status === 'Lost' ? 'lost' : status === 'Active' ? 'activate' : 'deactivate';
+
+  const clearActionForm = () => {
+    setActionNotes('');
+    setActionGaName('');
+    setActionGaSig('');
+    setActionRegistName('');
+    setActionRegistSig('');
+    setReplacementNum('');
+    setNewAccessLevel('');
+    setNewAccessLoc('');
+  };
+
+  const openActionModal = (c: ParkingCardRecord | AccessCardRecord) => {
+    clearActionForm();
+    setActionCard(c);
+    setActionType(defaultActionForStatus(c.status));
+    if (kind === 'access') {
+      setNewAccessLevel((c as AccessCardRecord).accessLevel ?? '');
+      setNewAccessLoc((c as AccessCardRecord).accessLocation ?? '');
+    }
+  };
+
+  const closeActionModal = () => {
+    setActionCard(null);
+    clearActionForm();
+  };
+
   const handleActionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!actionCard) return;
     setError(null);
     try {
+      const safeAction: typeof actionType = ['activate', 'deactivate', 'lost'].includes(actionType)
+        ? actionType
+        : defaultActionForStatus(actionCard.status);
       const payload = {
-        action: actionType,
+        action: safeAction,
         notes: [actionNotes, `Petugas GA: ${actionGaName}`, `Petugas Regist: ${actionRegistName}`].join(' | '),
         replacementCardNumber: replacementNum,
         accessLevel: newAccessLevel,
@@ -377,9 +606,29 @@ export function CardsModule({
       } else {
         await erpApi.actionAccessCard(token, actionCard.id, payload);
       }
-      setActionCard(null);
-      setActionNotes(''); setActionGaName(''); setActionGaSig(''); setActionRegistName(''); setActionRegistSig('');
-      setReplacementNum('');
+      // Nama + tanda tangan Petugas GA/Regist disimpan ke koleksi tersinkron
+      // agar tetap terlihat (Lihat TTD) dan tidak hanya hidup di form ini.
+      const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+      saveLocalCollection('parkingCardSignatures', [
+        {
+          id: `sig-action-${Date.now()}`,
+          kind,
+          cardNumber: actionCard.cardNumber,
+          jenisKendaraan: kind === 'parking' ? cardJenisKendaraan(actionCard) : '',
+          variant: kind === 'access' ? variant : '',
+          mode: 'tindakan',
+          action: safeAction,
+          catatan: actionNotes,
+          namaPetugasGA: actionGaName,
+          ttdPetugasGA: actionGaSig,
+          namaPetugasRegist: actionRegistName,
+          ttdPetugasRegist: actionRegistSig,
+          tanggal: new Date().toISOString().slice(0, 10),
+        },
+        ...sigs,
+      ]);
+      setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
+      closeActionModal();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui status kartu.');
@@ -401,9 +650,58 @@ export function CardsModule({
     const m = (notes || '').match(new RegExp(label + ': ([^|]+)'));
     return m ? m[1].trim() : '';
   };
-  const kehilanganNotes = (notes: string | undefined) => {
-    const matches = (notes || '').match(/Kehilangan \d+: [^|]+/g);
-    return matches ? matches.map((x) => x.trim()).join(', ') : '-';
+  const sigMatchesCard = (sig: Record<string, string>, c: ParkingCardRecord | AccessCardRecord) =>
+    sigMatchesCardNumber(sig, c.cardNumber, kind === 'parking' ? cardJenisKendaraan(c) : undefined);
+  const latestCardSig = (
+    c: ParkingCardRecord | AccessCardRecord,
+    predicate: (sig: Record<string, string>) => boolean,
+  ) => cardSignatures.find((sig) => sigMatchesCard(sig, c) && predicate(sig));
+  const displayTanggalSerahTerima = (c: ParkingCardRecord | AccessCardRecord) =>
+    latestCardSig(c, (sig) => Boolean(sig.tanggalSerahTerima))?.tanggalSerahTerima ||
+    parseNote(c.notes, 'Tanggal Serah Terima') ||
+    c.expirationDate;
+  const displayNamaSerah = (c: ParkingCardRecord | AccessCardRecord) =>
+    latestCardSig(c, (sig) => Boolean(sig.namaSerah))?.namaSerah ||
+    parseNote(c.notes, 'Pihak Serah') ||
+    '-';
+  const displayNamaTerima = (c: ParkingCardRecord | AccessCardRecord) =>
+    latestCardSig(c, (sig) => Boolean(sig.namaTerima))?.namaTerima ||
+    parseNote(c.notes, 'Penerima') ||
+    c.holderName ||
+    '-';
+  const displayKehilangan = (c: ParkingCardRecord | AccessCardRecord) => {
+    const entries = new Map<number, string>();
+    collectKehilanganEntries(c.notes, entries);
+    [...history]
+      .reverse()
+      .filter((h) => h.cardId === c.id)
+      .forEach((h) => collectKehilanganEntries(h.notes, entries));
+    [...cardSignatures]
+      .reverse()
+      .filter((sig) => sigMatchesCard(sig, c))
+      .forEach((sig) => collectKehilanganFromSignature(sig, entries));
+    if (!entries.size) return '-';
+    return [...entries.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([index, value]) => `Kehilangan ${index}: ${value}`)
+      .join(', ');
+  };
+  const openSigView = (c: ParkingCardRecord | AccessCardRecord) => {
+    const registrasi = latestCardSig(c, (sig) => Boolean(sig.ttdSerah || sig.ttdTerima));
+    const tindakan = latestCardSig(c, (sig) => Boolean(sig.ttdPetugasGA || sig.ttdPetugasRegist));
+    setSigView({
+      cardNumber: c.cardNumber,
+      namaSerah: registrasi?.namaSerah || parseNote(c.notes, 'Pihak Serah'),
+      ttdSerah: registrasi?.ttdSerah || '',
+      namaTerima: registrasi?.namaTerima || parseNote(c.notes, 'Penerima') || c.holderName,
+      ttdTerima: registrasi?.ttdTerima || '',
+      namaPetugasGA: tindakan?.namaPetugasGA || '',
+      ttdPetugasGA: tindakan?.ttdPetugasGA || '',
+      namaPetugasRegist: tindakan?.namaPetugasRegist || '',
+      ttdPetugasRegist: tindakan?.ttdPetugasRegist || '',
+      catatanTindakan: tindakan?.catatan || '',
+      tanggalTindakan: tindakan?.tanggal || '',
+    });
   };
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
@@ -435,13 +733,13 @@ export function CardsModule({
         'Laporan Manajemen Kartu Parkir (Parking Card)',
         ['Tanggal Serah Terima', 'Jenis Kendaraan', 'No. Kartu', 'Nama Pihak Serah', 'Nama Pihak Penerima', 'Status', 'Catatan'],
         (filtered as ParkingCardRecord[]).map((c) => ({
-          'Tanggal Serah Terima': fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate),
+          'Tanggal Serah Terima': fmtDdMmYyyy(displayTanggalSerahTerima(c)),
           'Jenis Kendaraan': parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName,
           'No. Kartu': c.cardNumber,
-          'Nama Pihak Serah': parseNote(c.notes, 'Pihak Serah'),
-          'Nama Pihak Penerima': parseNote(c.notes, 'Penerima') || c.holderName,
+          'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
+          'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
           Status: c.status,
-          Catatan: kehilanganNotes(c.notes),
+          Catatan: displayKehilangan(c),
         })),
         { generatedBy: userName },
       );
@@ -451,13 +749,13 @@ export function CardsModule({
         'Laporan Manajemen Kartu Akses (Access Card)',
         ['Tanggal Serah Terima', 'Unit', 'No. Kartu', 'Nama Pihak Serah', 'Nama Pihak Penerima', 'Status', 'Catatan'],
         (filtered as AccessCardRecord[]).map((c) => ({
-          'Tanggal Serah Terima': fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate),
+          'Tanggal Serah Terima': fmtDdMmYyyy(displayTanggalSerahTerima(c)),
           Unit: parseNote(c.notes, 'Unit') || c.accessLocation,
           'No. Kartu': c.cardNumber,
-          'Nama Pihak Serah': parseNote(c.notes, 'Pihak Serah'),
-          'Nama Pihak Penerima': parseNote(c.notes, 'Penerima') || c.holderName,
+          'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
+          'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
           Status: c.status,
-          Catatan: kehilanganNotes(c.notes),
+          Catatan: displayKehilangan(c),
         })),
         { generatedBy: userName },
       );
@@ -547,12 +845,12 @@ export function CardsModule({
       {section === 'registrasi' && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { label: 'Aktif', count: rows.filter((r) => r.status === 'Active').length },
+          { label: 'Aktif', count: highlightRows.filter((r) => r.status === 'Active').length },
           {
             label: 'Tidak Aktif',
-            count: rows.filter((r) => r.status !== 'Active' && r.status !== 'Lost').length,
+            count: highlightRows.filter((r) => r.status !== 'Active' && r.status !== 'Lost').length,
           },
-          { label: 'Hilang', count: rows.filter((r) => r.status === 'Lost').length },
+          { label: 'Hilang', count: highlightRows.filter((r) => r.status === 'Lost').length },
         ].map((item) => (
           <div key={item.label} className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-3.5">
             <div className="text-[11px] text-slate-500">{item.label}</div>
@@ -711,36 +1009,29 @@ export function CardsModule({
                   filtered.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       {kind === 'parking' ? (<>
-                      <td className="px-4 py-3">{fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate)}</td>
+                      <td className="px-4 py-3">{fmtDdMmYyyy(displayTanggalSerahTerima(c))}</td>
                       <td className="px-4 py-3">{parseNote(c.notes, 'Jenis Kendaraan') || c.departmentName || '-'}</td>
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
-                      <td className="px-4 py-3">{parseNote(c.notes, 'Pihak Serah') || '-'}</td>
-                      <td className="px-4 py-3">{parseNote(c.notes, 'Penerima') || c.holderName || '-'}</td>
+                      <td className="px-4 py-3">{displayNamaSerah(c)}</td>
+                      <td className="px-4 py-3">{displayNamaTerima(c)}</td>
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
-                      <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
+                      <td className="px-4 py-3">{displayKehilangan(c)}</td>
                       </>) : (<>
-                      <td className="px-4 py-3">{fmtDdMmYyyy(parseNote(c.notes, 'Tanggal Serah Terima') || c.expirationDate)}</td>
+                      <td className="px-4 py-3">{fmtDdMmYyyy(displayTanggalSerahTerima(c))}</td>
                       <td className="px-4 py-3">{parseNote(c.notes, 'Unit') || (c as AccessCardRecord).accessLocation || '-'}</td>
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
-                      <td className="px-4 py-3">{parseNote(c.notes, 'Pihak Serah') || '-'}</td>
-                      <td className="px-4 py-3">{parseNote(c.notes, 'Penerima') || c.holderName || '-'}</td>
+                      <td className="px-4 py-3">{displayNamaSerah(c)}</td>
+                      <td className="px-4 py-3">{displayNamaTerima(c)}</td>
                       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
-                      <td className="px-4 py-3">{kehilanganNotes(c.notes)}</td>
+                      <td className="px-4 py-3">{displayKehilangan(c)}</td>
                       </>)}
                       <td className="px-4 py-3 text-center">
-                        {kind==='parking' && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { setRegistrasiMode('kehilangan'); openCreateModal(); setJenisKendaraan(parseNote(c.notes,'Jenis Kendaraan')||c.departmentName||''); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
-                        {kind !== 'parking' && (<button type="button" onClick={() => setSigView(loadLocalCollection<Record<string, string>>('parkingCardSignatures').find((x) => x.cardNumber === c.cardNumber) || { cardNumber: c.cardNumber })} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>)}
+                        {kind === 'parking' && canEdit && (<button type="button" title="Registrasi Kehilangan" aria-label="Registrasi Kehilangan" onClick={() => { const jenis = cardJenisKendaraan(c); setRegistrasiMode('kehilangan'); openCreateModal(); setKehilanganTargetId(c.id); setJenisKendaraan(jenis); setCardNumber(c.cardNumber); applyKehilanganHistory(c.cardNumber, jenis); }} className="inline-flex items-center px-2 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-black dark:text-white"><Wrench className="w-3.5 h-3.5" /></button>)}
+                        {kind !== 'parking' && (<button type="button" onClick={() => openSigView(c)} className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">Lihat TTD</button>)}
                         {canEdit && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setActionCard(c);
-                              setActionType(c.status === 'Active' ? 'block' : 'activate');
-                              if (kind === 'access') {
-                                setNewAccessLevel((c as AccessCardRecord).accessLevel ?? '');
-                                setNewAccessLoc((c as AccessCardRecord).accessLocation ?? '');
-                              }
-                            }}
+                            onClick={() => openActionModal(c)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
                           >
                             <RefreshCw className="w-3 h-3" />
@@ -788,10 +1079,23 @@ export function CardsModule({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setSigView(null)}>
           <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0B1528] p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-sm font-bold">Tanda Tangan Digital — {sigView.cardNumber}</h2>
-            {sigView.ttdSerah || sigView.ttdTerima ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><div className="text-xs font-semibold mb-1">Pihak Serah: {sigView.namaSerah || '-'}</div>{sigView.ttdSerah && <img src={sigView.ttdSerah} alt="TTD Pihak Serah" className="w-full border rounded-lg bg-white" />}</div>
-                <div><div className="text-xs font-semibold mb-1">Penerima: {sigView.namaTerima || '-'}</div>{sigView.ttdTerima && <img src={sigView.ttdTerima} alt="TTD Penerima" className="w-full border rounded-lg bg-white" />}</div>
+            {sigView.ttdSerah || sigView.ttdTerima || sigView.ttdPetugasGA || sigView.ttdPetugasRegist ? (
+              <div className="space-y-3">
+                {(sigView.ttdSerah || sigView.ttdTerima) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><div className="text-xs font-semibold mb-1">Pihak Serah: {sigView.namaSerah || '-'}</div>{sigView.ttdSerah && <img src={sigView.ttdSerah} alt="TTD Pihak Serah" className="w-full border rounded-lg bg-white" />}</div>
+                    <div><div className="text-xs font-semibold mb-1">Penerima: {sigView.namaTerima || '-'}</div>{sigView.ttdTerima && <img src={sigView.ttdTerima} alt="TTD Penerima" className="w-full border rounded-lg bg-white" />}</div>
+                  </div>
+                )}
+                {(sigView.ttdPetugasGA || sigView.ttdPetugasRegist) && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold">Tindakan Kartu{sigView.tanggalTindakan ? ` — ${fmtDdMmYyyy(sigView.tanggalTindakan)}` : ''}{sigView.catatanTindakan ? `: ${sigView.catatanTindakan}` : ''}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div><div className="text-xs font-semibold mb-1">Petugas GA: {sigView.namaPetugasGA || '-'}</div>{sigView.ttdPetugasGA && <img src={sigView.ttdPetugasGA} alt="TTD Petugas GA" className="w-full border rounded-lg bg-white" />}</div>
+                      <div><div className="text-xs font-semibold mb-1">Petugas Regist: {sigView.namaPetugasRegist || '-'}</div>{sigView.ttdPetugasRegist && <img src={sigView.ttdPetugasRegist} alt="TTD Petugas Regist" className="w-full border rounded-lg bg-white" />}</div>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : <p className="text-xs text-slate-500">Belum ada tanda tangan tersimpan untuk kartu ini.</p>}
             <button type="button" onClick={() => setSigView(null)} className="w-full px-4 py-2 rounded-xl border text-xs font-semibold">Tutup</button>
@@ -810,13 +1114,13 @@ export function CardsModule({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Jenis Kendaraan</label>
-                    <select required value={jenisKendaraan} onChange={(e) => setJenisKendaraan(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+                    <select required value={jenisKendaraan} onChange={(e) => { setJenisKendaraan(e.target.value); if (registrasiMode === 'kehilangan' && cardNumber) applyKehilanganHistory(cardNumber, e.target.value); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
                       <option value="">-- Pilih --</option><option>Motor</option><option>Mobil</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">No. Kartu</label>
-                    <select required value={cardNumber} onChange={(e) => { setCardNumber(e.target.value); if (registrasiMode === 'kehilangan') applyKehilanganHistory(e.target.value); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{Array.from({length: jenisKendaraan === 'Motor' ? 30 : 85}, (_, i) => i + 1).filter((n) => n <= 85).map((n) => <option key={n} value={`RWI ${n}`}>RWI {n}</option>)}</select>
+                    <select required value={cardNumber} onChange={(e) => { setCardNumber(e.target.value); if (registrasiMode === 'kehilangan') applyKehilanganHistory(e.target.value, jenisKendaraan); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{Array.from({length: jenisKendaraan === 'Motor' ? 30 : 85}, (_, i) => i + 1).filter((n) => n <= 85).map((n) => <option key={n} value={`RWI ${n}`}>RWI {n}</option>)}</select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
@@ -828,7 +1132,12 @@ export function CardsModule({
                     {kehilanganList.map((v, i) => (
                       <div key={i}>
                         <label className="block text-xs font-semibold mb-1">Kehilangan {i + 1}</label>
-                        <input type="text" required disabled={i < kehilanganLockedCount} value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                        <div className="flex gap-2">
+                          <input type="text" required disabled={i < kehilanganLockedCount} value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                          {i >= kehilanganLockedCount && kehilanganList.length > kehilanganLockedCount + 1 && (
+                            <button type="button" onClick={() => setKehilanganList(kehilanganList.filter((_, j) => j !== i))} className="px-3 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-300 text-xs font-semibold">Hapus</button>
+                          )}
+                        </div>
                       </div>
                     ))}
                     {kehilanganLockedCount > 0 && (<button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>)}
@@ -852,7 +1161,7 @@ export function CardsModule({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Unit</label>
-                    <select required value={unitName} onChange={(e) => { setUnitName(e.target.value); setCardNumber(''); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih Unit --</option><option value="IPD 5">IPD 5</option><option value="IPD 7">IPD 7</option><option value="IPD 8">IPD 8</option></select>
+                    <select required value={unitName} onChange={(e) => { setUnitName(e.target.value); setCardNumber(''); setKehilanganList(['']); setKehilanganLockedCount(0); setKehilanganTargetId(''); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih Unit --</option><option value="IPD 5">IPD 5</option><option value="IPD 7">IPD 7</option><option value="IPD 8">IPD 8</option></select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">No. Kartu</label>
@@ -864,7 +1173,12 @@ export function CardsModule({
                     {kehilanganList.map((v, i) => (
                       <div key={i}>
                         <label className="block text-xs font-semibold mb-1">Kehilangan {i + 1}</label>
-                        <input type="text" required disabled={i < kehilanganLockedCount} value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                        <div className="flex gap-2">
+                          <input type="text" required disabled={i < kehilanganLockedCount} value={v} onChange={(e) => setKehilanganList(kehilanganList.map((x, j) => j === i ? e.target.value : x))} className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                          {i >= kehilanganLockedCount && kehilanganList.length > kehilanganLockedCount + 1 && (
+                            <button type="button" onClick={() => setKehilanganList(kehilanganList.filter((_, j) => j !== i))} className="px-3 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-300 text-xs font-semibold">Hapus</button>
+                          )}
+                        </div>
                       </div>
                     ))}
                     <button type="button" onClick={() => setKehilanganList([...kehilanganList, ''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length + 1}</button>
@@ -886,7 +1200,7 @@ export function CardsModule({
             )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
+              <button type="button" onClick={closeCreateModal} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Terbitkan & Aktivasi</button>
             </div>
           </form>
@@ -938,6 +1252,7 @@ export function CardsModule({
               </>
             )}
 
+            {(()=>{const t=latestCardSig(actionCard,(sig)=>Boolean(sig.ttdPetugasGA||sig.ttdPetugasRegist)); return t ? (<div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-semibold">Tindakan Terakhir{t.tanggal?` — ${fmtDdMmYyyy(t.tanggal)}`:''}{t.catatan?`: ${t.catatan}`:''}</div><div className="grid grid-cols-2 gap-3"><div><div className="text-[11px] font-semibold mb-1">Petugas GA: {t.namaPetugasGA||'-'}</div>{t.ttdPetugasGA && <img src={t.ttdPetugasGA} alt="TTD Petugas GA" className="w-full border rounded-lg bg-white" />}</div><div><div className="text-[11px] font-semibold mb-1">Petugas Regist: {t.namaPetugasRegist||'-'}</div>{t.ttdPetugasRegist && <img src={t.ttdPetugasRegist} alt="TTD Petugas Regist" className="w-full border rounded-lg bg-white" />}</div></div></div>) : null;})()}
             <div>
               <label className="block text-xs font-semibold mb-1">Catatan</label>
               <input type="text" required value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
@@ -948,7 +1263,7 @@ export function CardsModule({
               <div><label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label><SignaturePad value={actionRegistSig} onChange={setActionRegistSig} nameValue={actionRegistName} onNameChange={setActionRegistName} label="Tanda Tangan" /></div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setActionCard(null)} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
+              <button type="button" onClick={closeActionModal} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>
               <button type="submit" disabled={!actionNotes.trim()||!actionGaName.trim()||!actionGaSig||!actionRegistName.trim()||!actionRegistSig} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">Terapkan</button>
             </div>
           </form>

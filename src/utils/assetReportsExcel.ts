@@ -8,9 +8,14 @@ export interface AssetAuditLiteRecord {
   tanggal: string;
   hasil: 'Sesuai' | 'Tidak Sesuai';
   ditemukanDiRuang?: string;
+  lantai?: string;
+  unit?: string;
+  ruang?: string;
   kondisi?: string;
   keterangan?: string;
   auditor?: string;
+  approverName?: string;
+  approverSignature?: string;
 }
 
 export interface CorporateExcelColumn {
@@ -180,6 +185,8 @@ interface BuildCorporateExcelOptions {
   totalDetailText?: string;
   currencyTotalKey?: string;
   integerTotalKey?: string;
+  // Gambar per baris data (mis. tanda tangan Mengetahui audit), 0-based.
+  rowImages?: Array<{ rowIndex: number; colIndex: number; dataUrl: string }>;
 }
 
 async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions): Promise<void> {
@@ -196,6 +203,7 @@ async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions): Prom
     totalDetailText,
     currencyTotalKey,
     integerTotalKey,
+    rowImages,
   } = opts;
 
   const totalCols = columns.length;
@@ -415,8 +423,30 @@ async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions): Prom
         }
       });
 
-      excelRow.height = estimateRowHeight(rawVals, colWidths, 20);
+      const hasRowImage = (rowImages ?? []).some((img) => img.rowIndex === rIdx);
+      excelRow.height = Math.max(
+        estimateRowHeight(rawVals, colWidths, 20),
+        hasRowImage ? 38 : 0,
+      );
     });
+    // Tempel gambar tanda tangan pada sel baris/kolom yang ditentukan.
+    for (const img of rowImages ?? []) {
+      const dataUrl = (img.dataUrl || '').trim();
+      if (!/^data:image\/(png|jpeg|jpg);base64,/i.test(dataUrl)) continue;
+      try {
+        const imgId = wb.addImage({
+          base64: extractBase64Payload(dataUrl),
+          extension: /data:image\/png/i.test(dataUrl) ? 'png' : 'jpeg',
+        });
+        ws.addImage(imgId, {
+          tl: { col: img.colIndex + 0.08, row: dataStartRowNum + img.rowIndex - 1 + 0.08 },
+          ext: { width: 92, height: 34 },
+          editAs: 'oneCell',
+        });
+      } catch {
+        // Abaikan gambar tanda tangan yang tidak valid.
+      }
+    }
   }
 
   // Automatic TOTAL Row
@@ -928,6 +958,8 @@ export interface AssetAuditExcelRowInput {
   hasil: 'Sesuai' | 'Tidak Sesuai';
   ditemukanDiRuang?: string;
   keterangan?: string;
+  approverName?: string;
+  approverSignature?: string;
 }
 
 export async function exportAssetAuditExcel(params: {
@@ -948,6 +980,8 @@ export async function exportAssetAuditExcel(params: {
     { header: 'Hasil Audit', key: 'hasil', minWidth: 14, maxWidth: 18, align: 'center', isAuditResult: true },
     { header: 'Ditemukan Di Ruang', key: 'ditemukan', minWidth: 18, maxWidth: 26 },
     { header: 'Keterangan / Rekomendasi', key: 'keterangan', minWidth: 26, maxWidth: 42 },
+    { header: 'Mengetahui', key: 'mengetahui', minWidth: 16, maxWidth: 24 },
+    { header: 'Tanda Tangan Mengetahui', key: 'ttdMengetahui', minWidth: 18, maxWidth: 24, align: 'center' },
   ];
 
   const rows = params.rows.map((r) => ({
@@ -960,6 +994,8 @@ export async function exportAssetAuditExcel(params: {
     hasil: r.hasil,
     ditemukan: r.hasil === 'Tidak Sesuai' ? r.ditemukanDiRuang || '-' : '-',
     keterangan: r.keterangan || '-',
+    mengetahui: r.approverName || '-',
+    ttdMengetahui: r.approverSignature ? '' : '-',
   }));
 
   await buildCorporateExcelReport({
@@ -970,6 +1006,13 @@ export async function exportAssetAuditExcel(params: {
     generatedBy: params.generatedBy,
     columns,
     rows,
+    rowImages: params.rows
+      .map((r, rowIndex) => ({
+        rowIndex,
+        colIndex: columns.findIndex((c) => c.key === 'ttdMengetahui'),
+        dataUrl: r.approverSignature || '',
+      }))
+      .filter((img) => img.dataUrl),
     totalLabel: 'TOTAL AUDIT',
     totalDetailText: `${params.rows.length} Record (Sesuai: ${sesuaiCount} | Tidak Sesuai: ${tidakSesuaiCount})`,
   });
