@@ -1211,6 +1211,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
             {/* Baris 3: Kiri Lantai (Basement autolock), Kanan Lokasi (Linen Central autolock) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label className="block text-xs font-semibold mb-1">Jumlah</label><input type="number" required min={1} value={jumlahLinen} onChange={(e)=>setJumlahLinen(e.target.value)} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold">Lantai</label>
@@ -1226,7 +1227,6 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold cursor-not-allowed select-none"
                 />
               </div>
-              <div><label className="block text-xs font-semibold mb-1">Jumlah</label><input type="number" required min={1} value={jumlahLinen} onChange={(e)=>setJumlahLinen(e.target.value)} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold">Lokasi</label>
