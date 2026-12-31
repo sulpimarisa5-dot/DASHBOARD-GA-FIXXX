@@ -140,7 +140,7 @@ export function ErpSidebar({
         },
         {
           id: 'div-security-visitor',
-          label: 'Kartu Akses & Visitor',
+          label: 'Kartu Akses Penunggu Pasien RWI & Visitor',
           icon: <UserCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />,
           matches: ['div-security-visitor'],
         },
