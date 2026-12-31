@@ -470,7 +470,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
   const linenExportColumns = [
     'Kode Linen',
-    'Tanggal Permintaan',
+    'Tanggal Penerimaan Linen',
     'Nama Linen',
     'Spesifikasi',
     'Ukuran',
@@ -485,7 +485,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
   const linenExportRows = filteredLinens.map((x) => ({
     'Kode Linen': x.kodeLinen,
-    'Tanggal Permintaan': fmtDateDisplay(x.tanggalPermintaan),
+    'Tanggal Penerimaan Linen': fmtDateDisplay(x.tanggalPermintaan),
     'Nama Linen': x.namaLinen,
     Spesifikasi: x.spesifikasi,
     Ukuran: x.ukuran,
@@ -1055,7 +1055,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Kode Linen</th>
-                    <th className="px-4 py-3 font-semibold">Tanggal Permintaan</th>
+                    <th className="px-4 py-3 font-semibold">Tanggal Penerimaan Linen</th>
                     <th className="px-4 py-3 font-semibold">Nama Linen</th>
                     <th className="px-4 py-3 font-semibold">Spesifikasi</th>
                     <th className="px-4 py-3 font-semibold">Ukuran</th>
@@ -1167,10 +1167,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
               </button>
             </div>
 
-            {/* Baris 1: Kiri Tanggal Permintaan Linen, Tengah Nama Linen, Kanan Spesifikasi */}
+            {/* Baris 1: Kiri Tanggal Penerimaan Linen, Tengah Nama Linen, Kanan Spesifikasi */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Tanggal Permintaan Linen</label>
+                <label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Linen</label>
                 <MayapadaDatePicker
                   required
                   value={tanggalPermintaan}
@@ -1377,7 +1377,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 p-3">
-              <div><div className="text-slate-500">Tanggal Permintaan</div><div className="font-semibold">{fmtDateDisplay(detailTarget.tanggalPermintaan)}</div></div>
+              <div><div className="text-slate-500">Tanggal Penerimaan Linen</div><div className="font-semibold">{fmtDateDisplay(detailTarget.tanggalPermintaan)}</div></div>
               <div><div className="text-slate-500">Spesifikasi</div><div className="font-semibold">{detailTarget.spesifikasi}</div></div>
               <div><div className="text-slate-500">Ukuran</div><div className="font-semibold">{detailTarget.ukuran}</div></div>
               <div><div className="text-slate-500">Kepemilikan</div><div className="font-semibold">{detailTarget.kepemilikan}</div></div>
