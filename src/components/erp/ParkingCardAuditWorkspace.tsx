@@ -91,6 +91,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits'),
   );
   const [exporting, setExporting] = useState(false);
+  const [exportFrom,setExportFrom]=useState(()=>getTodayIso().slice(0,8)+'01'); const [exportTo,setExportTo]=useState(getTodayIso());
 
   // Mode 1: Fisik Kartu 1-row input
   const [fisikType, setFisikType] = useState<'Mobil' | 'Motor'>('Mobil');
@@ -295,7 +296,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   const handleExportExcel = async () => {
     setExporting(true);
     try {
-      await exportParkingCardAuditExcel({ entries, userName });
+      await exportParkingCardAuditExcel({ entries, userName, from: exportFrom, to: exportTo });
     } finally {
       setExporting(false);
     }
@@ -397,7 +398,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total</div>
             <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">{totalAudit}</div>
             <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-              {hasilAudit?.hasilAudit ? `Hasil: ${hasilAudit.hasilAudit}` : 'Regist + Pasien'}
+              {'Regist + Pasien'}
             </div>
           </div>
         </button>
@@ -437,7 +438,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">Hasil Audit Kartu Parkir</h2>
-            <button type="button" disabled={exporting} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60"><FileSpreadsheet className="w-4 h-4 text-[#00A859]" />{exporting ? 'Menyiapkan...' : 'Export Excel'}</button>
+            <div className="flex items-center gap-1.5"><MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={exportTo} onChange={setExportTo} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" /><button type="button" disabled={exporting} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60"><FileSpreadsheet className="w-4 h-4 text-[#00A859]" />{exporting ? 'Menyiapkan...' : 'Export Excel'}</button></div>
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Regist ({adaDiRegist})</h3>

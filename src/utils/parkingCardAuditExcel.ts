@@ -82,8 +82,11 @@ const NAVY_FILL: ExcelJS.Fill = {
 export async function exportParkingCardAuditExcel(opts: {
   entries: ParkingCardAuditEntry[];
   userName?: string;
+  from?: string;
+  to?: string;
 }): Promise<void> {
-  const { entries, userName } = opts;
+  const { entries: allEntries, userName, from, to } = opts;
+  const entries = allEntries.filter(e=>{const d=(e.tanggalAudit||e.tanggalPeminjaman||'').slice(0,10); return (!from||d>=from)&&(!to||d<=to);});
 
   // Build lookup maps (latest record wins)
   const fisikMap = new Map<string, ParkingCardAuditEntry>();
@@ -204,7 +207,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:M3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: ${TOTAL_PARKING_RWI_CARDS} (Mobil RWI 1-85 & Motor RWI 1-30)${hasilAudit?.hasilAudit ? `   |   Hasil Audit: ${hasilAudit.hasilAudit} (Total ${hasilAudit.totalAudit || '-'} = Regist ${hasilAudit.adaDiRegist || '-'} + Pasien ${hasilAudit.adaDiPasien || '-'})` : ''}`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Total Kartu Terdaftar: |   Hasil Audit: Sesuai "Total" Tidak Sesuai "Total"`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -226,7 +229,7 @@ export async function exportParkingCardAuditExcel(opts: {
     {
       range: 'A5:C5',
       valRange: 'A6:C6',
-      label: 'TOTAL (REGIST + PASIEN)',
+      label: 'TOTAL ADA (REGIST + PASIEN)',
       value: adaDiPosCount + diPasienCount,
       bg: 'FFEFF6FF',
       accent: 'FF0A366C',
@@ -303,21 +306,7 @@ export async function exportParkingCardAuditExcel(opts: {
   ws.getRow(7).height = 10;
 
   // Row 8: Table Header (13 columns A..M)
-  const headers = [
-    'NO',
-    'JENIS KENDARAAN',
-    'NAMA KARTU',
-    'LOKASI / RUANG',
-    'TANGGAL AUDIT',
-    'PETUGAS PEMERIKSA',
-    'STATUS FISIK KARTU (STOK DI POS/GA)',
-    'KONDISI FISIK KARTU',
-    'STATUS KARTU DI PASIEN',
-    'NO. RM PASIEN',
-    'NAMA PASIEN / RUANGAN',
-    'KETERANGAN / TEMUAN',
-    'PARAF VERIFIKASI (HK, REGIS, KASIR, KANIT GA, KANIT REGIS, KANIT KASIR)',
-  ];
+  const headers = ['NO','TANGGAL AUDIT','JENIS KENDARAAN','NOMOR KARTU','STATUS KARTU (ADA DI REGIST)','STATUS KARTU (ADA DI PASIEN)','NO. RM PASIEN','NAMA PASIEN','RUANGAN','KONDISI FISIK KARTU','PETUGAS PEMERIKSA'];
 
   const headerRow = ws.getRow(8);
   headerRow.height = 38;
@@ -337,7 +326,7 @@ export async function exportParkingCardAuditExcel(opts: {
 
   // Rows 9..123: All 115 cards
   let rowIdx = 9;
-  for (const item of allCards) {
+  for (const item of allCards.filter(c=>c.fisik||c.pasien)) {
     const f = item.fisik;
     const p = item.pasien;
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
@@ -372,21 +361,7 @@ export async function exportParkingCardAuditExcel(opts: {
 
     const row = ws.getRow(rowIdx);
     row.height = 18;
-    const values = [
-      item.no,
-      item.vehicleType,
-      item.cardNumber,
-      lokasiRuang,
-      tanggalAudit,
-      petugas,
-      statusFisikLabel,
-      kondisiFisikLabel,
-      statusPasienLabel,
-      p?.noRm || '-',
-      namaRuangLabel,
-      keterangan,
-      '',
-    ];
+    const values = [rowIdx-8,tanggalAudit,item.vehicleType,item.cardNumber,f?.statusFisik==='Ada'&&!p?'Ada':'',p?'Ada di Pasien':'',p?.noRm||'',p?.namaPasien||'',p?.ruang||'',f?.statusFisik||p?.statusFisik||'',petugas];
 
     const isAlt = item.no % 2 === 0;
     values.forEach((v, cIdx) => {
@@ -492,7 +467,7 @@ export async function exportParkingCardAuditExcel(opts: {
   };
 
   // Baris Pertama (MEMBUAT)
-  applySignatoryRow(rowIdx++, 'MEMBUAT,', 'PARAF HK', 'PARAF REGIS', 'PARAF KASIR');
+  applySignatoryRow(rowIdx++, '', 'PARAF HK', 'PARAF REGIS', 'PARAF KASIR');
 
   // Sisakan 3 baris kosong dengan tinggi cukup untuk ruang tanda tangan/paraf
   for (let i = 0; i < 3; i += 1) {
@@ -506,7 +481,7 @@ export async function exportParkingCardAuditExcel(opts: {
   }
 
   // Baris Kedua (MENGETAHUI)
-  applySignatoryRow(rowIdx++, 'MENGETAHUI,', 'PARAF KANIT GA', 'PARAF KANIT REGIS', 'PARAF KANIT KASIR');
+  applySignatoryRow(rowIdx++, '', 'PARAF KANIT GA', 'PARAF KANIT REGIS', 'PARAF KANIT KASIR');
 
   // 3 baris kosong tambahan untuk ruang tanda tangan baris kedua
   for (let i = 0; i < 3; i += 1) {
