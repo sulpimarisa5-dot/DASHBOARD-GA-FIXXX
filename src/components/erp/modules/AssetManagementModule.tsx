@@ -27,6 +27,13 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { formatIdr, hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
+import {
+  exportActiveAssetsExcel,
+  exportAllAssetsExcel,
+  exportAssetTransfersExcel,
+  exportDisposedAssetsExcel,
+  type AssetAuditLiteRecord,
+} from '../../../utils/assetReportsExcel';
 import { exportAssetMaintenancePdf } from '../../../utils/assetMaintenancePdf';
 import { exportAssetDisposalPdf } from '../../../utils/assetDisposalPdf';
 import {
@@ -1356,21 +1363,47 @@ export function AssetManagementModule({
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {renderFloorUnitDropdowns()}
-              {renderExportButtons(
-                tab === 'all'
-                  ? 'Daftar-Seluruh-Aset-GA'
-                  : tab === 'active'
-                    ? 'Daftar-Aset-Aktif-GA'
-                    : 'Daftar-Aset-Non-Aktif-GA',
-                tab === 'all'
-                  ? 'Daftar Seluruh Aset Unit GA (Aktif & Nonaktif)'
-                  : tab === 'active'
-                    ? 'Daftar Aset Aktif Unit GA'
-                    : 'Daftar Aset Non Aktif Unit GA',
-                assetExportColumns,
-                assetExportRows(filtered),
-                true,
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const filterParts = [
+                    floorFilter !== 'ALL' ? `Lantai: ${floorFilter}` : null,
+                    unitFilter !== 'ALL' ? `Unit: ${unitFilter}` : null,
+                    search.trim() ? `Cari: "${search.trim()}"` : null,
+                  ].filter(Boolean);
+                  const periodLabel =
+                    filterParts.length > 0 ? filterParts.join(' · ') : 'Semua Data';
+                  if (tab === 'all') {
+                    const liveAudits = loadLocalCollection<AssetAuditLiteRecord>('assetAudits');
+                    void exportAllAssetsExcel({
+                      assets: filtered,
+                      transfers,
+                      audits: liveAudits,
+                      resolveTransfer: resolveTransferWithParties,
+                      generatedBy: userName,
+                      periodLabel,
+                    });
+                  } else if (tab === 'active') {
+                    void exportActiveAssetsExcel({
+                      assets: filtered,
+                      generatedBy: userName,
+                      periodLabel,
+                    });
+                  } else {
+                    void exportDisposedAssetsExcel({
+                      assets: filtered,
+                      transfers,
+                      resolveTransfer: resolveTransferWithParties,
+                      generatedBy: userName,
+                      periodLabel,
+                    });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#00A859]" />
+                Export Excel
+              </button>
             </div>
           </div>
           <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3">
@@ -1547,13 +1580,30 @@ export function AssetManagementModule({
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {renderFloorUnitDropdowns()}
-              {renderExportButtons(
-                'Riwayat-Mutasi-Aset-GA',
-                'Riwayat Mutasi Aset Unit GA',
-                transferExportColumns,
-                transferExportRows,
-                true,
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const filterParts = [
+                    floorFilter !== 'ALL' ? `Lantai: ${floorFilter}` : null,
+                    unitFilter !== 'ALL' ? `Unit: ${unitFilter}` : null,
+                    search.trim() ? `Cari: "${search.trim()}"` : null,
+                  ].filter(Boolean);
+                  void exportAssetTransfersExcel({
+                    transfers: filteredTransfers,
+                    resolveTransfer: resolveTransferWithParties,
+                    getSenderParty: (t) => t.transferredBy || parseParty(t.notes || '', 'Menyerahkan'),
+                    getReceiverParty: (t) => parseParty(t.notes || '', 'Menerima'),
+                    getNotesText: formatMutasiCatatan,
+                    generatedBy: userName,
+                    periodLabel:
+                      filterParts.length > 0 ? filterParts.join(' · ') : 'Semua Riwayat Mutasi',
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1528] text-xs font-medium cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#00A859]" />
+                Export Excel
+              </button>
             </div>
           </div>
           {renderSearchRow()}

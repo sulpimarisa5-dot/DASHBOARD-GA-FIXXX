@@ -17,7 +17,7 @@ import type {
   AssetTransferRecord,
 } from '../../types/erp';
 import { exportAssetAuditPdf } from '../../utils/assetAuditPdf';
-import { exportRowsToExcel } from '../../utils/exportUtils';
+import { exportAssetAuditExcel } from '../../utils/assetReportsExcel';
 import {
   DATA_MUTATED_EVENT,
   loadLocalCollection,
@@ -690,15 +690,32 @@ export function AssetAuditWorkspace({
               <div className="flex items-center gap-1"><MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={exportTo} onChange={setExportTo} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <button
                 type="button"
-                onClick={() =>
-                  exportRowsToExcel(
-                    'Hasil-Audit-Aset-Non-Medis',
-                    'Laporan Hasil Audit Aset Non Medis - Unit GA',
-                    exportColumns,
-                    exportRows,
-                    { generatedBy: userName, periodLabel: `${exportFrom} s/d ${exportTo}` },
-                  )
-                }
+                onClick={() => {
+                  const dateFiltered = enrichedRows.filter((row) => {
+                    const d = (row.tanggal || '').slice(0, 10);
+                    return (!exportFrom || d >= exportFrom) && (!exportTo || d <= exportTo);
+                  });
+                  const parts = [
+                    `${exportFrom || 'Awal'} s/d ${exportTo || 'Sekarang'}`,
+                    locationFilter !== 'ALL' ? `Lokasi: ${locationFilter}` : null,
+                    searchQuery.trim() ? `Cari: "${searchQuery.trim()}"` : null,
+                  ].filter(Boolean);
+                  void exportAssetAuditExcel({
+                    rows: dateFiltered.map((row) => ({
+                      assetCode: row.assetCode,
+                      namaAset: row.namaAset,
+                      merkTipe: row.merkTipe,
+                      lokasiUnit: row.lokasiUnit,
+                      kondisiLabel: row.kondisiLabel,
+                      tanggal: row.tanggal,
+                      hasil: row.hasil,
+                      ditemukanDiRuang: row.ditemukanDiRuang,
+                      keterangan: row.keterangan,
+                    })),
+                    generatedBy: userName,
+                    periodLabel: parts.join(' · '),
+                  });
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[#00A859]" />
