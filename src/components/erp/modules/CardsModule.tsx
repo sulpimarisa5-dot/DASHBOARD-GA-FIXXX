@@ -1254,8 +1254,8 @@ export function CardsModule({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label className="block text-xs font-semibold mb-1">Nama Petugas GA</label><SignaturePad value={actionGaSig} onChange={setActionGaSig} nameValue={actionGaName} onNameChange={setActionGaName} label="Tanda Tangan" /></div>
-              <div><label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label><SignaturePad value={actionRegistSig} onChange={setActionRegistSig} nameValue={actionRegistName} onNameChange={setActionRegistName} label="Tanda Tangan" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Nama Petugas GA</label><SignaturePad value={actionGaSig} onChange={setActionGaSig} nameValue={actionGaName} onNameChange={setActionGaName} label={kind === 'parking' ? '' : 'Tanda Tangan'} /></div>
+              <div><label className="block text-xs font-semibold mb-1">Nama Petugas Regist</label><SignaturePad value={actionRegistSig} onChange={setActionRegistSig} nameValue={actionRegistName} onNameChange={setActionRegistName} label={kind === 'parking' ? '' : 'Tanda Tangan'} /></div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={closeActionModal} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Batal</button>

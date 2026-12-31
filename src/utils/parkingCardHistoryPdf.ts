@@ -12,6 +12,14 @@ export interface ParkingHistoryRow {
   ttdSerah?: string;
   ttdTerima?: string;
   mode?: string;
+  variant?: 'karyawan';
+  tanggalPermintaan?: string;
+  idKaryawan?: string;
+  namaLengkap?: string;
+  unitBagian?: string;
+  nomorHubungi?: string;
+  platNomor?: string;
+  stnk?: string;
 }
 
 const NAVY = MAYAPADA_NAVY_RGB;
@@ -51,19 +59,29 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
   header(doc, logoDataUrl);
   const leftX = 10, leftW = 136, rightX = 151, rightW = 136, top = 38;
   // Left detail card, exactly 13 rows
-  const detail: Array<[string, string, string?]> = [
+  const isKaryawan = latest.variant === 'karyawan' || Boolean(latest.idKaryawan);
+  const stnkImg = [...sorted].reverse().find((r) => r.stnk)?.stnk || '';
+  const detail: Array<[string, string, string?]> = isKaryawan ? [
+    ['Tanggal Permintaan', latest.tanggalPermintaan || latest.tanggal || '-'],
+    ['ID Karyawan / NIK', latest.idKaryawan || '-'],
+    ['Nama Lengkap', latest.namaLengkap || latest.terima || '-'],
+    ['Unit Bagian', latest.unitBagian || '-'],
+    ['Nomor Yang Bisa Dihubungi', latest.nomorHubungi || '-'],
+    ['Jenis Kendaraan', jenis || latest.jenis || '-'],
+    ['Plat Nomor', latest.platNomor || '-'],
+    ['Nomor Kartu', noKartu || latest.noKartu || '-'],
+    ['Lampiran Foto STNK', stnkImg ? '' : '-', stnkImg],
+  ] : [
     ['Tanggal Serah Terima', latest.tanggal || '-'],
     ['Jenis Kendaraan', jenis || latest.jenis || '-'],
     ['Nomor Kartu', noKartu || latest.noKartu || '-'],
     ['Status Kartu', latest.status || '-'],
     ['Jenis Registrasi', latest.mode || (kehilangan.length ? 'Kehilangan' : 'Penambahan')],
     ['Catatan', latest.catatan || '-'],
-
-
   ];
   let y = top;
   detail.forEach(([label, value, img], i) => {
-    const h = img !== undefined ? 22 : 9.2;
+    const h = label === 'Lampiran Foto STNK' ? 42 : img !== undefined ? 22 : 9.2;
     doc.setDrawColor(...BORDER); doc.setLineWidth(0.25);
     doc.setFillColor(...PALE); doc.rect(leftX, y, 48, h, 'FD');
     doc.setFillColor(255, 255, 255); doc.rect(leftX + 48, y, leftW - 48, h, 'FD');
@@ -71,7 +89,13 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     doc.text(doc.splitTextToSize(label, 44), leftX + 3, y + 5.8);
     doc.setFont('helvetica', 'normal');
     if (img) {
-      try { doc.addImage(img, 'PNG', leftX + 58, y + 2, 62, h - 4, undefined, 'FAST'); } catch { doc.text('-', leftX + 51, y + 5.8); }
+      try {
+        const props = doc.getImageProperties(img);
+        const maxW = leftW - 54, maxH = h - 4;
+        const scale = Math.min(maxW / props.width, maxH / props.height);
+        const w = props.width * scale, ih = props.height * scale;
+        doc.addImage(img, props.fileType || 'PNG', leftX + 48 + (leftW - 48 - w) / 2, y + (h - ih) / 2, w, ih, undefined, 'FAST');
+      } catch { doc.text('-', leftX + 51, y + 5.8); }
     } else {
       doc.text(doc.splitTextToSize(value || '-', leftW - 54).slice(0, 2), leftX + 51, y + 5.8);
     }
@@ -80,8 +104,8 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
   });
 
   // Nama dan tanda tangan di bawah Catatan: kiri pihak serah, kanan pihak penerima
-  const sigH = 34, colW = leftW / 2;
-  [['Nama dan tanda tangan pihak serah', latest.serah, latest.ttdSerah], ['Nama dan tanda tangan pihak penerima', latest.terima, latest.ttdTerima]].forEach(([label, name, img], i) => {
+  const sigH = isKaryawan ? 0 : 34, colW = leftW / 2;
+  [['Nama dan tanda tangan pihak serah', latest.serah, latest.ttdSerah], ['Nama dan tanda tangan pihak penerima', latest.terima, latest.ttdTerima]].forEach(([label, name, img], i) => { if (isKaryawan) return;
     const x = leftX + i * colW;
     doc.setDrawColor(...BORDER); doc.setLineWidth(0.25);
     doc.setFillColor(255,255,255); doc.rect(x, y, colW, sigH, 'FD');
