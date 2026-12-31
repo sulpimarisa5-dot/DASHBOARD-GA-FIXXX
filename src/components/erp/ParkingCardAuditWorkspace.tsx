@@ -445,6 +445,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   // Same date filter (dd/mm/yy) wherever an Export Excel button appears.
   const renderExportControls = () => (
     <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Filter tanggal export (dd/mm/yy)</span>
       <MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
       <span className="text-xs">-</span>
       <MayapadaDatePicker value={exportTo} onChange={setExportTo} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />

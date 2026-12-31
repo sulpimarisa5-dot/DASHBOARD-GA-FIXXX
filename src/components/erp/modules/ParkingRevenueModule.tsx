@@ -68,13 +68,13 @@ export function ParkingRevenueModule({
 
   const canCreate = hasModulePermission(roleCode, permissions, 'parking-revenue', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'parking-revenue', 'edit');
-  const parkingTypeOptions = masterItems.filter((m) => m.categoryType === 'parking_type');
+  const parkingTypeOptions = (masterItems||[]).filter((m) => m.categoryType === 'parking_type');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await erpApi.getParkingRevenue(token);
-      setTransactions(res.transactions);
+      setTransactions(Array.isArray(res?.transactions)?res.transactions:[]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat pendapatan parkir.');
     } finally {
@@ -95,12 +95,12 @@ export function ParkingRevenueModule({
         source === 'parkingMembers' ||
         source === ''
       ) {
-        setMembers(loadLocalCollection('parkingMembers'));
+        setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
       }
     };
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key.includes('mhkn-ga')) {
-        setMembers(loadLocalCollection('parkingMembers'));
+        setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
       }
     };
     window.addEventListener(DATA_MUTATED_EVENT, syncMembers);
@@ -197,7 +197,7 @@ export function ParkingRevenueModule({
     }
   };
 
-  const [members, setMembers] = useState<Array<Record<string,string>>>(() => loadLocalCollection('parkingMembers'));
+  const [members, setMembers] = useState<Array<Record<string,string>>>(() => { const raw=loadLocalCollection<any>('parkingMembers'); return Array.isArray(raw)?raw.filter((m)=>m&&typeof m==='object').map((m)=>Object.fromEntries(Object.entries(m).map(([k,v])=>[k,String(v??'')]))):[]; });
   const [memberChoiceOpen, setMemberChoiceOpen] = useState(false);
   const [memberMode, setMemberMode] = useState<'baru'|'hilang'>('baru');
   const [memberCameraOpen, setMemberCameraOpen] = useState(false);
@@ -257,7 +257,7 @@ export function ParkingRevenueModule({
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div><label className="block text-xs font-semibold mb-1">Tanggal Permintaan</label><MayapadaDatePicker required value={memberForm.tanggal} onChange={(val) => setMemberForm({...memberForm,tanggal:val})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
-            <div><label className="block text-xs font-semibold mb-1">ID Karyawan/NIK</label><input type="text" inputMode="numeric" required value={memberForm.idKaryawan} onChange={(e)=>{ const id=e.target.value.replace(/\D/g,''); setMemberForm({...memberForm,idKaryawan:id}); if(memberMode==='hilang'){ const prev=members.filter((m)=>m.idKaryawan===id && m.kehilangan).flatMap((m)=>{ try{return JSON.parse(m.kehilangan) as string[];}catch{return [];} }); setKehilanganList(prev.length?[...prev,'']:['']); } }} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+            <div><label className="block text-xs font-semibold mb-1">ID Karyawan/NIK</label><input type="text" inputMode="numeric" required value={memberForm.idKaryawan} onChange={(e)=>{ const id=e.target.value.replace(/\D/g,''); setMemberForm({...memberForm,idKaryawan:id}); if(memberMode==='hilang'){ const prev=members.filter((m)=>m.idKaryawan===id && m.kehilangan).flatMap((m)=>{ try{const p=JSON.parse(m.kehilangan);return Array.isArray(p)?p.map(String):[];}catch{return [];} }); setKehilanganList(prev.length?[...prev,'']:['']); } }} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nama Lengkap</label><input required value={memberForm.nama} onChange={(e)=>setMemberForm({...memberForm,nama:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Unit Bagian</label><input required value={memberForm.unitBagian || ''} onChange={(e)=>setMemberForm({...memberForm,unitBagian:e.target.value})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
             <div><label className="block text-xs font-semibold mb-1">Nomor Yang Bisa di Hubungi</label><input type="text" inputMode="numeric" required value={memberForm.nomorHubungi || ''} onChange={(e)=>setMemberForm({...memberForm,nomorHubungi:e.target.value.replace(/\D/g,'')})} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
@@ -299,7 +299,7 @@ export function ParkingRevenueModule({
           </div>
                     {memberMode === 'hilang' && (
             <div className="space-y-2">
-              {kehilanganList.map((v,i)=>{ const prevCount = members.filter((m)=>m.idKaryawan===memberForm.idKaryawan && m.kehilangan).flatMap((m)=>{ try{return JSON.parse(m.kehilangan) as string[];}catch{return [];} }).length; const locked = i < prevCount; return (
+              {kehilanganList.map((v,i)=>{ const prevCount = members.filter((m)=>m.idKaryawan===memberForm.idKaryawan && m.kehilangan).flatMap((m)=>{ try{const p=JSON.parse(m.kehilangan);return Array.isArray(p)?p.map(String):[];}catch{return [];} }).length; const locked = i < prevCount; return (
                 <div key={i}><label className="block text-xs font-semibold mb-1">Kehilangan {i+1}</label><input required disabled={locked} value={v} onChange={(e)=>setKehilanganList(kehilanganList.map((x,j)=>j===i?e.target.value:x))} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:bg-slate-100" /></div>); })}
               <button type="button" onClick={()=>setKehilanganList([...kehilanganList,''])} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold">+ Tambah Kehilangan {kehilanganList.length+1}</button>
             </div>
@@ -317,7 +317,7 @@ export function ParkingRevenueModule({
                 {['Tanggal Permintaan','Jenis Permintaan','ID Karyawan','Nama Karyawan','Jenis Kendaraan (Mobil/Motor)','NOPOL','NOMOR KARTU','DATA RESIGN','STNK','KETERANGAN'].map((h)=><th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>)}
               </tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {members.map((m,i)=>{ let ket='-'; try{ const k=m.kehilangan?JSON.parse(m.kehilangan):[]; if(k.length) ket=k.map((v:string,j:number)=>`Kehilangan ${j+1}: ${v}`).join(', ');}catch{}; const [y,mo,d]=(m.tanggal||'').slice(0,10).split('-'); return (
+                {members.map((m,i)=>{ let ket='-'; try{ const k=m.kehilangan?JSON.parse(m.kehilangan):[]; if(Array.isArray(k)&&k.length) ket=k.map((v:string,j:number)=>`Kehilangan ${j+1}: ${v}`).join(', ');}catch{}; const [y,mo,d]=(m.tanggal||'').slice(0,10).split('-'); return (
                   <tr key={m.id||i}>
                     <td className="px-4 py-3 whitespace-nowrap">{y&&mo&&d?`${d}/${mo}/${y}`:'-'}</td>
                     <td className="px-4 py-3">{m.mode==='hilang'?'Hilang':'Baru'}</td>
