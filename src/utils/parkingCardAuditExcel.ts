@@ -34,7 +34,7 @@ export const MOTOR_RWI_LIST = Array.from({ length: 30 }, (_, i) => `RWI ${i + 1}
 export const TOTAL_PARKING_RWI_CARDS = MOBIL_RWI_LIST.length + MOTOR_RWI_LIST.length; // 115
 
 export function makeCardKey(vehicleType: 'Mobil' | 'Motor', cardNumber: string): string {
-  return `${vehicleType.toUpperCase()}::${cardNumber.trim().toUpperCase()}`;
+  return `${vehicleType.toUpperCase()}::${String(cardNumber || '').trim().replace(/\s+/g, ' ').toUpperCase()}`;
 }
 
 function fmtDdMmYyyy(iso?: string): string {
@@ -49,6 +49,360 @@ function fmtDdMmYyyy(iso?: string): string {
 // TANGGAL AUDIT is always the audit date (legacy fallback: updatedAt), never Tanggal Peminjaman.
 export function parkingAuditDateOf(e: ParkingCardAuditEntry): string {
   return (e.tanggalAudit || e.updatedAt || '').slice(0, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Benefit Pasien sync + current-state resolution (shared by screen & Excel so
+// the KPI, Hasil Audit tables, tiles and export rows can never drift apart).
+//
+// Benefit record shapes (benefitParkirForms):
+//   section 'rwi'    : card currently with the patient. Fields: noRm, nama,
+//                      jenisKartu, jenisKendaraan, nomorKartu (+ nomorKartu2
+//                      legacy second Mobil card), noRuangan/noKamar, tanggal
+//                      (Tanggal Penyerahan), petugas (Regist),
+//                      namaPetugasKasir.
+//   section 'pulang' : same fields, the 'rwi' row is replaced by this row,
+//                      plus tanggalPenerimaanKembali. Its presence for the
+//                      same card + No. RM therefore proves the card came
+//                      back, even when the audit entry was never marked
+//                      returned by hand.
+// ---------------------------------------------------------------------------
+
+export type BenefitParkingRecord = Record<string, any>;
+
+export function benefitParkingCardNumbers(r: BenefitParkingRecord): string[] {
+  const hasParking =
+    !r?.jenisKartu || r.jenisKartu === 'Kartu Parkir' || r.jenisKartu === 'Kartu Parkir dan Kartu Akses';
+  if (!hasParking) return [];
+  const primary = String(r.nomorKartu || r.nomorKartuMotor || r.nomorKartuGanjil || '').trim();
+  const secondary = String(r.nomorKartu2 || (r.nomorKartu ? '' : r.nomorKartuGenap) || '').trim();
+  const cards: string[] = [];
+  if (primary) cards.push(primary);
+  if (secondary && secondary !== primary) cards.push(secondary);
+  return cards;
+}
+
+function benefitMatchesEntryCard(r: BenefitParkingRecord, e: ParkingCardAuditEntry): boolean {
+  return (
+    (r.jenisKendaraan === 'Mobil' || r.jenisKendaraan === 'Motor') &&
+    r.jenisKendaraan === e.vehicleType &&
+    benefitParkingCardNumbers(r).some(
+      (num) => makeCardKey(e.vehicleType, num) === makeCardKey(e.vehicleType, e.cardNumber),
+    )
+  );
+}
+
+function sameRm(a: unknown, b: unknown): boolean {
+  const left = String(a || '').trim().toLowerCase();
+  const right = String(b || '').trim().toLowerCase();
+  return Boolean(left) && left === right;
+}
+
+/**
+ * The Benefit Pulang record that closes this audit loan, if any. A pulang row
+ * for an earlier loan of the same card/patient must not close a newer loan,
+ * so the pulang loan start (tanggal) and return date are both checked
+ * against this entry's Tanggal Peminjaman.
+ */
+export function benefitReturnForEntry(
+  e: ParkingCardAuditEntry,
+  benefitRecords: BenefitParkingRecord[] = [],
+): { record: BenefitParkingRecord; returnDate: string } | null {
+  if (e.kind !== 'pasien') return null;
+  const loanDate = (e.tanggalPeminjaman || '').slice(0, 10);
+  let best: { record: BenefitParkingRecord; returnDate: string } | null = null;
+  for (const r of benefitRecords) {
+    if (r?.section !== 'pulang' || !benefitMatchesEntryCard(r, e)) continue;
+    if (e.noRm && r.noRm && !sameRm(e.noRm, r.noRm)) continue;
+    const benefitStart = String(r.tanggal || '').slice(0, 10);
+    const returnDate = String(
+      r.tanggalPenerimaanKembali || r.tanggalKembali || r.updatedAt || '',
+    ).slice(0, 10);
+    if (loanDate && benefitStart && benefitStart < loanDate) continue;
+    if (loanDate && returnDate && returnDate < loanDate) continue;
+    if (!best || returnDate > best.returnDate) best = { record: r, returnDate };
+  }
+  return best;
+}
+
+/** Benefit record (RWI first, then Pulang) belonging to this audit loan. */
+export function findBenefitRecordForAuditEntry(
+  e: ParkingCardAuditEntry,
+  benefitRecords: BenefitParkingRecord[] = [],
+): BenefitParkingRecord | undefined {
+  if (e.kind !== 'pasien') return undefined;
+  const loanDate = (e.tanggalPeminjaman || '').slice(0, 10);
+  const candidates = benefitRecords.filter(
+    (r) =>
+      (r?.section === 'rwi' || r?.section === 'pulang') &&
+      benefitMatchesEntryCard(r, e) &&
+      (!e.noRm || !r.noRm || sameRm(e.noRm, r.noRm)),
+  );
+  const score = (r: BenefitParkingRecord) =>
+    (sameRm(e.noRm, r.noRm) ? 4 : 0) +
+    (loanDate && String(r.tanggal || '').slice(0, 10) === loanDate ? 2 : 0) +
+    (r.section === 'rwi' ? 1 : 0);
+  return candidates.sort((a, b) => score(b) - score(a))[0];
+}
+
+/**
+ * Petugas names for an audit entry. Old pasien entries saved before the
+ * Nama Petugas Kasir field existed fall back to the Benefit record of the
+ * same loan (RWI or Pulang), so Kasir is not blank in screen/Excel.
+ */
+export function resolveAuditPetugas(
+  e: ParkingCardAuditEntry,
+  benefitRecords: BenefitParkingRecord[] = [],
+): { regist: string; kasir: string } {
+  const benefit =
+    e.kind === 'pasien' &&
+    (!(e.namaPetugasKasir || e.petugasKasir) || !(e.namaPetugasRegist || e.petugas))
+      ? findBenefitRecordForAuditEntry(e, benefitRecords)
+      : undefined;
+  return {
+    regist: String(e.namaPetugasRegist || e.petugas || benefit?.petugas || '').trim(),
+    kasir: String(
+      e.namaPetugasKasir || e.petugasKasir || benefit?.namaPetugasKasir || benefit?.petugasKasir || '',
+    ).trim(),
+  };
+}
+
+/**
+ * Unique registered parking cards (Mobil/Motor), every status counted
+ * (Active/Inactive/Lost/Blocked/Returned), duplicates by Jenis+No. Kartu
+ * counted once. This is the Total Kartu Terdaftar population.
+ */
+export function registeredParkingCardKeys(cards: Array<Record<string, any>> = []): Set<string> {
+  const keys = new Set<string>();
+  for (const c of cards || []) {
+    const jenis = String(
+      (c?.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c?.departmentName || '',
+    ).trim();
+    const num = String(c?.cardNumber || '').trim();
+    if ((jenis === 'Mobil' || jenis === 'Motor') && num) {
+      keys.add(makeCardKey(jenis, num));
+    }
+  }
+  return keys;
+}
+
+export type ParkingCardAuditCategory = 'regist' | 'pasien' | 'rusakHilang';
+
+export interface ParkingCardAuditState {
+  /** Cards currently Ada di Regist (incl. returned loans), by card key. */
+  registMap: Map<string, ParkingCardAuditEntry>;
+  /** Cards currently Ada di Pasien (status Ada only), by card key. */
+  pasienMap: Map<string, ParkingCardAuditEntry>;
+  /** Cards currently Rusak/Hilang (fisik or pasien), by card key. */
+  rusakHilangMap: Map<string, ParkingCardAuditEntry>;
+  /** The single determining (newest, still-valid) entry per card. */
+  determiningMap: Map<string, ParkingCardAuditEntry>;
+  categoryMap: Map<string, ParkingCardAuditCategory>;
+  /** Determining pasien entries still out (Ada + Rusak/Hilang), for the list. */
+  activeLoans: ParkingCardAuditEntry[];
+  /** Pasien entry ids effectively returned (manual or via Benefit Pulang). */
+  effectiveReturnedIds: Set<string>;
+  /** Cards out in Benefit RWI with no matching audit loan yet: never Regist. */
+  benefitLoanKeys: Set<string>;
+}
+
+function auditSortKey(e: ParkingCardAuditEntry): string {
+  return `${parkingAuditDateOf(e)}|${e.updatedAt || ''}|${e.id}`;
+}
+
+/**
+ * Resolve the current state of every card from its audit history.
+ *
+ * One card = exactly one category, decided by its newest determining entry:
+ * - pasien Ada (not returned, no Benefit Pulang)  -> Ada di Pasien
+ * - pasien Rusak/Hilang                           -> Kartu Rusak/Hilang
+ * - fisik Ada                                     -> Ada di Regist; this
+ *   return-to-Regist audit also closes any older loan, whoever held it
+ * - fisik Rusak/Hilang                            -> Kartu Rusak/Hilang
+ * - pasien Ada returned / Benefit Pulang          -> loan closed, card is
+ *   back Ada di Regist; older loans of the same card never resurrect, and
+ *   a newer loan to another patient supersedes it again
+ * - pasien Rusak/Hilang returned                  -> stays Rusak/Hilang
+ *   (the physical condition persists until a newer fisik Ada audit)
+ *
+ * A card currently out in Benefit RWI is never counted Ada di Regist (or
+ * Rusak/Hilang) from an older fisik audit, even before its Ada di Pasien
+ * audit is input. When registeredCardKeys is given, only registered cards
+ * are counted, so Regist + Pasien + Rusak/Hilang can never exceed
+ * Total Kartu Terdaftar.
+ */
+export function resolveParkingCardAuditState(
+  entries: ParkingCardAuditEntry[],
+  opts: {
+    benefitRecords?: BenefitParkingRecord[];
+    registeredCardKeys?: Iterable<string>;
+  } = {},
+): ParkingCardAuditState {
+  const benefitRecords = opts.benefitRecords || [];
+  const registered = opts.registeredCardKeys ? new Set(opts.registeredCardKeys) : null;
+  const state: ParkingCardAuditState = {
+    registMap: new Map(),
+    pasienMap: new Map(),
+    rusakHilangMap: new Map(),
+    determiningMap: new Map(),
+    categoryMap: new Map(),
+    activeLoans: [],
+    effectiveReturnedIds: new Set(),
+    benefitLoanKeys: new Set(),
+  };
+
+  const returnDateById = new Map<string, string>();
+  for (const e of entries) {
+    if (e.kind !== 'pasien') continue;
+    const benefitReturn = benefitReturnForEntry(e, benefitRecords);
+    if (e.returned === 'true' || benefitReturn) {
+      state.effectiveReturnedIds.add(e.id);
+      returnDateById.set(
+        e.id,
+        benefitReturn?.returnDate || (e.tanggalKembali || '').slice(0, 10) || parkingAuditDateOf(e),
+      );
+    }
+  }
+
+  // Active Benefit RWI loans, keyed by card, for the not-at-Regist guard.
+  const benefitRwiByKey = new Map<string, BenefitParkingRecord[]>();
+  for (const r of benefitRecords) {
+    if (r?.section !== 'rwi') continue;
+    if (r.jenisKendaraan !== 'Mobil' && r.jenisKendaraan !== 'Motor') continue;
+    for (const num of benefitParkingCardNumbers(r)) {
+      const key = makeCardKey(r.jenisKendaraan, num);
+      benefitRwiByKey.set(key, [...(benefitRwiByKey.get(key) || []), r]);
+    }
+  }
+
+  const byCard = new Map<string, ParkingCardAuditEntry[]>();
+  for (const e of entries) {
+    if (e.kind !== 'fisik' && e.kind !== 'pasien') continue;
+    const key = makeCardKey(e.vehicleType, e.cardNumber);
+    if (registered && !registered.has(key)) continue;
+    byCard.set(key, [...(byCard.get(key) || []), e]);
+  }
+
+  for (const [key, cardEntries] of byCard) {
+    const sorted = [...cardEntries].sort((a, b) => auditSortKey(b).localeCompare(auditSortKey(a)));
+    let determining = sorted[0];
+    // A loan that started after the newest entry's event (return date for a
+    // returned loan, audit date for a fisik audit) is the current loan even
+    // if its audit row was recorded earlier/backdated; the older returned
+    // loan of another patient stays closed.
+    const eventDate =
+      determining.kind === 'pasien' && state.effectiveReturnedIds.has(determining.id)
+        ? returnDateById.get(determining.id) || parkingAuditDateOf(determining)
+        : parkingAuditDateOf(determining);
+    const laterLoan = sorted
+      .filter(
+        (e) =>
+          e.kind === 'pasien' &&
+          e.id !== determining.id &&
+          !state.effectiveReturnedIds.has(e.id) &&
+          (e.tanggalPeminjaman || '').slice(0, 10) > eventDate,
+      )
+      .sort((a, b) =>
+        `${(b.tanggalPeminjaman || '').slice(0, 10)}|${auditSortKey(b)}`.localeCompare(
+          `${(a.tanggalPeminjaman || '').slice(0, 10)}|${auditSortKey(a)}`,
+        ),
+      )[0];
+    if (laterLoan) determining = laterLoan;
+
+    let category: ParkingCardAuditCategory;
+    if (determining.kind === 'pasien') {
+      if (determining.statusFisik === 'Rusak' || determining.statusFisik === 'Hilang') {
+        category = 'rusakHilang';
+      } else if (state.effectiveReturnedIds.has(determining.id)) {
+        category = 'regist';
+      } else {
+        category = 'pasien';
+      }
+    } else {
+      category = determining.statusFisik === 'Ada' ? 'regist' : 'rusakHilang';
+    }
+
+    // Guard: card is out in Benefit RWI (loan started on/after the fisik or
+    // return event) with no audit loan for that patient yet -> it cannot be
+    // Ada di Regist / Rusak-Hilang from the older audit. It is counted
+    // nowhere until the Ada di Pasien audit is input.
+    if (category !== 'pasien') {
+      const outInBenefit = (benefitRwiByKey.get(key) || []).some((r) => {
+        const start = String(r.tanggal || '').slice(0, 10);
+        const audited = cardEntries.some(
+          (e) =>
+            e.kind === 'pasien' &&
+            !state.effectiveReturnedIds.has(e.id) &&
+            sameRm(e.noRm, r.noRm),
+        );
+        return !audited && (!start || start >= eventDate);
+      });
+      if (outInBenefit) {
+        state.benefitLoanKeys.add(key);
+        continue;
+      }
+    }
+
+    state.determiningMap.set(key, determining);
+    state.categoryMap.set(key, category);
+    if (category === 'regist') {
+      // Returned-loan rows carry the return date as their Regist date.
+      state.registMap.set(
+        key,
+        determining.kind === 'pasien'
+          ? {
+              ...determining,
+              statusFisik: 'Ada',
+              tanggalAudit: returnDateById.get(determining.id) || determining.tanggalAudit,
+            }
+          : determining,
+      );
+    } else if (category === 'pasien') {
+      state.pasienMap.set(key, determining);
+      state.activeLoans.push(determining);
+    } else {
+      state.rusakHilangMap.set(key, determining);
+      if (determining.kind === 'pasien' && !state.effectiveReturnedIds.has(determining.id)) {
+        state.activeLoans.push(determining);
+      }
+    }
+  }
+  // Deterministic screen order: Mobil before Motor, numeric card order.
+  const byCardOrder = (
+    a: [string, ParkingCardAuditEntry],
+    b: [string, ParkingCardAuditEntry],
+  ) =>
+    a[1].vehicleType.localeCompare(b[1].vehicleType) ||
+    a[1].cardNumber.localeCompare(b[1].cardNumber, undefined, { numeric: true });
+  state.registMap = new Map([...state.registMap].sort(byCardOrder));
+  state.pasienMap = new Map([...state.pasienMap].sort(byCardOrder));
+  state.rusakHilangMap = new Map([...state.rusakHilangMap].sort(byCardOrder));
+  state.activeLoans.sort((a, b) => auditSortKey(b).localeCompare(auditSortKey(a)));
+  return state;
+}
+
+/**
+ * One export row per pasien loan: repeated audit entries of the same loan
+ * (same card + No. RM + Tanggal Peminjaman), including historical returned
+ * rows, collapse to the newest entry instead of repeating in the export.
+ */
+export function dedupePasienAuditRows(
+  entries: ParkingCardAuditEntry[],
+): ParkingCardAuditEntry[] {
+  const newestByLoan = new Map<string, ParkingCardAuditEntry>();
+  for (const e of entries) {
+    if (e.kind !== 'pasien') continue;
+    const loanKey = [
+      makeCardKey(e.vehicleType, e.cardNumber),
+      String(e.noRm || '').trim().toLowerCase() ||
+        String(e.namaPasien || '').trim().toLowerCase(),
+      (e.tanggalPeminjaman || '').slice(0, 10),
+    ].join('|');
+    const prev = newestByLoan.get(loanKey);
+    if (!prev || auditSortKey(e) > auditSortKey(prev)) newestByLoan.set(loanKey, e);
+  }
+  const keepIds = new Set([...newestByLoan.values()].map((e) => e.id));
+  return entries.filter((e) => e.kind !== 'pasien' || keepIds.has(e.id));
 }
 
 function fmtNowTimestamp(): string {
@@ -93,8 +447,13 @@ export async function exportParkingCardAuditExcel(opts: {
   from?: string;
   to?: string;
   totalRegistered?: number;
+  /** All-status unique registered card keys; KPI only counts these. */
+  registeredCardKeys?: Iterable<string>;
+  /** Benefit RWI/Pulang records: returned derivation + Kasir fallback. */
+  benefitRecords?: BenefitParkingRecord[];
 }): Promise<void> {
-  const { entries: allEntries, userName, from, to, totalRegistered } = opts;
+  const { entries: allEntries, userName, from, to, totalRegistered, registeredCardKeys, benefitRecords } =
+    opts;
   if (from && to && from > to) {
     throw new Error('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.');
   }
@@ -104,56 +463,25 @@ export async function exportParkingCardAuditExcel(opts: {
     const d = parkingAuditDateOf(e);
     return Boolean(d) && (!from || d >= from) && (!to || d <= to);
   });
-  const byNewest = [...allEntries].sort((a, b) =>
-    `${parkingAuditDateOf(b)}|${b.updatedAt || ''}`.localeCompare(
-      `${parkingAuditDateOf(a)}|${a.updatedAt || ''}`,
-    ),
+  // KPI = keadaan terkini keseluruhan (sama layar), bukan hanya rentang
+  // filter, resolved per card by resolveParkingCardAuditState: a card Ada
+  // di Pasien or Rusak/Hilang is never also Ada di Regist, returned loans
+  // (manual or Benefit Pulang) are closed, and with registeredCardKeys the
+  // KPI only counts registered cards so it can never exceed the total.
+  const auditState = resolveParkingCardAuditState(allEntries, {
+    benefitRecords,
+    registeredCardKeys,
+  });
+  const adaDiPosCount = auditState.registMap.size;
+  const diPasienCount = auditState.pasienMap.size;
+  const rusakHilangCount = auditState.rusakHilangMap.size;
+  const registeredKeyCount = registeredCardKeys ? new Set(registeredCardKeys).size : undefined;
+  // Total Kartu Terdaftar = all registered unique cards (every status).
+  // Without a registry list, never print a total below the KPI sum.
+  const totalRegisteredDisplay = Math.max(
+    registeredKeyCount ?? totalRegistered ?? TOTAL_PARKING_RWI_CARDS,
+    registeredKeyCount === undefined ? adaDiPosCount + diPasienCount + rusakHilangCount : 0,
   );
-
-  // KPI = keadaan terkini keseluruhan (sama layar), bukan hanya rentang filter.
-  // Export rows below keep every audit entry in range (history is not collapsed).
-  const fisikMap = new Map<string, ParkingCardAuditEntry>();
-  const pasienMap = new Map<string, ParkingCardAuditEntry>(); // status Ada only
-  const pasienRusakHilang = new Set<string>();
-  for (const e of byNewest) {
-    const key = makeCardKey(e.vehicleType, e.cardNumber);
-    if (e.kind === 'fisik') {
-      if (!fisikMap.has(key)) fisikMap.set(key, e);
-    } else if (e.kind === 'pasien' && e.returned !== 'true') {
-      if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') {
-        if (!pasienMap.has(key)) pasienRusakHilang.add(key);
-      } else if (!pasienMap.has(key)) {
-        pasienMap.set(key, e);
-        pasienRusakHilang.delete(key);
-      }
-    }
-  }
-  // A newer Ada-di-Pasien entry supersedes an older Rusak/Hilang for that card,
-  // and vice versa: resolve by comparing the newest pasien entry per card.
-  const newestPasien = new Map<string, ParkingCardAuditEntry>();
-  for (const e of byNewest) {
-    if (e.kind !== 'pasien' || e.returned === 'true') continue;
-    const key = makeCardKey(e.vehicleType, e.cardNumber);
-    if (!newestPasien.has(key)) newestPasien.set(key, e);
-  }
-  pasienMap.clear();
-  pasienRusakHilang.clear();
-  for (const [key, e] of newestPasien) {
-    if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') pasienRusakHilang.add(key);
-    else pasienMap.set(key, e);
-  }
-
-  const rusakHilangKeys = new Set<string>(pasienRusakHilang);
-  for (const [key, f] of fisikMap) {
-    if ((f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') && !pasienMap.has(key)) {
-      rusakHilangKeys.add(key);
-    }
-  }
-  const adaDiPosCount = [...fisikMap.entries()].filter(
-    ([key, f]) => f.statusFisik === 'Ada' && !pasienMap.has(key) && !rusakHilangKeys.has(key),
-  ).length;
-  const diPasienCount = pasienMap.size;
-  const rusakHilangCount = rusakHilangKeys.size;
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mayapada Hospital Kuningan - General Affairs Operations';
@@ -221,7 +549,7 @@ export async function exportParkingCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:K3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode: ${fmtDdMmYyyy(from)} - ${fmtDdMmYyyy(to)}   |   Total Kartu Terdaftar: ${totalRegistered ?? TOTAL_PARKING_RWI_CARDS}`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode: ${fmtDdMmYyyy(from)} - ${fmtDdMmYyyy(to)}   |   Total Kartu Terdaftar: ${totalRegisteredDisplay}`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -338,14 +666,17 @@ export async function exportParkingCardAuditExcel(opts: {
     };
   });
 
-  // One row per audit entry in the filtered range (fisik and pasien),
-  // chronological, so older audits in the range are never collapsed away
-  // by a newer audit of the same card.
+  // Rows in the filtered range: newest fisik entry per card plus one row
+  // per pasien loan (repeated entries of the same loan, including returned
+  // historical rows, are not repeated). The Ada status columns are filled
+  // only on the card's current determining row, so a superseded fisik Ada
+  // row never counts Ada di Regist while the card is Ada di Pasien or
+  // Rusak/Hilang, and a closed old loan never counts Ada di Pasien again.
   const newestFisikInRange = new Map<string, ParkingCardAuditEntry>();
-  for (const e of [...entries].sort((a, b) => `${parkingAuditDateOf(b)}|${b.updatedAt || ''}`.localeCompare(`${parkingAuditDateOf(a)}|${a.updatedAt || ''}`))) {
+  for (const e of [...entries].sort((a, b) => auditSortKey(b).localeCompare(auditSortKey(a)))) {
     if (e.kind === 'fisik' && !newestFisikInRange.has(makeCardKey(e.vehicleType, e.cardNumber))) newestFisikInRange.set(makeCardKey(e.vehicleType, e.cardNumber), e);
   }
-  const rowEntries = entries
+  const rowEntries = dedupePasienAuditRows(entries)
     .filter((e) => (e.kind === 'pasien') || (e.kind === 'fisik' && newestFisikInRange.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id))
     .sort((a, b) =>
       `${parkingAuditDateOf(a)}|${a.vehicleType}|${a.cardNumber}|${a.kind}|${a.updatedAt || ''}`.localeCompare(
@@ -354,13 +685,20 @@ export async function exportParkingCardAuditExcel(opts: {
     );
   let rowIdx = 9;
   for (const e of rowEntries) {
-    const f = e.kind === 'fisik' ? e : undefined;
     const p = e.kind === 'pasien' ? e : undefined;
-    const pasienAda = Boolean(p && p.returned !== 'true' && p.statusFisik !== 'Rusak' && p.statusFisik !== 'Hilang' && newestPasien.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id);
+    const cardKey = makeCardKey(e.vehicleType, e.cardNumber);
+    const isDetermining = auditState.determiningMap.get(cardKey)?.id === e.id;
+    const category = auditState.categoryMap.get(cardKey);
+    const registAda = Boolean(isDetermining && category === 'regist');
+    const pasienAda = Boolean(isDetermining && category === 'pasien');
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
     const isOverdue = Boolean(pasienAda && loanDays > 7);
     const tanggalAudit = fmtDdMmYyyy(parkingAuditDateOf(e));
-    const petugas = p && (e.namaPetugasKasir || e.petugasKasir) ? `Regist: ${e.namaPetugasRegist || e.petugas || '-'} | Kasir: ${e.namaPetugasKasir || e.petugasKasir}` : e.petugas || userName || '-';
+    // Old pasien entries without Nama Petugas Kasir fall back to Benefit.
+    const petugasNames = resolveAuditPetugas(e, benefitRecords);
+    const petugas = p
+      ? `Regist: ${petugasNames.regist || '-'} | Kasir: ${petugasNames.kasir || '-'}`
+      : e.petugas || userName || '-';
     const row = ws.getRow(rowIdx);
     row.height = 18;
     const values = [
@@ -368,7 +706,7 @@ export async function exportParkingCardAuditExcel(opts: {
       tanggalAudit,
       e.vehicleType,
       e.cardNumber,
-      f?.statusFisik === 'Ada' ? 'Ada' : '-',
+      registAda ? 'Ada' : '-',
       pasienAda ? 'Ada' : '-',
       p?.noRm || '-',
       p?.namaPasien || '-',

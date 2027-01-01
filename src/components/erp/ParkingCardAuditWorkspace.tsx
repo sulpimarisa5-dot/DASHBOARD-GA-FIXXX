@@ -21,7 +21,9 @@ import {
   makeCardKey,
   MOBIL_RWI_LIST,
   MOTOR_RWI_LIST,
-  TOTAL_PARKING_RWI_CARDS,
+  registeredParkingCardKeys,
+  resolveAuditPetugas,
+  resolveParkingCardAuditState,
   type ParkingCardAuditEntry,
 } from '../../utils/parkingCardAuditExcel';
 import { MAYAPADA_LOGO_URL } from '../../utils/pdfBrandLogo';
@@ -141,9 +143,21 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   const [pasienStatusFisik, setPasienStatusFisik] = useState<'Ada'|'Hilang'|'Rusak'>('Ada');
   const [pasienPetugasRegist, setPasienPetugasRegist] = useState('');
   const [pasienPetugasKasir, setPasienPetugasKasir] = useState('');
+  // All Benefit records (RWI + Pulang): Pulang derives returned loans and
+  // supplies the Nama Petugas Kasir fallback for old audit entries.
+  const [benefitRecords, setBenefitRecords] = useState<any[]>(() =>
+    loadLocalCollection<any>('benefitParkirForms'),
+  );
+  const [parkingCards, setParkingCards] = useState<any[]>(() => loadLocalErpDb().parkingCards || []);
   const benefitRwi = useMemo(
-    () => loadLocalCollection<any>('benefitParkirForms').filter(isBenefitRwiParking),
-    [entries],
+    () => benefitRecords.filter(isBenefitRwiParking),
+    [benefitRecords],
+  );
+  // Total Kartu Terdaftar population: every registered unique card, all
+  // statuses (Active/Inactive/Lost/...), not only Active.
+  const registeredKeys = useMemo(
+    () => registeredParkingCardKeys(parkingCards),
+    [parkingCards],
   );
   const matchedBenefit = pasienNoRm.trim()
     ? benefitRwi.find(
@@ -155,14 +169,13 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     .map((c) => (c.label ? `${c.label}: ${c.cardNumber}` : c.cardNumber))
     .join(' | ');
   const activeRegistered = useMemo(() => {
-    const db = loadLocalErpDb();
     // Exclude every card currently in Benefit RWI (1 kartu Mobil/Motor + data lama).
     const used = new Set(
       benefitRwi.flatMap((r: any) =>
-        benefitParkingCards(r).map((c) => `${r.jenisKendaraan}|${c.cardNumber}`),
+        benefitParkingCards(r).map((c) => makeCardKey(r.jenisKendaraan, c.cardNumber)),
       ),
     );
-    return db.parkingCards
+    return parkingCards
       .filter((c: any) => c.status === 'Active')
       .map((c: any) => {
         const jenis =
@@ -171,29 +184,24 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       })
       .filter(
         (x: any) =>
-          (x.jenis === 'Mobil' || x.jenis === 'Motor') && x.num && !used.has(`${x.jenis}|${x.num}`),
+          (x.jenis === 'Mobil' || x.jenis === 'Motor') && x.num && !used.has(makeCardKey(x.jenis, x.num)),
       );
-  }, [benefitRwi]);
+  }, [benefitRwi, parkingCards]);
   const fisikOptions = activeRegistered.filter((x:any)=>x.jenis===fisikType).map((x:any)=>x.num);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Auto-sync live via Firestore onSnapshot / BroadcastChannel without refresh
+  // Auto-sync live via Firestore onSnapshot / BroadcastChannel without
+  // refresh. Benefit Pulang and Registrasi Kartu changes must also reload,
+  // so a card returned via Benefit Pulang leaves Ada di Pasien at once.
   useEffect(() => {
-    const syncEntries = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (
-        source === 'firestore-remote' ||
-        source === 'broadcast-remote' ||
-        source === 'parkingCardAudits' ||
-        source === ''
-      ) {
-        setEntries(loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits'));
-      }
+    const reload = () => {
+      setEntries(loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits'));
+      setBenefitRecords(loadLocalCollection<any>('benefitParkirForms'));
+      setParkingCards(loadLocalErpDb().parkingCards || []);
     };
+    const syncEntries = () => reload();
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('mhkn-ga')) {
-        setEntries(loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits'));
-      }
+      if (!e.key || e.key.includes('mhkn-ga')) reload();
     };
     window.addEventListener(DATA_MUTATED_EVENT, syncEntries);
     window.addEventListener('storage', onStorage);
@@ -221,63 +229,26 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fisikType, fisikOptions.join('|')]);
 
-  // Build latest fisik map & active pasien list
-  const { fisikMap, pasienMap, pasienStatusMap, activeLoans, fisikKpi, pasienKpi, hasilAudit } =
-    useMemo(() => {
-      const byNewest = [...entries].sort((a, b) =>
-        `${(b.tanggalAudit || b.updatedAt || '').slice(0, 10)}|${b.updatedAt || ''}`.localeCompare(
-          `${(a.tanggalAudit || a.updatedAt || '').slice(0, 10)}|${a.updatedAt || ''}`,
-        ),
-      );
-      const fMap = new Map<string, ParkingCardAuditEntry>();
-      const newestPasien = new Map<string, ParkingCardAuditEntry>();
-      for (const e of byNewest) {
-        const key = makeCardKey(e.vehicleType, e.cardNumber);
-        if (e.kind === 'fisik') {
-          if (!fMap.has(key)) fMap.set(key, e);
-        } else if (e.kind === 'pasien' && e.returned !== 'true') {
-          if (!newestPasien.has(key)) newestPasien.set(key, e);
-        }
-      }
-      // Ada di Pasien = newest pasien entry per card with status Ada only.
-      // Hilang/Rusak in pasien counts as Kartu Rusak/Hilang, never Ada di Pasien.
-      const pMap = new Map<string, ParkingCardAuditEntry>();
-      const rusakHilangKeys = new Set<string>();
-      for (const [key, e] of newestPasien) {
-        if (e.statusFisik === 'Rusak' || e.statusFisik === 'Hilang') rusakHilangKeys.add(key);
-        else pMap.set(key, e);
-      }
-      for (const [key, f] of fMap) {
-        if ((f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') && !pMap.has(key)) {
-          rusakHilangKeys.add(key);
-        }
-      }
-      let adaCount = 0;
-      for (const [key, f] of fMap) {
-        if (f.statusFisik === 'Ada' && !pMap.has(key) && !rusakHilangKeys.has(key)) adaCount += 1;
-      }
-      // Deduped list: one row per card (newest), so duplicates never double-count.
-      const loans = [...newestPasien.values()];
-      let aktifCount = 0;
-      let overdueCount = 0;
-      for (const l of pMap.values()) {
-        if (calcLoanDays(l.tanggalPeminjaman) > OVERDUE_DAYS_THRESHOLD) overdueCount += 1;
-        else aktifCount += 1;
-      }
-      return {
-        fisikMap: fMap,
-        pasienMap: pMap,
-        pasienStatusMap: newestPasien,
-        activeLoans: loans,
-        fisikKpi: {
-          total: TOTAL_PARKING_RWI_CARDS,
-          ada: adaCount,
-          rusakHilang: rusakHilangKeys.size,
-        },
-        pasienKpi: { aktif: aktifCount, overdue: overdueCount, total: pMap.size },
-        hasilAudit: byNewest.find((e) => e.kind === 'hasil') || null,
-      };
-    }, [entries]);
+  // Current state per card, shared with the Excel export: one card is
+  // exactly one of Ada di Regist / Ada di Pasien / Rusak-Hilang, returned
+  // loans (manual or Benefit Pulang) are closed and never resurrect, a
+  // card out in Benefit RWI is never Ada di Regist, and only registered
+  // cards count so KPI never exceeds Total Kartu Terdaftar.
+  const auditState = useMemo(
+    () =>
+      resolveParkingCardAuditState(entries, {
+        benefitRecords,
+        registeredCardKeys: registeredKeys,
+      }),
+    [entries, benefitRecords, registeredKeys],
+  );
+  const { registMap, pasienMap, rusakHilangMap, categoryMap, benefitLoanKeys, activeLoans } =
+    auditState;
+  const fisikKpi = {
+    total: registeredKeys.size,
+    ada: registMap.size,
+    rusakHilang: rusakHilangMap.size,
+  };
 
   const showNotice = (msg: string) => {
     setFeedback(msg);
@@ -363,7 +334,28 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       statusFisik: pasienStatusFisik,
       updatedAt: new Date().toISOString(),
     }));
-    const next = [...records, ...base];
+    // A new loan of a card closes any older still-open loan of the same
+    // card held by another patient, so the old loan can never resurrect
+    // when this loan is later returned.
+    const newLoanDate = matchedBenefit.tanggal || pasienTanggal;
+    const savedKeys = new Set(records.map((r) => makeCardKey(r.vehicleType, r.cardNumber)));
+    const closedBase = base.map((x) =>
+      x.kind === 'pasien' &&
+      x.returned !== 'true' &&
+      savedKeys.has(makeCardKey(x.vehicleType, x.cardNumber)) &&
+      String(x.noRm || '').trim().toLowerCase() !==
+        String(matchedBenefit.noRm || '').trim().toLowerCase() &&
+      (!(x.tanggalPeminjaman || '').slice(0, 10) ||
+        (x.tanggalPeminjaman || '').slice(0, 10) <= newLoanDate)
+        ? {
+            ...x,
+            returned: 'true',
+            tanggalKembali: x.tanggalKembali || newLoanDate,
+            updatedAt: new Date().toISOString(),
+          }
+        : x,
+    );
+    const next = [...records, ...closedBase];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
     // Clear the whole form after Simpan.
@@ -381,8 +373,16 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   };
 
   const handleReturnLoan = (id: string) => {
+    // Returning a card closes every still-open loan of that card (duplicate
+    // entries and older loans of another patient alike), so no old loan
+    // resurrects as Ada di Pasien afterwards. Benefit Pulang records close
+    // loans the same way via resolveParkingCardAuditState.
+    const target = entries.find((x) => x.id === id);
+    const targetKey = target ? makeCardKey(target.vehicleType, target.cardNumber) : '';
     const next = entries.map((x) =>
-      x.id === id
+      x.kind === 'pasien' &&
+      x.returned !== 'true' &&
+      makeCardKey(x.vehicleType, x.cardNumber) === targetKey
         ? {
             ...x,
             returned: 'true',
@@ -435,8 +435,21 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     }
     setExporting(true);
     try {
-      const registeredKeys = new Set(loadLocalErpDb().parkingCards.filter((c: any) => c.status === 'Active').map((c: any) => `${(c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName}|${c.cardNumber}`));
-      await exportParkingCardAuditExcel({ entries, userName, from: exportFrom, to: exportTo, totalRegistered: registeredKeys.size });
+      // Fresh registry + Benefit at export time. Total Kartu Terdaftar =
+      // all registered unique cards (every status, not only Active), and
+      // the KPI is restricted to those cards so it never exceeds the total.
+      const freshRegisteredKeys = registeredParkingCardKeys(loadLocalErpDb().parkingCards || []);
+      const freshBenefitRecords = loadLocalCollection<any>('benefitParkirForms');
+      const freshEntries = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+      await exportParkingCardAuditExcel({
+        entries: freshEntries.length > 0 ? freshEntries : entries,
+        userName,
+        from: exportFrom,
+        to: exportTo,
+        totalRegistered: freshRegisteredKeys.size,
+        registeredCardKeys: freshRegisteredKeys,
+        benefitRecords: freshBenefitRecords,
+      });
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Export Excel gagal.');
     } finally {
@@ -466,42 +479,34 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
 
   const renderCardTile = (vehicleType: 'Mobil' | 'Motor', num: string) => {
     const key = makeCardKey(vehicleType, num);
-    const fisik = fisikMap.get(key);
-    const loaned = pasienMap.has(key);
-    const pasienEntry = pasienStatusMap.get(key);
-    const pasienRusakHilang =
-      pasienEntry?.statusFisik === 'Rusak' || pasienEntry?.statusFisik === 'Hilang'
-        ? pasienEntry.statusFisik
-        : null;
+    // Tile shows the card's one current category: a card Ada di Pasien or
+    // Rusak/Hilang is never shown Ada di Regist from an older fisik audit.
+    const category = categoryMap.get(key);
+    const determining = auditState.determiningMap.get(key);
+    const rusakHilangStatus =
+      category === 'rusakHilang' ? determining?.statusFisik : null;
     const isSelected = fisikType === vehicleType && fisikCard === num;
 
     let styleCls =
       'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
-    let subLabel = loaned ? 'Pasien' : '-';
+    let subLabel = '-';
 
-    if (pasienRusakHilang === 'Rusak') {
+    if (rusakHilangStatus === 'Rusak') {
       styleCls =
         'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200';
       subLabel = 'Rusak';
-    } else if (pasienRusakHilang === 'Hilang') {
+    } else if (rusakHilangStatus === 'Hilang') {
       styleCls =
         'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200';
       subLabel = 'Hilang';
-    } else if (fisik?.statusFisik === 'Ada') {
+    } else if (category === 'regist') {
       styleCls =
         'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
-      subLabel = loaned ? 'Pasien' : 'Ada';
-    } else if (fisik?.statusFisik === 'Rusak') {
-      styleCls =
-        'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200';
-      subLabel = 'Rusak';
-    } else if (fisik?.statusFisik === 'Hilang') {
-      styleCls =
-        'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200';
-      subLabel = 'Hilang';
-    } else if (loaned) {
+      subLabel = 'Ada';
+    } else if (category === 'pasien' || benefitLoanKeys.has(key)) {
       styleCls =
         'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-800 dark:text-sky-200';
+      subLabel = 'Pasien';
     }
 
     return (
@@ -511,7 +516,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
         onClick={() => {
           setFisikType(vehicleType);
           setFisikCard(num);
-          setFisikStatus(fisik?.statusFisik || 'Ada');
+          setFisikStatus(
+            determining?.kind === 'fisik' ? determining.statusFisik || 'Ada' : 'Ada',
+          );
         }}
         className={`rounded-lg border px-1.5 py-1.5 text-center transition-all cursor-pointer hover:brightness-95 ${styleCls} ${
           isSelected ? 'ring-2 ring-[#0A366C] dark:ring-sky-400 scale-[1.03]' : ''
@@ -615,11 +622,11 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Regist ({adaDiRegist})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienStatusMap.has(makeCardKey(e.vehicleType,e.cardNumber))).length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...fisikMap.values()].filter(e=>e.statusFisik==='Ada' && !pasienStatusMap.has(makeCardKey(e.vehicleType,e.cardNumber))).map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...registMap.values()].length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...registMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Pasien ({adaDiPasien})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...pasienMap.values()].length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : [...pasienMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalPeminjaman)}</td><td className="px-3 py-2.5">{e.statusFisik||'Ada'}</td><td className="px-3 py-2.5">{e.namaPetugasKasir||e.petugasKasir ? `Regist: ${e.namaPetugasRegist||e.petugas||'-'} | Kasir: ${e.namaPetugasKasir||e.petugasKasir}` : e.petugas||'-'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...pasienMap.values()].length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : [...pasienMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalPeminjaman)}</td><td className="px-3 py-2.5">{e.statusFisik||'Ada'}</td><td className="px-3 py-2.5">{(()=>{const n=resolveAuditPetugas(e,benefitRecords);return `Regist: ${n.regist||'-'} | Kasir: ${n.kasir||'-'}`;})()}</td></tr>)}</tbody></table></div>
           </div>
           <div className="text-xs font-bold text-rose-600 dark:text-rose-400">
             Kartu Rusak / Hilang: {fisikKpi.rusakHilang}

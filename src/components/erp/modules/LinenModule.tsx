@@ -12,7 +12,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { MAYAPADA_LOGO_URL } from '../../../utils/pdfBrandLogo';
 import {
@@ -41,6 +41,7 @@ export interface LinenItemRecord {
   receiverName: string;
   receiverSignature: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface LinenMutationRecord {
@@ -61,10 +62,12 @@ export interface LinenMutationRecord {
   receiverName: string;
   receiverSignature: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface LinenAuditRecord {
   id: string;
+  linenId?: string;
   kodeLinen: string;
   namaLinen: string;
   spesifikasi: string;
@@ -79,6 +82,7 @@ export interface LinenAuditRecord {
   ownerName: string;
   ownerSignature: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 interface LinenModuleProps {
@@ -143,6 +147,70 @@ function saveJsonArray<T>(key: string, items: T[]): void {
   syncKvValueToCloud(key, items, 'linen-module');
 }
 
+// Sinkronisasi merge per record (bukan timpa seluruh array): union berdasarkan
+// id, versi dengan updatedAt/createdAt terbaru menang. Tidak ada fitur hapus
+// linen/mutasi/audit, jadi union aman tanpa tombstone. Ini mencegah data yang
+// baru dibuat di perangkat ini hilang saat snapshot KV dari perangkat lain
+// menimpa localStorage secara utuh.
+type MergeableRecord = { id: string; createdAt?: string; updatedAt?: string };
+
+function recordUpdatedMs(r: MergeableRecord): number {
+  return Date.parse(r.updatedAt || r.createdAt || '') || 0;
+}
+
+function mergeRecordsById<T extends MergeableRecord>(local: T[], incoming: T[]): T[] {
+  const byId = new Map<string, T>();
+  const withoutId: T[] = [];
+  for (const r of [...incoming, ...local]) {
+    if (!r || typeof r !== 'object') continue;
+    if (!r.id) {
+      withoutId.push(r);
+      continue;
+    }
+    const prev = byId.get(r.id);
+    if (!prev || recordUpdatedMs(r) >= recordUpdatedMs(prev)) byId.set(r.id, r);
+  }
+  return [...Array.from(byId.values()), ...withoutId].sort(
+    (a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+      recordUpdatedMs(b) - recordUpdatedMs(a),
+  );
+}
+
+// Simpan dengan merge terhadap isi localStorage terkini (tab/perangkat lain
+// bisa saja baru menambah record), lalu sinkronkan hasil merge ke cloud.
+function persistMerged<T extends MergeableRecord>(key: string, next: T[]): T[] {
+  const merged = mergeRecordsById(next, loadJsonArray<T>(key));
+  saveJsonArray(key, merged);
+  return merged;
+}
+
+// Kode internal unik: nomor urut setelah kode terbesar yang ada + sufiks
+// unik antar-perangkat, supaya dua perangkat yang membuat linen bersamaan
+// tidak menghasilkan kode yang sama saat data di-merge. Kode tidak ditampilkan.
+function nextUniqueKodeLinen(existing: LinenItemRecord[]): string {
+  const used = new Set(existing.map((l) => (l.kodeLinen || '').trim().toUpperCase()));
+  let max = 0;
+  for (const l of existing) {
+    const m = /^LIN-(\d+)/i.exec((l.kodeLinen || '').trim());
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  let n = max + 1;
+  while (used.has(`LIN-${String(n).padStart(3, '0')}`)) n += 1;
+  const suffix = `${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
+  return `LIN-${String(n).padStart(3, '0')}-${suffix}`;
+}
+
+function linenPcs(item: LinenItemRecord): number {
+  const n = Number(item.jumlah);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+// Label pembeda record terdaftar untuk selektor nama sama (tanpa Kode Linen).
+function linenSelectorLabel(item: LinenItemRecord): string {
+  return `${item.namaLinen} — Ukuran ${item.ukuran} — ${item.spesifikasi} — ${item.kepemilikan} — Kondisi ${item.kondisi} — Jumlah ${item.jumlah ?? '-'} pcs`;
+}
+
 export function LinenModule({ userName }: LinenModuleProps) {
   const [linens, setLinens] = useState<LinenItemRecord[]>(() =>
     loadJsonArray<LinenItemRecord>(LINEN_STORAGE_KEY),
@@ -179,9 +247,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [receiverSignature, setReceiverSignature] = useState('');
 
   // Form + Mutasi Linen
-  const [mutKodeLinen, setMutKodeLinen] = useState('');
+  const [mutLinenId, setMutLinenId] = useState('');
   const [mutJenis, setMutJenis] = useState('Linen Hutang');
-  const [mutNama, setMutNama] = useState(''); const [mutUkuran, setMutUkuran] = useState(''); const [mutSpesifikasi, setMutSpesifikasi] = useState(''); const [mutKepemilikan, setMutKepemilikan] = useState(''); const [mutKondisi, setMutKondisi] = useState('');
+  const [mutNama, setMutNama] = useState(''); const [mutUkuran, setMutUkuran] = useState('');
   const [mutSenderNik,setMutSenderNik]=useState(''); const [mutSenderJabatan,setMutSenderJabatan]=useState('');
   const [mutReceiverNik,setMutReceiverNik]=useState(''); const [mutReceiverJabatan,setMutReceiverJabatan]=useState(''); const [mutReceiverLantai,setMutReceiverLantai]=useState('Basement'); const [mutReceiverUnit,setMutReceiverUnit]=useState('Central');
   const [mutTanggal, setMutTanggal] = useState(() => getTodayIso());
@@ -196,9 +264,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
   // Audit Linen form
   const [auditNama, setAuditNama] = useState('');
+  const [auditLinenId, setAuditLinenId] = useState('');
   const [auditTanggal, setAuditTanggal] = useState(() => getTodayIso());
   const [auditHasil, setAuditHasil] = useState<'Sesuai' | 'Tidak Sesuai'>('Sesuai');
-  const [auditKondisi, setAuditKondisi] = useState<'Baik' | 'Rusak'>('Baik');
   const [auditKeterangan, setAuditKeterangan] = useState('');
   const [auditInspectorName, setAuditInspectorName] = useState('');
   const [auditInspectorSig, setAuditInspectorSig] = useState('');
@@ -210,28 +278,50 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditNotice, setAuditNotice] = useState<string | null>(null);
 
+  const linensRef = useRef(linens);
+  const mutationsRef = useRef(mutations);
+  const auditsRef = useRef(audits);
+  useEffect(() => { linensRef.current = linens; }, [linens]);
+  useEffect(() => { mutationsRef.current = mutations; }, [mutations]);
+  useEffect(() => { auditsRef.current = audits; }, [audits]);
+
   useEffect(() => {
+    // Merge isi storage (yang mungkin baru ditimpa snapshot perangkat lain)
+    // dengan state lokal per id; bila hasil merge berbeda dari storage,
+    // tulis balik + sinkronkan agar record lokal tidak hilang.
+    const applyMerged = <T extends MergeableRecord>(
+      key: string,
+      current: T[],
+      set: (items: T[]) => void,
+    ) => {
+      const stored = loadJsonArray<T>(key);
+      const merged = mergeRecordsById(current, stored);
+      set(merged);
+      if (JSON.stringify(merged) !== JSON.stringify(stored)) {
+        saveJsonArray(key, merged);
+      }
+    };
     const syncAll = () => {
-      setLinens(loadJsonArray(LINEN_STORAGE_KEY));
-      setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
-      setAudits(loadJsonArray(LINEN_AUDITS_KEY));
+      applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
+      applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
+      applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === LINEN_STORAGE_KEY) setLinens(loadJsonArray(LINEN_STORAGE_KEY));
-      if (e.key === LINEN_MUTATIONS_KEY) setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
-      if (e.key === LINEN_AUDITS_KEY) setAudits(loadJsonArray(LINEN_AUDITS_KEY));
+      if (e.key === LINEN_STORAGE_KEY) applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
+      if (e.key === LINEN_MUTATIONS_KEY) applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
+      if (e.key === LINEN_AUDITS_KEY) applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
     };
     const onKvUpdated = (e: Event) => {
       const detail = (e as CustomEvent<{ keys?: string[] }>).detail;
       const keys = detail?.keys ?? [];
       if (keys.length === 0 || keys.includes(LINEN_STORAGE_KEY)) {
-        setLinens(loadJsonArray(LINEN_STORAGE_KEY));
+        applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
       }
       if (keys.length === 0 || keys.includes(LINEN_MUTATIONS_KEY)) {
-        setMutations(loadJsonArray(LINEN_MUTATIONS_KEY));
+        applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
       }
       if (keys.length === 0 || keys.includes(LINEN_AUDITS_KEY)) {
-        setAudits(loadJsonArray(LINEN_AUDITS_KEY));
+        applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
       }
     };
     window.addEventListener('storage', onStorage);
@@ -244,29 +334,58 @@ export function LinenModule({ userName }: LinenModuleProps) {
     };
   }, []);
 
-  const linenByCode = useMemo(() => {
-    const map = new Map<string, LinenItemRecord>();
-    for (const item of linens) {
-      map.set(item.kodeLinen.trim().toUpperCase(), item);
-    }
-    return map;
-  }, [linens]);
+  // Kandidat mutasi: Nama + Ukuran harus sama persis dengan record terdaftar.
+  // Nama saja tidak pernah menempel ke record duplikat pertama.
+  const mutCandidates = useMemo(() => {
+    const nama = mutNama.trim().toLowerCase();
+    const ukuran = mutUkuran.trim().toLowerCase();
+    if (!nama || !ukuran) return [];
+    return linens.filter(
+      (l) => l.namaLinen.trim().toLowerCase() === nama && l.ukuran.trim().toLowerCase() === ukuran,
+    );
+  }, [mutNama, mutUkuran, linens]);
 
   const matchedMutLinen = useMemo(
-    () => (mutKodeLinen.trim() ? linenByCode.get(mutKodeLinen.trim().toUpperCase()) : undefined),
-    [mutKodeLinen, linenByCode],
+    () =>
+      mutCandidates.find((l) => l.id === mutLinenId) ??
+      (mutCandidates.length === 1 ? mutCandidates[0] : undefined),
+    [mutCandidates, mutLinenId],
   );
 
+  const mutNamaOptions = useMemo(
+    () => Array.from(new Set(linens.map((l) => l.namaLinen.trim()).filter(Boolean))),
+    [linens],
+  );
+  const mutUkuranOptions = useMemo(() => {
+    const nama = mutNama.trim().toLowerCase();
+    const byNama = nama
+      ? linens.filter((l) => l.namaLinen.trim().toLowerCase() === nama)
+      : linens;
+    const source = byNama.length > 0 ? byNama : linens;
+    return Array.from(new Set(source.map((l) => l.ukuran.trim()).filter(Boolean)));
+  }, [mutNama, linens]);
+
+  // Kandidat audit: semua record dengan nama sama; bila lebih dari satu,
+  // pengguna memilih record spesifik lewat selektor pembeda.
+  const auditCandidates = useMemo(() => {
+    const nama = auditNama.trim().toLowerCase();
+    if (!nama) return [];
+    return linens.filter((l) => l.namaLinen.trim().toLowerCase() === nama);
+  }, [auditNama, linens]);
+
   const matchedAuditLinen = useMemo(
-    () => (auditNama.trim() ? linens.find((l) => l.namaLinen.trim().toLowerCase() === auditNama.trim().toLowerCase()) : undefined),
-    [auditNama, linens],
+    () =>
+      auditCandidates.find((l) => l.id === auditLinenId) ??
+      (auditCandidates.length === 1 ? auditCandidates[0] : undefined),
+    [auditCandidates, auditLinenId],
   );
   const auditNamaOptions = useMemo(() => Array.from(new Set(linens.map((l) => l.namaLinen.trim()).filter(Boolean))), [linens]);
 
-  // Highlight counts (ONLY 3 cards)
-  const totalSeluruhLinen = linens.length;
-  const baikCount = linens.filter((x) => x.kondisi === 'Baik').length;
-  const rusakCount = linens.filter((x) => x.kondisi === 'Rusak').length;
+  // Highlight counts (ONLY 3 cards). Total Linen = total pcs (jumlah Jumlah),
+  // bukan jumlah record; rincian Baik/Rusak juga dalam pcs.
+  const totalSeluruhLinen = linens.reduce((sum, x) => sum + linenPcs(x), 0);
+  const baikCount = linens.filter((x) => x.kondisi === 'Baik').reduce((sum, x) => sum + linenPcs(x), 0);
+  const rusakCount = linens.filter((x) => x.kondisi === 'Rusak').reduce((sum, x) => sum + linenPcs(x), 0);
   const hutangLinens = linens.filter((x) => x.status === 'Hutang');
   const returLinens = linens.filter((x) => x.status === 'Retur');
 
@@ -285,10 +404,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setCreateOpen(true);
   };
 
-  const openMutasiModal = (prefillCode = '') => {
+  const openMutasiModal = (prefill?: LinenItemRecord) => {
     setError(null);
-    setMutKodeLinen(prefillCode);
-    setMutJenis('Linen Hutang'); setMutNama(''); setMutUkuran(''); setMutSpesifikasi(''); setMutKepemilikan(''); setMutKondisi(''); setMutSenderNik(''); setMutSenderJabatan(''); setMutReceiverNik(''); setMutReceiverJabatan(''); setMutReceiverLantai('Basement'); setMutReceiverUnit('Central');
+    setMutLinenId(prefill?.id ?? '');
+    setMutJenis('Linen Hutang'); setMutNama(prefill?.namaLinen ?? ''); setMutUkuran(prefill?.ukuran ?? ''); setMutSenderNik(''); setMutSenderJabatan(''); setMutReceiverNik(''); setMutReceiverJabatan(''); setMutReceiverLantai('Basement'); setMutReceiverUnit('Central');
     setMutTanggal(getTodayIso());
     setMutJumlah('1');
     setMutUnitTujuan('');
@@ -303,16 +422,16 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const handleSaveLinen = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!tanggalPermintaan || !namaLinen.trim() || !spesifikasi.trim() || !ukuran.trim() || !kepemilikan || !kondisi || !(Number(jumlahLinen)>0)) {
-      setError('Semua kolom Registrasi Linen wajib terisi, termasuk Jumlah.');
+    const jumlahPcs = Number(jumlahLinen);
+    if (!tanggalPermintaan || !namaLinen.trim() || !spesifikasi.trim() || !ukuran.trim() || !kepemilikan || !kondisi || !Number.isInteger(jumlahPcs) || jumlahPcs <= 0) {
+      setError('Semua kolom Registrasi Linen wajib terisi, termasuk Jumlah (bilangan bulat lebih dari 0).');
       return;
     }
     if (!senderName.trim() || !senderSignature || !receiverName.trim() || !receiverSignature) {
       setError('Nama dan Tanda Tangan yang menyerahkan serta yang menerima wajib dilengkapi.');
       return;
     }
-    const nextNum = linens.length + 1;
-    const kodeLinen = `LIN-${String(nextNum).padStart(3, '0')}`;
+    const kodeLinen = nextUniqueKodeLinen(linens);
     const newRecord: LinenItemRecord = {
       id: `linen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kodeLinen,
@@ -323,7 +442,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       kepemilikan,
       kondisi,
       lantai: 'Basement',
-      jumlah: Number(jumlahLinen),
+      jumlah: jumlahPcs,
       lokasi: 'Linen Central',
       status: 'Tersedia',
       senderName: senderName.trim(),
@@ -331,10 +450,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
       receiverName: receiverName.trim(),
       receiverSignature,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
-    const next = [newRecord, ...linens];
-    setLinens(next);
-    saveJsonArray(LINEN_STORAGE_KEY, next);
+    setLinens(persistMerged(LINEN_STORAGE_KEY, [newRecord, ...linens]));
     setCreateOpen(false);
     setJumlahLinen(''); setNamaLinen(''); setSpesifikasi(''); setUkuran(''); setSenderName(''); setSenderSignature(''); setReceiverName(''); setReceiverSignature('');
     setTab('all');
@@ -343,8 +461,23 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const handleSaveMutasi = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const target = matchedMutLinen || linens.find((l)=>l.namaLinen.trim().toLowerCase()===mutNama.trim().toLowerCase());
-    const qty = Math.max(1, Number(mutJumlah) || 1);
+    // Wajib record terdaftar yang spesifik (Nama + Ukuran, dan selektor bila
+    // duplikat). Nama tidak terdaftar tidak bisa tersimpan sebagai orphan,
+    // dan nama tanpa ukuran yang cocok tidak menempel ke duplikat mana pun.
+    const target = matchedMutLinen;
+    if (!target) {
+      setError(
+        mutCandidates.length > 1
+          ? 'Ada lebih dari satu linen terdaftar dengan Nama dan Ukuran yang sama. Pilih salah satu linen terdaftar pada kolom Pilihan Linen Terdaftar.'
+          : 'Nama Linen dan Ukuran tidak ditemukan pada daftar Linen terdaftar. Mutasi hanya bisa untuk linen yang sudah terdaftar.',
+      );
+      return;
+    }
+    const qty = Number(mutJumlah);
+    if (!Number.isInteger(qty) || qty <= 0) {
+      setError('Jumlah Mutasi wajib bilangan bulat lebih dari 0.');
+      return;
+    }
     if (!mutTanggal || !mutNama.trim() || !mutKeterangan.trim()) {
       setError('Tanggal, Nama Linen, dan Keterangan wajib terisi.');
       return;
@@ -353,11 +486,21 @@ export function LinenModule({ userName }: LinenModuleProps) {
       setError('Nama dan Tanda Tangan yang menyerahkan serta yang menerima wajib dilengkapi.');
       return;
     }
+    // Semantik stok Jumlah registrasi: Retur menambah stok; Hutang, Serah
+    // Terima Harian, dan Peminjaman mengurangi stok (tidak boleh di bawah 0).
+    const isRetur = mutJenis.includes('Retur');
+    if (!isRetur && target.jumlah !== undefined && qty > target.jumlah) {
+      setError(
+        `Jumlah Mutasi (${qty} pcs) melebihi stok Jumlah linen terdaftar (${target.jumlah} pcs). Stok tidak boleh di bawah 0.`,
+      );
+      return;
+    }
+    const nowIso = new Date().toISOString();
     const newMut: LinenMutationRecord = {
       id: `linmut-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      linenId: target?.id || '',
-      kodeLinen: target?.kodeLinen || mutKodeLinen,
-      namaLinen: mutNama.trim(), ukuran: mutUkuran, spesifikasi: mutSpesifikasi, kepemilikan: mutKepemilikan, kondisi: mutKondisi, senderNik: mutSenderNik, senderJabatan: mutSenderJabatan, senderLantai: 'Basement', senderUnit: 'Central Linen', receiverNik: mutReceiverNik, receiverJabatan: mutReceiverJabatan, receiverLantai: mutReceiverLantai, receiverUnit: mutReceiverUnit,
+      linenId: target.id,
+      kodeLinen: target.kodeLinen,
+      namaLinen: target.namaLinen, ukuran: target.ukuran, spesifikasi: target.spesifikasi, kepemilikan: target.kepemilikan, kondisi: target.kondisi, senderNik: mutSenderNik, senderJabatan: mutSenderJabatan, senderLantai: 'Basement', senderUnit: 'Central Linen', receiverNik: mutReceiverNik, receiverJabatan: mutReceiverJabatan, receiverLantai: mutReceiverLantai, receiverUnit: mutReceiverUnit,
       jenisMutasi: mutJenis,
       tanggal: mutTanggal,
       jumlah: qty,
@@ -367,22 +510,27 @@ export function LinenModule({ userName }: LinenModuleProps) {
       senderSignature: mutSenderSig,
       receiverName: mutReceiverName.trim(),
       receiverSignature: mutReceiverSig, approverName: mutApproverName, approverSignature: mutApproverSig,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
-    const nextMutations = [newMut, ...mutations];
-    setMutations(nextMutations);
-    saveJsonArray(LINEN_MUTATIONS_KEY, nextMutations);
+    setMutations(persistMerged(LINEN_MUTATIONS_KEY, [newMut, ...mutations]));
 
     const nextLinens: LinenItemRecord[] = linens.map((item) =>
-      target && item.id === target.id
-        ? { ...item, status: (mutJenis.includes('Retur') ? 'Retur' : 'Hutang') as LinenItemRecord['status'] }
+      item.id === target.id
+        ? {
+            ...item,
+            jumlah: isRetur
+              ? (item.jumlah ?? 0) + qty
+              : Math.max(0, (item.jumlah ?? qty) - qty),
+            status: (isRetur ? 'Retur' : 'Hutang') as LinenItemRecord['status'],
+            updatedAt: nowIso,
+          }
         : item,
     );
-    setLinens(nextLinens);
-    saveJsonArray(LINEN_STORAGE_KEY, nextLinens);
+    setLinens(persistMerged(LINEN_STORAGE_KEY, nextLinens));
 
     setMutasiOpen(false);
-    setTab(mutJenis.includes('Retur') ? 'retur' : 'hutang');
+    setTab(isRetur ? 'retur' : 'hutang');
   };
 
   const handleSaveAudit = (e: React.FormEvent) => {
@@ -390,12 +538,17 @@ export function LinenModule({ userName }: LinenModuleProps) {
     setAuditError(null);
     setAuditNotice(null);
     if (!matchedAuditLinen) {
-      setAuditError('Nama Linen tidak ditemukan pada daftar Linen terdaftar. Pilih Nama Linen yang terdaftar.');
+      setAuditError(
+        auditCandidates.length > 1
+          ? 'Ada lebih dari satu linen terdaftar dengan nama yang sama. Pilih salah satu linen terdaftar pada kolom Pilihan Linen Terdaftar.'
+          : 'Nama Linen tidak ditemukan pada daftar Linen terdaftar. Pilih Nama Linen yang terdaftar.',
+      );
       return;
     }
     if (!auditTanggal || !auditKeterangan.trim() || !auditInspectorName.trim() || !auditInspectorSig || !auditOwnerName.trim() || !auditOwnerSig) { setAuditError('Semua kolom Audit Linen - Unit GA wajib terisi, termasuk Keterangan, nama, dan tanda tangan.'); return; }
     const entry: LinenAuditRecord = {
       id: `linaud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      linenId: matchedAuditLinen.id,
       kodeLinen: matchedAuditLinen.kodeLinen,
       namaLinen: matchedAuditLinen.namaLinen,
       spesifikasi: matchedAuditLinen.spesifikasi,
@@ -403,19 +556,21 @@ export function LinenModule({ userName }: LinenModuleProps) {
       kepemilikan: matchedAuditLinen.kepemilikan,
       tanggal: auditTanggal,
       hasil: auditHasil,
-      kondisi: auditKondisi,
+      // Kondisi autolock mengikuti record terdaftar yang dipilih.
+      kondisi: matchedAuditLinen.kondisi,
       keterangan: auditKeterangan.trim(),
       inspectorName: auditInspectorName.trim(),
       inspectorSignature: auditInspectorSig,
       ownerName: auditOwnerName.trim(),
       ownerSignature: auditOwnerSig,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
-    const next = [entry, ...audits];
-    setAudits(next);
-    saveJsonArray(LINEN_AUDITS_KEY, next);
-    setAuditNama(''); setAuditKeterangan(''); setAuditInspectorName(''); setAuditInspectorSig(''); setAuditOwnerName(''); setAuditOwnerSig('');
-    setAuditKondisi('Baik');
+    setAudits(persistMerged(LINEN_AUDITS_KEY, [entry, ...audits]));
+    // Entri audit berikutnya mulai dari default: Hasil Sesuai, Tanggal hari ini.
+    setAuditNama(''); setAuditLinenId(''); setAuditKeterangan(''); setAuditInspectorName(''); setAuditInspectorSig(''); setAuditOwnerName(''); setAuditOwnerSig('');
+    setAuditHasil('Sesuai');
+    setAuditTanggal(getTodayIso());
     setAuditNotice(`Hasil audit ${matchedAuditLinen.namaLinen} tersimpan.`);
     window.setTimeout(() => setAuditNotice(null), 3500);
   };
@@ -429,11 +584,12 @@ export function LinenModule({ userName }: LinenModuleProps) {
       if (conditionFilter !== 'ALL' && x.kondisi !== conditionFilter) return false;
       if (!q) return true;
       return (
-        x.kodeLinen.toLowerCase().includes(q) ||
         x.namaLinen.toLowerCase().includes(q) ||
         x.spesifikasi.toLowerCase().includes(q) ||
         x.ukuran.toLowerCase().includes(q) ||
         x.kepemilikan.toLowerCase().includes(q) ||
+        x.kondisi.toLowerCase().includes(q) ||
+        x.status.toLowerCase().includes(q) ||
         x.senderName.toLowerCase().includes(q) ||
         x.receiverName.toLowerCase().includes(q)
       );
@@ -441,34 +597,45 @@ export function LinenModule({ userName }: LinenModuleProps) {
   }, [linens, hutangLinens, returLinens, tab, search, ownershipFilter, conditionFilter]);
 
   const auditKpi = useMemo(() => {
-    const latestByCode = new Map<string, LinenAuditRecord>();
+    // Hasil audit terakhir per record terdaftar yang unik (linenId; data lama
+    // memakai kode internal, terakhir gabungan nama+ukuran+spesifikasi+
+    // kepemilikan). Persen Sesuai dihitung dari record unik yang sudah
+    // diaudit, sehingga bisa mencapai 100% bila semua hasil terakhir Sesuai
+    // — termasuk record bernama sama yang masing-masing diaudit.
+    const latestByRecord = new Map<string, LinenAuditRecord>();
     for (const a of audits) {
-      const k = a.kodeLinen.trim().toUpperCase();
-      if (k && !latestByCode.has(k)) latestByCode.set(k, a);
+      const k =
+        a.linenId ||
+        (a.kodeLinen || '').trim().toUpperCase() ||
+        `${a.namaLinen}|${a.ukuran}|${a.spesifikasi}|${a.kepemilikan}`.toLowerCase();
+      if (k && !latestByRecord.has(k)) latestByRecord.set(k, a);
     }
     let sesuai = 0;
     let tidakSesuai = 0;
-    for (const a of latestByCode.values()) {
+    for (const a of latestByRecord.values()) {
       if (a.hasil === 'Tidak Sesuai') tidakSesuai += 1;
       else sesuai += 1;
     }
-    const denom = totalSeluruhLinen > 0 ? totalSeluruhLinen : sesuai + tidakSesuai;
+    const denom = sesuai + tidakSesuai;
     const pct = denom > 0 ? ((sesuai / denom) * 100).toFixed(1) : '0.0';
     return { sesuai, tidakSesuai, pct };
-  }, [audits, totalSeluruhLinen]);
+  }, [audits]);
 
   const filteredAudits = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
     return audits.filter((a) => {
       if (!q) return true;
       return (
-        a.kodeLinen.toLowerCase().includes(q) ||
         a.namaLinen.toLowerCase().includes(q) ||
         a.spesifikasi.toLowerCase().includes(q) ||
+        (a.ukuran || '').toLowerCase().includes(q) ||
+        (a.kepemilikan || '').toLowerCase().includes(q) ||
+        (a.inspectorName || '').toLowerCase().includes(q) ||
+        (a.ownerName || '').toLowerCase().includes(q) ||
         (a.keterangan || '').toLowerCase().includes(q)
       );
     });
-  }, [audits, auditSearch, auditExportFrom, auditExportTo]);
+  }, [audits, auditSearch]);
 
   const linenExportColumns = [
     'Tanggal Penerimaan Linen',
@@ -500,32 +667,69 @@ export function LinenModule({ userName }: LinenModuleProps) {
     'Yang Menerima': x.receiverName,
   }));
 
-  const auditExportColumns = [
-    'Nama Linen',
-    'Spesifikasi / Ukuran',
-    'Kepemilikan',
-    'Kondisi',
-    'Tgl Audit',
-    'Hasil Audit',
-    'Keterangan',
-  ];
+  const auditExportList = filteredAudits.filter((a) => {
+    const d = (a.tanggal || '').slice(0, 10);
+    return (!auditExportFrom || d >= auditExportFrom) && (!auditExportTo || d <= auditExportTo);
+  });
 
-  const auditExportRows = filteredAudits.filter((a)=>{const d=(a.tanggal||'').slice(0,10); return (!auditExportFrom||d>=auditExportFrom)&&(!auditExportTo||d<=auditExportTo);}).map((a) => ({
-    'Nama Linen': a.namaLinen,
-    'Spesifikasi / Ukuran': `${a.spesifikasi} / ${a.ukuran}`,
-    Kepemilikan: a.kepemilikan,
-    Kondisi: a.kondisi,
-    'Tgl Audit': fmtDateDisplay(a.tanggal),
-    'Hasil Audit': a.hasil,
-    Keterangan: a.keterangan || '-',
-  }));
+  const handleExportAuditExcel = async () => {
+    const { buildCorporateExcelReport } = await import('../../../utils/assetReportsExcel');
+    const columns = [
+      { header: 'Nama Linen', key: 'namaLinen', minWidth: 20, maxWidth: 32 },
+      { header: 'Spesifikasi / Ukuran', key: 'spesUkuran', minWidth: 20, maxWidth: 32 },
+      { header: 'Kepemilikan', key: 'kepemilikan', minWidth: 13, maxWidth: 18, align: 'center' as const },
+      { header: 'Kondisi', key: 'kondisi', minWidth: 12, maxWidth: 16, align: 'center' as const },
+      { header: 'Tgl Audit', key: 'tglAudit', minWidth: 13, maxWidth: 16, align: 'center' as const },
+      { header: 'Hasil Audit', key: 'hasil', minWidth: 14, maxWidth: 18, align: 'center' as const, isAuditResult: true },
+      { header: 'Keterangan', key: 'keterangan', minWidth: 24, maxWidth: 40 },
+      { header: 'Petugas Inspeksi', key: 'inspectorName', minWidth: 18, maxWidth: 26 },
+      { header: 'Tanda Tangan Petugas Inspeksi', key: 'inspectorSig', minWidth: 20, maxWidth: 26, align: 'center' as const },
+      { header: 'Unit Linen Central', key: 'ownerName', minWidth: 18, maxWidth: 26 },
+      { header: 'Tanda Tangan Unit Linen Central', key: 'ownerSig', minWidth: 20, maxWidth: 26, align: 'center' as const },
+    ];
+    const sesuai = auditExportList.filter((a) => a.hasil !== 'Tidak Sesuai').length;
+    await buildCorporateExcelReport({
+      filenameBase: 'Hasil-Audit-Linen-GA',
+      sheetName: 'Laporan Hasil Audit Linen',
+      reportTitle: 'LAPORAN HASIL AUDIT LINEN - UNIT GA',
+      periodLabel: `${fmtDateDisplay(auditExportFrom)} s/d ${fmtDateDisplay(auditExportTo)}`,
+      generatedBy: userName,
+      columns,
+      rows: auditExportList.map((a) => ({
+        namaLinen: a.namaLinen,
+        spesUkuran: `${a.spesifikasi} / ${a.ukuran}`,
+        kepemilikan: a.kepemilikan,
+        kondisi: a.kondisi,
+        tglAudit: fmtDateDisplay(a.tanggal),
+        hasil: a.hasil,
+        keterangan: a.keterangan || '-',
+        inspectorName: a.inspectorName || '-',
+        inspectorSig: a.inspectorSignature ? '' : '-',
+        ownerName: a.ownerName || '-',
+        ownerSig: a.ownerSignature ? '' : '-',
+      })),
+      rowImages: auditExportList.flatMap((a, rowIndex) => [
+        ...(a.inspectorSignature
+          ? [{ rowIndex, colIndex: columns.findIndex((c) => c.key === 'inspectorSig'), dataUrl: a.inspectorSignature }]
+          : []),
+        ...(a.ownerSignature
+          ? [{ rowIndex, colIndex: columns.findIndex((c) => c.key === 'ownerSig'), dataUrl: a.ownerSignature }]
+          : []),
+      ]),
+      totalLabel: 'TOTAL AUDIT',
+      totalDetailText: `${auditExportList.length} Record (Sesuai: ${sesuai} | Tidak Sesuai: ${auditExportList.length - sesuai})`,
+    });
+  };
 
+  const isRekapFiltered =
+    tab !== 'all' || Boolean(search.trim()) || ownershipFilter !== 'ALL' || conditionFilter !== 'ALL';
+  const rekapScopeLabel = isRekapFiltered ? 'Terfilter' : 'Semua';
   const tableHeading =
     tab === 'hutang'
-      ? `Daftar Linen Hutang (${filteredLinens.length})`
+      ? `Daftar Linen Hutang (${rekapScopeLabel}) (${filteredLinens.length})`
       : tab === 'retur'
-        ? `Daftar Linen Retur (${filteredLinens.length})`
-        : `Daftar Seluruh Linen (${filteredLinens.length})`;
+        ? `Daftar Linen Retur (${rekapScopeLabel}) (${filteredLinens.length})`
+        : `Daftar Seluruh Linen (${rekapScopeLabel}) (${filteredLinens.length})`;
 
   const detailMutations = detailTarget
     ? mutations.filter((m) => m.linenId === detailTarget.id)
@@ -552,7 +756,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
           </button>
           <button
             type="button"
-            onClick={() => openMutasiModal('')}
+            onClick={() => openMutasiModal()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -648,11 +852,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   list="linen-names-audit"
                   value={auditNama}
                   onChange={(e) => {
-                    const val = e.target.value;
-                    setAuditNama(val);
+                    setAuditNama(e.target.value);
+                    setAuditLinenId('');
                     setAuditError(null);
-                    const found = linens.find((l) => l.namaLinen.trim().toLowerCase() === val.trim().toLowerCase());
-                    if (found) setAuditKondisi(found.kondisi);
                   }}
                   placeholder="Ketik atau pilih nama linen..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
@@ -663,6 +865,27 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   ))}
                 </datalist>
               </div>
+
+              {auditCandidates.length > 1 && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Pilihan Linen Terdaftar (nama sama, {auditCandidates.length} record)
+                  </label>
+                  <select
+                    required
+                    value={auditLinenId}
+                    onChange={(e) => { setAuditLinenId(e.target.value); setAuditError(null); }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="">Pilih salah satu linen terdaftar...</option>
+                    {auditCandidates.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {linenSelectorLabel(item)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {(
                 [
@@ -733,14 +956,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Kondisi Linen
                 </label>
-                <select
-                  value={auditKondisi}
-                  onChange={(e) => setAuditKondisi(e.target.value as 'Baik' | 'Rusak')}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="Baik">Baik</option>
-                  <option value="Rusak">Rusak</option>
-                </select>
+                <input
+                  type="text"
+                  readOnly
+                  tabIndex={-1}
+                  value={matchedAuditLinen?.kondisi ?? ''}
+                  placeholder="Otomatis terisi dari linen terdaftar (autolock)"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 cursor-not-allowed"
+                />
               </div>
 
               <div>
@@ -806,7 +1029,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
                   <div>
                     <div className="text-[11px] font-medium text-slate-500">Total Linen:</div>
                     <div className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                      {totalSeluruhLinen.toLocaleString('id-ID')}
+                      {totalSeluruhLinen.toLocaleString('id-ID')}{' '}
+                      <span className="text-xs font-bold text-slate-500">pcs</span>
                     </div>
                   </div>
                 </div>
@@ -848,22 +1072,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       type="text"
                       value={auditSearch}
                       onChange={(e) => setAuditSearch(e.target.value)}
-                      placeholder="Cari Nama Linen..."
+                      placeholder="Cari nama linen, spesifikasi, ukuran, kepemilikan, petugas..."
                       className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                     />
                   </div>
                   <div className="flex items-center gap-1"><MayapadaDatePicker value={auditExportFrom} onChange={setAuditExportFrom} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={auditExportTo} onChange={setAuditExportTo} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
                   <button
                     type="button"
-                    onClick={() =>
-                      exportRowsToExcel(
-                        'Hasil-Audit-Linen-GA',
-                        'Laporan Hasil Audit Linen - Unit GA',
-                        auditExportColumns,
-                        auditExportRows,
-                        { generatedBy: userName, periodLabel: `${auditExportFrom} s/d ${auditExportTo}` },
-                      )
-                    }
+                    onClick={() => void handleExportAuditExcel()}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-[#00A859]" />
@@ -882,12 +1098,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
                         <th className="px-3 py-2.5 font-semibold">Tgl Audit</th>
                         <th className="px-3 py-2.5 font-semibold">Hasil</th>
                         <th className="px-3 py-2.5 font-semibold">Keterangan</th>
+                        <th className="px-3 py-2.5 font-semibold">Petugas Inspeksi</th>
+                        <th className="px-3 py-2.5 font-semibold">Unit Linen Central</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredAudits.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                          <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
                             Belum ada hasil audit linen tersimpan.
                           </td>
                         </tr>
@@ -913,6 +1131,18 @@ export function LinenModule({ userName }: LinenModuleProps) {
                               </span>
                             </td>
                             <td className="px-3 py-2.5 text-slate-500">{row.keterangan || '-'}</td>
+                            <td className="px-3 py-2.5">
+                              {row.inspectorSignature && (
+                                <img src={row.inspectorSignature} alt="TTD Petugas Inspeksi" className="h-10 w-auto object-contain bg-white rounded" />
+                              )}
+                              <div className="font-medium">{row.inspectorName || '-'}</div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {row.ownerSignature && (
+                                <img src={row.ownerSignature} alt="TTD Unit Linen Central" className="h-10 w-auto object-contain bg-white rounded" />
+                              )}
+                              <div className="font-medium">{row.ownerName || '-'}</div>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -932,7 +1162,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 id: 'all' as const,
                 label: 'Total Seluruh Linen',
                 value: totalSeluruhLinen,
-                sub: `${baikCount} Baik · ${rusakCount} Rusak`,
+                sub: `${baikCount} pcs Baik · ${rusakCount} pcs Rusak`,
                 color: 'text-[#0077B6] dark:text-sky-400',
               },
               {
@@ -978,7 +1208,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 type="button"
                 onClick={() =>
                   exportRowsToExcel(
-                    `Rekap-Linen-GA-${tab}`,
+                    `Rekap-Linen-GA-${tab}-${rekapScopeLabel.toLowerCase()}`,
                     tableHeading,
                     linenExportColumns,
                     linenExportRows,
@@ -994,7 +1224,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 type="button"
                 onClick={() =>
                   exportRowsToPdf(
-                    `Rekap-Linen-GA-${tab}`,
+                    `Rekap-Linen-GA-${tab}-${rekapScopeLabel.toLowerCase()}`,
                     tableHeading,
                     linenExportColumns,
                     linenExportRows,
@@ -1017,7 +1247,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari kode linen, nama, spesifikasi, ukuran, atau nama petugas..."
+                placeholder="Cari nama, spesifikasi, ukuran, kepemilikan, kondisi, status, atau nama petugas..."
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
               />
             </div>
@@ -1119,7 +1349,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                             <button
                               type="button"
                               title="Mutasi Linen"
-                              onClick={() => openMutasiModal(item.kodeLinen)}
+                              onClick={() => openMutasiModal(item)}
                               className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
                               <ArrowRightLeft className="w-3.5 h-3.5" />
@@ -1204,7 +1434,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
             {/* Baris 3: Kiri Lantai (Basement autolock), Kanan Lokasi (Linen Central autolock) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div><label className="block text-xs font-semibold mb-1">Jumlah</label><input type="number" required min={1} value={jumlahLinen} onChange={(e)=>setJumlahLinen(e.target.value)} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+              <div><label className="block text-xs font-semibold mb-1">Jumlah (pcs)</label><input type="number" required min={1} step={1} inputMode="numeric" value={jumlahLinen} onChange={(e)=>setJumlahLinen(e.target.value.replace(/[^0-9]/g,''))} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold">Lantai</label>
@@ -1310,8 +1540,20 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
             <div className="space-y-3"><h3 className="text-xs font-bold">A. Rincian Linen</h3>
 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label className="block text-xs font-semibold mb-1">Tanggal</label><MayapadaDatePicker required value={mutTanggal} onChange={setMutTanggal} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Jenis Mutasi</label><select value={mutJenis} onChange={(e)=>setMutJenis(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="Linen Hutang">Linen Hutang</option><option value="Linen Retur">Linen Retur</option><option value="Linen Serah Terima Harian">Linen Serah Terima Harian</option><option value="Peminjaman Linen">Peminjaman Linen</option></select></div></div>
-<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Nama Linen</label><input type="text" required list="linen-names-mutasi" value={mutNama} onChange={(e)=>{setMutNama(e.target.value); const m=linens.find((l)=>l.namaLinen.trim().toLowerCase()===e.target.value.trim().toLowerCase() && l.ukuran.trim().toLowerCase()===mutUkuran.trim().toLowerCase()); if(m){setMutKodeLinen(m.kodeLinen); setMutSpesifikasi(m.spesifikasi); setMutKepemilikan(m.kepemilikan);}else{setMutKodeLinen(''); setMutSpesifikasi(''); setMutKepemilikan('');}}} placeholder="Masukkan nama linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><datalist id="linen-names-mutasi">{linens.map((l)=>(<option key={l.id} value={l.namaLinen} />))}</datalist></div><div><label className="block text-xs font-semibold mb-1">Ukuran</label><input type="text" list="linen-ukuran-mutasi" value={mutUkuran} onChange={(e)=>{setMutUkuran(e.target.value); const m=linens.find((l)=>l.namaLinen.trim().toLowerCase()===mutNama.trim().toLowerCase() && l.ukuran.trim().toLowerCase()===e.target.value.trim().toLowerCase()); if(m){setMutKodeLinen(m.kodeLinen); setMutSpesifikasi(m.spesifikasi); setMutKepemilikan(m.kepemilikan);}else{setMutKodeLinen(''); setMutSpesifikasi(''); setMutKepemilikan('');}}} placeholder="Masukkan ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" readOnly={Boolean(mutSpesifikasi && mutKepemilikan)} value={mutSpesifikasi} onChange={(e)=>setMutSpesifikasi(e.target.value)} placeholder="Otomatis dari Nama Linen dan Ukuran" className={`w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs ${mutSpesifikasi && mutKepemilikan ? "bg-slate-100 dark:bg-slate-800 cursor-not-allowed" : "bg-white dark:bg-slate-900"}`} /></div></div>
-<div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><input type="text" readOnly={Boolean(mutSpesifikasi && mutKepemilikan)} value={mutKepemilikan} onChange={(e)=>setMutKepemilikan(e.target.value)} placeholder="Otomatis dari Nama Linen dan Ukuran" className={`w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs ${mutSpesifikasi && mutKepemilikan ? "bg-slate-100 dark:bg-slate-800 cursor-not-allowed" : "bg-white dark:bg-slate-900"}`} /></div><div><label className="block text-xs font-semibold mb-1">Kondisi</label><input type="text" value={mutKondisi} onChange={(e)=>setMutKondisi(e.target.value)} placeholder="Masukkan kondisi" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={mutKeterangan} onChange={(e)=>setMutKeterangan(e.target.value)} placeholder="Masukkan keterangan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div></div></div>
+<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+<div><label className="block text-xs font-semibold mb-1">Nama Linen</label><input type="text" required list="linen-names-mutasi" value={mutNama} onChange={(e)=>{setMutNama(e.target.value); setMutLinenId(''); setError(null);}} placeholder="Masukkan nama linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><datalist id="linen-names-mutasi">{mutNamaOptions.map((nama)=>(<option key={nama} value={nama} />))}</datalist></div>
+<div><label className="block text-xs font-semibold mb-1">Ukuran</label><input type="text" required list="linen-ukuran-mutasi" value={mutUkuran} onChange={(e)=>{setMutUkuran(e.target.value); setMutLinenId(''); setError(null);}} placeholder="Masukkan ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><datalist id="linen-ukuran-mutasi">{mutUkuranOptions.map((ukuran)=>(<option key={ukuran} value={ukuran} />))}</datalist></div>
+<div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.spesifikasi ?? ''} placeholder="Otomatis dari Nama Linen dan Ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
+</div>
+{mutCandidates.length > 1 && (
+<div><label className="block text-xs font-semibold mb-1">Pilihan Linen Terdaftar (Nama dan Ukuran sama, {mutCandidates.length} record)</label><select required value={mutLinenId} onChange={(e)=>{setMutLinenId(e.target.value); setError(null);}} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">Pilih salah satu linen terdaftar...</option>{mutCandidates.map((item)=>(<option key={item.id} value={item.id}>{linenSelectorLabel(item)}</option>))}</select></div>
+)}
+<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+<div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.kepemilikan ?? ''} placeholder="Otomatis dari Nama Linen dan Ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
+<div><label className="block text-xs font-semibold mb-1">Kondisi</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.kondisi ?? ''} placeholder="Otomatis dari linen terdaftar" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
+<div><label className="block text-xs font-semibold mb-1">Jumlah Mutasi (pcs)</label><input type="number" required min={1} step={1} inputMode="numeric" value={mutJumlah} onChange={(e)=>setMutJumlah(e.target.value.replace(/[^0-9]/g,''))} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+<div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={mutKeterangan} onChange={(e)=>setMutKeterangan(e.target.value)} placeholder="Masukkan keterangan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+</div></div>
 <div className="space-y-3"><h3 className="text-xs font-bold">B. Pihak Serah - Terima</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menyerahkan</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutSenderName} onChange={(e)=>setMutSenderName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutSenderNik} onChange={(e)=>setMutSenderNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutSenderJabatan} onChange={(e)=>setMutSenderJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><input type="text" readOnly value="Basement" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><input type="text" readOnly value="Central Linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div></div><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menerima</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutReceiverName} onChange={(e)=>setMutReceiverName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutReceiverNik} onChange={(e)=>setMutReceiverNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutReceiverJabatan} onChange={(e)=>setMutReceiverJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><select value={mutReceiverLantai} onChange={(e)=>{const nextLantai=e.target.value;setMutReceiverLantai(nextLantai);const allowedUnits=LINEN_RECEIVER_FLOOR_UNITS[nextLantai]??[];setMutReceiverUnit(allowedUnits[0]??'');}} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{LINEN_RECEIVER_FLOORS.map((floor)=>(<option key={floor} value={floor}>{floor}</option>))}</select></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><select value={mutReceiverUnit} onChange={(e)=>setMutReceiverUnit(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{(LINEN_RECEIVER_FLOOR_UNITS[mutReceiverLantai]??[]).map((unit)=>(<option key={unit} value={unit}>{unit}</option>))}</select></div></div></div></div>
 
             <div className="space-y-2"><h3 className="text-xs font-bold">C. Tanda Tangan</h3>
@@ -1358,7 +1600,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Detail Linen {detailTarget.kodeLinen} — {detailTarget.namaLinen}
+                Detail Linen — {detailTarget.namaLinen} ({detailTarget.ukuran})
               </h2>
               <button
                 type="button"

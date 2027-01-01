@@ -628,7 +628,9 @@ function captureBaselineFromDb(dbState: LocalErpDatabase): void {
         map.set(item.id, hashString(stableStringify(item)));
       }
     }
-    lastRecordHashes.set(key, map);
+    // Tanda tangan lama yang baru masuk slice sinkronisasi harus terkirim
+    // ke perangkat lain, jadi baseline-nya dikosongkan sekali.
+    lastRecordHashes.set(key, key === 'parkingCardSignatures' ? new Map() : map);
   }
   lastAttachmentHashes.clear();
   if (dbState.attachments && typeof dbState.attachments === 'object') {
@@ -1082,11 +1084,11 @@ export function startRealtimeSync(): void {
     },
   );
 
-  // 2. Listen to per-record delta updates (bounded newest 800 docs)
+  // 2. Listen to per-record delta updates (bounded newest 5000 docs)
   const recordsQuery = query(
     collection(db, RECORDS_COLLECTION),
     orderBy('updatedAtMs', 'desc'),
-    limit(800),
+    limit(5000),
   );
   const unsubRecords = onSnapshot(
     recordsQuery,

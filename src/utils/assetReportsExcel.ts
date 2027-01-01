@@ -172,7 +172,7 @@ function triggerDownload(buffer: ArrayBuffer | Uint8Array, filename: string): vo
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
-interface BuildCorporateExcelOptions {
+export interface BuildCorporateExcelOptions {
   filenameBase: string;
   sheetName: string;
   reportTitle: string;
@@ -189,7 +189,7 @@ interface BuildCorporateExcelOptions {
   rowImages?: Array<{ rowIndex: number; colIndex: number; dataUrl: string }>;
 }
 
-async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions): Promise<void> {
+export async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions): Promise<void> {
   const {
     filenameBase,
     sheetName,

@@ -20,6 +20,7 @@ import { ParkingCardAuditWorkspace } from '../ParkingCardAuditWorkspace';
 import { AccessCardAuditWorkspace } from '../AccessCardAuditWorkspace';
 import { exportRealisasiKartuParkirExcel } from '../../../utils/realisasiKartuParkirExcel';
 
+const localTodayJakarta=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const PARKING_CARD_TYPE_OPTIONS = ['Kartu Parkir Karyawan', 'Kartu Parkir Pasien'] as const;
 
 const REALISASI_COLUMNS = [
@@ -343,12 +344,12 @@ export function CardsModule({
       const q = search.trim().toLowerCase();
       if (q) {
         const haystack = [
-          c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status,
+          c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status, c.status==='Lost'?'Hilang':c.status==='Active'?'Aktif':'Tidak Aktif',
           (c as AccessCardRecord).accessLocation || '',
           parseNoteValue(c.notes, 'Unit'), parseNoteValue(c.notes, 'Pihak Serah'),
           parseNoteValue(c.notes, 'Penerima'), parseNoteValue(c.notes, 'Jenis Kendaraan'),
           ...cardSignatures.filter((sig) => sig.cardNumber === c.cardNumber)
-            .flatMap((sig) => [sig.namaSerah, sig.namaTerima, sig.catatan, sig.unit, sig.jenisKendaraan, sig.mode]),
+            .flatMap((sig) => [sig.namaSerah, sig.namaTerima, sig.namaPetugasGA, sig.namaPetugasRegist, sig.catatan, sig.unit, sig.jenisKendaraan, sig.mode]),
         ].join(' ').toLowerCase();
         if (!haystack.includes(q)) return false;
       }
@@ -360,8 +361,16 @@ export function CardsModule({
   }, [rows, search, statusFilter, kind, cardSignatures]);
 
   // Kotak highlight mengikuti dropdown kendaraan (parkir) / lantai (akses).
-  const highlightRows =
-    kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows.filter((c) => matchesLantaiFilter(c as AccessCardRecord, statusFilter));
+  const highlightRows = (() => {
+    const base = kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows.filter((c) => matchesLantaiFilter(c as AccessCardRecord, statusFilter));
+    const seen = new Set<string>();
+    return base.filter((c) => {
+      const key = kind === 'parking' ? `${cardJenisKendaraan(c)}|${c.cardNumber}` : `${variant}|${c.cardNumber}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  })();
 
   const realisasiParkirRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -431,17 +440,36 @@ export function CardsModule({
       setError('Nama dan tanda tangan Pihak Serah serta Pihak Penerima wajib dilengkapi.');
       return;
     }
+    // Cek ulang data terbaru saat Simpan (bukan hanya saat form dibuka).
+    const freshParking = kind === 'parking' ? (await erpApi.getParkingCards(token)).cards : parkingCards;
+    const freshAccess = kind === 'access' ? (await erpApi.getAccessCards(token)).cards : accessCards;
+    const freshSigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
     if (registrasiMode === 'penambahan') {
       const duplicate = kind === 'parking'
-        ? parkingCards.some((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan && c.status === 'Active')
-        : accessCards.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && (variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]')));
+        ? freshParking.some((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan && c.status === 'Active')
+        : freshAccess.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && (variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]')));
       if (duplicate) {
         setError(`Nomor kartu ${cardNumber} sudah terdaftar aktif, tidak bisa diregistrasi ulang sebagai Penambahan.`);
+        await load();
+        return;
+      }
+    } else {
+      const entries = new Map<number, string>();
+      const allFresh = kind === 'parking' ? freshParking : freshAccess;
+      [...allFresh].reverse().filter((c) => c.cardNumber === cardNumber && (kind !== 'parking' || cardJenisKendaraan(c) === jenisKendaraan)).forEach((c) => collectKehilanganEntries(c.notes, entries));
+      [...freshSigs].reverse().filter((sig) => sig.cardNumber === cardNumber && (!sig.kind || sig.kind === kind) && (kind !== 'parking' || !sig.jenisKendaraan || sig.jenisKendaraan === jenisKendaraan)).forEach((sig) => collectKehilanganFromSignature(sig, entries));
+      const maxIndex = entries.size ? Math.max(...entries.keys()) : 0;
+      if (maxIndex !== kehilanganLockedCount) {
+        setCardSignatures(freshSigs);
+        setKehilanganLockedCount(maxIndex);
+        setKehilanganList([...Array.from({ length: maxIndex }, (_, i) => entries.get(i + 1) || ''), '']);
+        setError('Riwayat kehilangan berubah di perangkat lain. Periksa kolom Kehilangan terbaru lalu Simpan lagi.');
+        await load();
         return;
       }
     }
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localTodayJakarta();
       const kehilanganEntries = kehilanganList
         .map((value, i) => ({ index: i + 1, value: value.trim() }))
         .filter((entry) => entry.value);
@@ -469,12 +497,12 @@ export function CardsModule({
           c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan;
         const existing =
           registrasiMode === 'kehilangan'
-            ? parkingCards.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
-              parkingCards.find((c) => sameCard(c) && c.status !== 'Lost') ||
-              parkingCards.find(sameCard)
-            : undefined;
+            ? freshParking.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
+              freshParking.find((c) => sameCard(c) && c.status !== 'Lost') ||
+              freshParking.find(sameCard)
+            : freshParking.find(sameCard);
         if (existing) {
-          await erpApi.actionParkingCard(token, existing.id, { action: 'lost', notes });
+          for (const dup of freshParking.filter(sameCard)) await erpApi.actionParkingCard(token, dup.id, { action: registrasiMode === 'kehilangan' ? 'lost' : 'activate', notes });
         } else {
           await erpApi.createParkingCard(token, {
             cardNumber,
@@ -526,12 +554,12 @@ export function CardsModule({
             : !(c.notes || '').includes('[Kartu Visitor]'));
         const existing =
           registrasiMode === 'kehilangan'
-            ? accessCards.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
-              accessCards.find((c) => sameCard(c) && c.status !== 'Lost') ||
-              accessCards.find(sameCard)
-            : undefined;
+            ? freshAccess.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
+              freshAccess.find((c) => sameCard(c) && c.status !== 'Lost') ||
+              freshAccess.find(sameCard)
+            : freshAccess.find(sameCard);
         if (existing) {
-          await erpApi.actionAccessCard(token, existing.id, { action: 'lost', notes });
+          for (const dup of freshAccess.filter(sameCard)) await erpApi.actionAccessCard(token, dup.id, { action: registrasiMode === 'kehilangan' ? 'lost' : 'activate', notes });
         } else {
           await erpApi.createAccessCard(token, {
             cardNumber,
@@ -610,6 +638,7 @@ export function CardsModule({
     e.preventDefault();
     if (!actionCard) return;
     setError(null);
+    let pendingSigId = '';
     try {
       const safeAction: typeof actionType = ['activate', 'deactivate', 'lost'].includes(actionType)
         ? actionType
@@ -621,17 +650,12 @@ export function CardsModule({
         accessLevel: newAccessLevel,
         accessLocation: newAccessLoc,
       };
-      if (kind === 'parking') {
-        await erpApi.actionParkingCard(token, actionCard.id, payload);
-      } else {
-        await erpApi.actionAccessCard(token, actionCard.id, payload);
-      }
       // Nama + tanda tangan Petugas GA/Regist disimpan ke koleksi tersinkron
       // agar tetap terlihat dan tidak hanya hidup di form ini.
       const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
       saveLocalCollection('parkingCardSignatures', [
         {
-          id: `sig-action-${Date.now()}`,
+          id: (pendingSigId = `sig-action-${Date.now()}`),
           kind,
           cardNumber: actionCard.cardNumber,
           jenisKendaraan: kind === 'parking' ? cardJenisKendaraan(actionCard) : '',
@@ -643,14 +667,24 @@ export function CardsModule({
           ttdPetugasGA: actionGaSig,
           namaPetugasRegist: actionRegistName,
           ttdPetugasRegist: actionRegistSig,
-          tanggal: new Date().toISOString().slice(0, 10),
+          tanggal: `${localTodayJakarta()}T${new Date().toTimeString().slice(0, 8)}`,
         },
         ...sigs,
       ]);
+      if (kind === 'parking') {
+        const targets = parkingCards.filter((c) => c.cardNumber === actionCard.cardNumber && cardJenisKendaraan(c) === cardJenisKendaraan(actionCard));
+        for (const t of targets.length ? targets : [actionCard as ParkingCardRecord]) await erpApi.actionParkingCard(token, t.id, payload);
+      } else {
+        const targets = accessCards.filter((c) => c.cardNumber === actionCard.cardNumber && ((c.notes || '').includes('[Kartu Visitor]') === (variant === 'visitor')));
+        for (const t of targets.length ? targets : [actionCard as AccessCardRecord]) await erpApi.actionAccessCard(token, t.id, payload);
+      }
       setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
       closeActionModal();
       await load();
     } catch (err) {
+      if (pendingSigId) {
+        try { saveLocalCollection('parkingCardSignatures', loadLocalCollection<Record<string, string>>('parkingCardSignatures').filter((sig) => sig.id !== pendingSigId)); } catch {}
+      }
       setError(err instanceof Error ? err.message : 'Gagal memperbarui status kartu.');
     }
   };
@@ -658,7 +692,7 @@ export function CardsModule({
   const statusColor = (status: string) => {
     if (status === 'Active') return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300';
     if (status === 'Blocked') return 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300';
-    if (status === 'Lost') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300';
+    if (status === 'Lost') return 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300';
     if (status === 'Returned') return 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-sky-300';
     return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
   };
@@ -676,16 +710,20 @@ export function CardsModule({
     c: ParkingCardRecord | AccessCardRecord,
     predicate: (sig: Record<string, string>) => boolean,
   ) => cardSignatures.find((sig) => sigMatchesCard(sig, c) && predicate(sig));
+  const earliestRegSig = (c: ParkingCardRecord | AccessCardRecord) =>
+    [...cardSignatures].reverse().find((sig) => sigMatchesCard(sig, c) && sig.mode !== 'tindakan' && sig.mode !== 'kehilangan') ||
+    [...cardSignatures].reverse().find((sig) => sigMatchesCard(sig, c) && sig.mode !== 'tindakan');
   const displayTanggalSerahTerima = (c: ParkingCardRecord | AccessCardRecord) =>
-    latestCardSig(c, (sig) => Boolean(sig.tanggalSerahTerima))?.tanggalSerahTerima ||
+    earliestRegSig(c)?.tanggalSerahTerima ||
     parseNote(c.notes, 'Tanggal Serah Terima') ||
+    (c as ParkingCardRecord).registrationDate ||
     c.expirationDate;
   const displayNamaSerah = (c: ParkingCardRecord | AccessCardRecord) =>
-    latestCardSig(c, (sig) => Boolean(sig.namaSerah))?.namaSerah ||
+    earliestRegSig(c)?.namaSerah ||
     parseNote(c.notes, 'Pihak Serah') ||
     '-';
   const displayNamaTerima = (c: ParkingCardRecord | AccessCardRecord) =>
-    latestCardSig(c, (sig) => Boolean(sig.namaTerima))?.namaTerima ||
+    earliestRegSig(c)?.namaTerima ||
     parseNote(c.notes, 'Penerima') ||
     c.holderName ||
     '-';
@@ -708,8 +746,8 @@ export function CardsModule({
   };
   const displayCatatan = (c: ParkingCardRecord | AccessCardRecord) => {
     const kehilangan = displayKehilangan(c);
-    const tindakan = latestCardSig(c, (sig) => sig.mode === 'tindakan' && Boolean(sig.catatan));
-    const parts = [kehilangan !== '-' ? kehilangan : '', tindakan?.catatan || ''].filter(Boolean);
+    const tindakanNotes = [...new Set([...cardSignatures].reverse().filter((sig) => sigMatchesCard(sig, c) && sig.mode === 'tindakan' && sig.catatan).map((sig) => sig.catatan))];
+    const parts = [kehilangan !== '-' ? kehilangan : '', ...tindakanNotes].filter(Boolean);
     return parts.length ? parts.join(' | ') : '-';
   };
   const openHistoryView=(c:any)=>{
@@ -719,7 +757,7 @@ export function CardsModule({
     const statusForSig=(sig:Record<string,string>,idx:number)=>{
       if(sig.mode==='tindakan') return sig.action==='lost'?'Lost':sig.action==='deactivate'?'Inactive':'Active';
       if(sig.mode==='kehilangan') return 'Lost';
-      return idx===sigs.length-1 ? c.status : 'Active';
+      return 'Active'; void idx;
     };
     let rowsH=sigs.map((sig,idx)=>{
       const iso=sig.tanggalSerahTerima||sig.tanggal||'';
@@ -735,19 +773,17 @@ export function CardsModule({
         serah:sig.mode==='tindakan'?(sig.namaPetugasGA||'-'):(sig.namaSerah||displayNamaSerah(c)),
         terima:sig.mode==='tindakan'?(sig.namaPetugasRegist||'-'):(sig.namaTerima||displayNamaTerima(c)),
         status:statusForSig(sig,idx),
-        catatan,
+        catatan, kehilanganEntries:[...kehilanganEntries.entries()].map(([index,value])=>({index,value})), eventOrder:sig.mode==='tindakan'?3:sig.mode==='kehilangan'?2:1, currentStatus:c.status, currentCatatan:displayCatatan(c),
         ttdSerah:sig.mode==='tindakan'?(sig.ttdPetugasGA||''):(sig.ttdSerah||''),
         ttdTerima:sig.mode==='tindakan'?(sig.ttdPetugasRegist||''):(sig.ttdTerima||''),
         mode:sig.mode==='kehilangan'?'Kehilangan':sig.mode==='tindakan'?'Tindakan':'Penambahan',
         variant:isAccess?'akses' as const:undefined,
       };
     });
-    if(!rowsH.length){
-      rowsH=[{tanggal:fmtDdMmYyyy(displayTanggalSerahTerima(c)),sortKey:displayTanggalSerahTerima(c),jenis,unit:isAccess?jenis:undefined,noKartu:c.cardNumber,serah:displayNamaSerah(c),terima:displayNamaTerima(c),status:c.status,catatan:displayCatatan(c),ttdSerah:'',ttdTerima:'',mode:'Penambahan',variant:isAccess?'akses' as const:undefined}];
-    } else {
-      // Detail kiri memakai keadaan kartu terkini untuk Status/Catatan.
-      const lastReg=[...rowsH].reverse().find((r)=>r.mode!=='Tindakan');
-      if(lastReg){ lastReg.status=c.status; (lastReg as any).catatanDetail=displayCatatan(c); }
+    if(!rowsH.some((r)=>r.mode==='Penambahan')){
+      const hist=[...history].reverse().find((h)=>h.cardId===c.id);
+      const awalIso=parseNote(c.notes,'Tanggal Serah Terima')||(c as ParkingCardRecord).registrationDate||hist?.createdAt?.slice(0,10)||displayTanggalSerahTerima(c);
+      rowsH.unshift({tanggal:fmtDdMmYyyy(awalIso),sortKey:awalIso,jenis,unit:isAccess?jenis:undefined,noKartu:c.cardNumber,serah:displayNamaSerah(c),terima:displayNamaTerima(c),status:'Active',currentStatus:c.status,currentCatatan:displayCatatan(c),catatan:'-',kehilanganEntries:[],eventOrder:0,ttdSerah:'',ttdTerima:'',mode:'Penambahan',variant:isAccess?'akses' as const:undefined} as any);
     }
     setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess});
   };
@@ -1147,7 +1183,7 @@ export function CardsModule({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">Tanggal Serah Terima</label>
-                    <MayapadaDatePicker required value={new Date().toISOString().slice(0,10)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" disabled clearable={false} onChange={() => {}} />
+                    <MayapadaDatePicker required value={localTodayJakarta()} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" disabled clearable={false} onChange={() => {}} />
                   </div>
                 </div>
                 {registrasiMode === 'kehilangan' && (
@@ -1273,7 +1309,7 @@ export function CardsModule({
               </>
             )}
 
-            {(()=>{const t=latestCardSig(actionCard,(sig)=>Boolean(sig.ttdPetugasGA||sig.ttdPetugasRegist)); return t ? (<div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-semibold">Tindakan Terakhir{t.tanggal?` — ${fmtDdMmYyyy(t.tanggal)}`:''}{t.catatan?`: ${t.catatan}`:''}</div><div className="grid grid-cols-2 gap-3"><div><div className="text-[11px] font-semibold mb-1">Petugas GA: {t.namaPetugasGA||'-'}</div>{t.ttdPetugasGA && <img src={t.ttdPetugasGA} alt="TTD Petugas GA" className="w-full border rounded-lg bg-white" />}</div><div><div className="text-[11px] font-semibold mb-1">Petugas Regist: {t.namaPetugasRegist||'-'}</div>{t.ttdPetugasRegist && <img src={t.ttdPetugasRegist} alt="TTD Petugas Regist" className="w-full border rounded-lg bg-white" />}</div></div></div>) : null;})()}
+            {(()=>{const t=latestCardSig(actionCard,(sig)=>sig.mode==='tindakan'); return t ? (<div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-semibold">Tindakan Terakhir{t.tanggal?` — ${fmtDdMmYyyy(t.tanggal)}`:''} · {t.action==='lost'?'Hilang':t.action==='deactivate'?'Tidak Aktif':'Aktif'}{t.catatan?`: ${t.catatan}`:''}</div><div className="grid grid-cols-2 gap-3"><div><div className="text-[11px] font-semibold mb-1">Petugas GA: {t.namaPetugasGA||'-'}</div>{t.ttdPetugasGA && <img src={t.ttdPetugasGA} alt="TTD Petugas GA" className="w-full border rounded-lg bg-white" />}</div><div><div className="text-[11px] font-semibold mb-1">Petugas Regist: {t.namaPetugasRegist||'-'}</div>{t.ttdPetugasRegist && <img src={t.ttdPetugasRegist} alt="TTD Petugas Regist" className="w-full border rounded-lg bg-white" />}</div></div></div>) : null;})()}
             <div>
               <label className="block text-xs font-semibold mb-1">Catatan</label>
               <input type="text" required value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
