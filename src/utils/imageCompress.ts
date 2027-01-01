@@ -30,6 +30,23 @@ function encodeCanvasAutoCompress(
     sizeBytes = estimateBase64Bytes(base64);
   }
 
+  // Kualitas terendah pun masih di atas batas: kecilkan dimensi bertahap
+  // supaya hasil kompresi benar-benar tidak melebihi maxBytes (penting
+  // untuk kuota localStorage/Firestore), bukan hanya mendekatinya.
+  let workCanvas = canvas;
+  while (sizeBytes > maxBytes && workCanvas.width > 160 && workCanvas.height > 160) {
+    const next = document.createElement('canvas');
+    next.width = Math.max(160, Math.round(workCanvas.width * 0.8));
+    next.height = Math.max(160, Math.round(workCanvas.height * 0.8));
+    const nextCtx = next.getContext('2d');
+    if (!nextCtx) break;
+    nextCtx.drawImage(workCanvas, 0, 0, next.width, next.height);
+    workCanvas = next;
+    dataUrl = workCanvas.toDataURL('image/jpeg', quality);
+    base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    sizeBytes = estimateBase64Bytes(base64);
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const cleanPrefix = filePrefix.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'temuan';
   return {
@@ -38,8 +55,8 @@ function encodeCanvasAutoCompress(
     mimeType: 'image/jpeg',
     fileName: `${cleanPrefix}_${stamp}.jpg`,
     sizeBytes,
-    width: canvas.width,
-    height: canvas.height,
+    width: workCanvas.width,
+    height: workCanvas.height,
   };
 }
 
@@ -135,10 +152,16 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+export const MAX_EVIDENCE_ORIGINAL_BYTES = 15 * 1024 * 1024;
+export const MAX_EVIDENCE_COMPRESSED_BYTES = 2_200_000;
+
 export async function compressServiceEvidenceFile(
   file: File,
   filePrefix = 'bukti_servis',
 ): Promise<CompressedEvidenceFile> {
+  if (file.size > MAX_EVIDENCE_ORIGINAL_BYTES) {
+    throw new Error('Ukuran file asli melebihi 15 MB. Gunakan file dengan ukuran lebih kecil.');
+  }
   const isPdf =
     file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
@@ -179,7 +202,7 @@ export async function compressServiceEvidenceFile(
     }
   }
 
-  if (finalBytes.byteLength > 2_200_000) {
+  if (finalBytes.byteLength > MAX_EVIDENCE_COMPRESSED_BYTES) {
     throw new Error('Ukuran file PDF setelah kompresi melebihi 2,2 MB. Gunakan PDF dengan ukuran lebih kecil.');
   }
 

@@ -98,10 +98,10 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     ['Lampiran Foto STNK', stnkImg ? '' : '-', stnkImg],
   ] : isAkses ? [
     ['Tanggal Serah Terima', latestReg.tanggal || '-'],
-    ['Unit', latest.unit || jenis || latest.jenis || '-'],
+    ['Unit', latestReg.unit || jenis || latestReg.jenis || '-'],
     ['No. Kartu', noKartu || latest.noKartu || '-'],
-    ['Nama Pihak Serah', latest.serah || '-'],
-    ['Nama Pihak Penerima', latest.terima || '-'],
+    ['Nama Pihak Serah', latestSigRow.serah || '-'],
+    ['Nama Pihak Penerima', latestSigRow.terima || '-'],
     ['Status', latest.currentStatus || latest.status || '-'],
     ['Catatan', latest.currentCatatan || latest.catatanDetail || [...sorted].reverse().find((r) => r.catatanDetail)?.catatanDetail || latest.catatan || '-'],
   ] : [
@@ -114,7 +114,7 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
   ];
   let y = top;
   detail.forEach(([label, value, img], i) => {
-    const h = label === 'Lampiran Foto STNK' ? 42 : img !== undefined ? 22 : 9.2;
+    const wrappedValue = img ? [] : doc.splitTextToSize(value || '-', leftW - 54); const h = label === 'Lampiran Foto STNK' ? 42 : img !== undefined ? 22 : Math.max(9.2, wrappedValue.length * 4.2 + 5);
     doc.setDrawColor(...BORDER); doc.setLineWidth(0.25);
     doc.setFillColor(...PALE); doc.rect(leftX, y, 48, h, 'FD');
     doc.setFillColor(255, 255, 255); doc.rect(leftX + 48, y, leftW - 48, h, 'FD');
@@ -130,7 +130,7 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
         doc.addImage(img, props.fileType || 'PNG', leftX + 48 + (leftW - 48 - w) / 2, y + (h - ih) / 2, w, ih, undefined, 'FAST');
       } catch { doc.text('-', leftX + 51, y + 5.8); }
     } else {
-      doc.text(doc.splitTextToSize(value || '-', leftW - 54).slice(0, 2), leftX + 51, y + 5.8);
+      doc.text(wrappedValue, leftX + 51, y + 5.8);
     }
     y += h;
     void i;

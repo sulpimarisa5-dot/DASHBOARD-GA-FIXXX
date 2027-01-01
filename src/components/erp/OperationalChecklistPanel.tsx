@@ -29,6 +29,7 @@ import type {
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
 import { diffDaysFromDate, formatIdr, formatShortIdr } from '../../utils/erpLogic';
+import { compressImageFileToJpeg } from '../../utils/imageCompress';
 import { FleetOperationalChecklistPanel } from './FleetOperationalChecklistPanel';
 import { SignaturePad } from './SignaturePad';
 import { VehicleHygieneChecklistPanel } from './VehicleHygieneChecklistPanel';
@@ -467,7 +468,7 @@ export function OperationalChecklistPanel({
     clearTourFormFields();
   };
 
-  const handleSelectTourPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleSelectTourPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (tourPhotos.length >= 2) {
@@ -480,44 +481,38 @@ export function OperationalChecklistPanel({
       e.target.value = '';
       return;
     }
-    if (file.size > 2097152) {
-      setError('Ukuran setiap foto bukti maksimal 2 MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setError('Ukuran foto asli melebihi 15 MB. Gunakan foto dengan ukuran lebih kecil.');
       e.target.value = '';
       return;
     }
     setError(null);
     setTourPhotoUploading(true);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const commaIdx = result.indexOf(',');
-        const dataBase64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : '';
-        if (!dataBase64) throw new Error('Gagal membaca berkas foto.');
-        const uploaded = await erpApi.uploadAttachment(token, {
-          entityType: 'facility_tour',
-          fileName: file.name,
-          mimeType: file.type,
-          dataBase64,
-        });
-        setTourPhotos((prev) =>
-          prev.length >= 2
-            ? prev
-            : [...prev, { attachmentId: uploaded.id, fileName: uploaded.fileName, previewUrl: result }],
-        );
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal mengunggah foto bukti temuan.');
-      } finally {
-        setTourPhotoUploading(false);
-        e.target.value = '';
+    try {
+      // Sama seperti Facility Tour di Dashboard: foto galeri dikompresi
+      // JPEG (maks. 1280px / 320 KB) sebelum diunggah, bukan mentah
+      // sampai 2 MB per foto.
+      const compressed = await compressImageFileToJpeg(file, 'facility_tour_galeri', 1280, 320_000);
+      if (compressed.sizeBytes > 2097152) {
+        throw new Error('Ukuran foto hasil kompresi melebihi batas maksimal 2 MB.');
       }
-    };
-    reader.onerror = () => {
+      const uploaded = await erpApi.uploadAttachment(token, {
+        entityType: 'facility_tour',
+        fileName: compressed.fileName,
+        mimeType: compressed.mimeType,
+        dataBase64: compressed.base64,
+      });
+      setTourPhotos((prev) =>
+        prev.length >= 2
+          ? prev
+          : [...prev, { attachmentId: uploaded.id, fileName: uploaded.fileName, previewUrl: compressed.dataUrl }],
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengompresi atau mengunggah foto bukti temuan.');
+    } finally {
       setTourPhotoUploading(false);
-      setError('Gagal membaca berkas foto dari perangkat.');
       e.target.value = '';
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleViewTourEvidence = async (item: FacilityTourRecord) => {

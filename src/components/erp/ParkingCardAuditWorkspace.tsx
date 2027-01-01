@@ -23,6 +23,7 @@ import {
   MOTOR_RWI_LIST,
   registeredParkingCardKeys,
   resolveAuditPetugas,
+  parkingAuditDateOf,
   resolveParkingCardAuditState,
   type ParkingCardAuditEntry,
 } from '../../utils/parkingCardAuditExcel';
@@ -244,6 +245,11 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   );
   const { registMap, pasienMap, rusakHilangMap, categoryMap, benefitLoanKeys, activeLoans } =
     auditState;
+  const periodState = useMemo(() => {
+    const periodEntries = entries.filter((e) => { const d = parkingAuditDateOf(e); return d && (!exportFrom || d >= exportFrom) && (!exportTo || d <= exportTo); });
+    const periodBenefit = benefitRecords.filter((r:any)=>!exportTo || String(r.tanggal||'').slice(0,10)<=exportTo).map((r:any)=> r.section==='pulang' && exportTo && String(r.tanggalPenerimaanKembali||r.tanggalKembali||'').slice(0,10)>exportTo ? {...r,section:'rwi'} : r);
+    return resolveParkingCardAuditState(periodEntries, { benefitRecords: periodBenefit, registeredCardKeys: registeredKeys });
+  }, [entries, benefitRecords, registeredKeys, exportFrom, exportTo]);
   const fisikKpi = {
     total: registeredKeys.size,
     ada: registMap.size,
@@ -402,8 +408,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     saveLocalCollection('parkingCardAudits', next);
   };
 
-  const adaDiRegist = fisikKpi.ada;
-  const adaDiPasien = pasienMap.size;
+  const adaDiRegist = periodState.registMap.size;
+  const adaDiPasien = periodState.pasienMap.size;
   const totalAudit = adaDiRegist + adaDiPasien;
 
   const handleSaveHasilAudit = (hasil: 'Sesuai' | 'Tidak Sesuai') => {
@@ -622,14 +628,15 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Regist ({adaDiRegist})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...registMap.values()].length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...registMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Status Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...periodState.registMap.values()].length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Regist.</td></tr> : [...periodState.registMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
           <div>
             <h3 className="text-xs font-extrabold mb-2">Ada di Pasien ({adaDiPasien})</h3>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...pasienMap.values()].length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : [...pasienMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalPeminjaman)}</td><td className="px-3 py-2.5">{e.statusFisik||'Ada'}</td><td className="px-3 py-2.5">{(()=>{const n=resolveAuditPetugas(e,benefitRecords);return `Regist: ${n.regist||'-'} | Kasir: ${n.kasir||'-'}`;})()}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['No. RM','Nama Pasien','Jenis Kendaraan','No. RWI','Ruang','Tanggal Peminjaman','Status Fisik','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...periodState.pasienMap.values()].length===0 ? <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Belum ada data audit Ada di Pasien.</td></tr> : [...periodState.pasienMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.noRm||'-'}</td><td className="px-3 py-2.5">{e.namaPasien||'-'}</td><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.ruang||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalPeminjaman)}</td><td className="px-3 py-2.5">{e.statusFisik||'Ada'}</td><td className="px-3 py-2.5">{(()=>{const n=resolveAuditPetugas(e,benefitRecords);return `Regist: ${n.regist||'-'} | Kasir: ${n.kasir||'-'}`;})()}</td></tr>)}</tbody></table></div>
           </div>
-          <div className="text-xs font-bold text-rose-600 dark:text-rose-400">
-            Kartu Rusak / Hilang: {fisikKpi.rusakHilang}
+          <div>
+            <h3 className="text-xs font-extrabold mb-2 text-rose-600 dark:text-rose-400">Kartu Rusak / Hilang ({periodState.rusakHilangMap.size})</h3>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800"><table className="w-full text-left text-xs"><thead className="bg-[#0A366C] text-white"><tr>{['Jenis Kendaraan','No. RWI','Kondisi Fisik','Tanggal Audit','Petugas'].map(h=><th key={h} className="px-3 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{[...periodState.rusakHilangMap.values()].length===0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada kartu rusak/hilang pada periode ini.</td></tr> : [...periodState.rusakHilangMap.values()].map(e=><tr key={e.id}><td className="px-3 py-2.5">{e.vehicleType}</td><td className="px-3 py-2.5 font-semibold">{e.cardNumber}</td><td className="px-3 py-2.5">{e.statusFisik||'-'}</td><td className="px-3 py-2.5">{fmtDdMmYy(e.tanggalAudit)}</td><td className="px-3 py-2.5">{e.petugas||'-'}</td></tr>)}</tbody></table></div>
           </div>
         </div>
       ) : mode === 'fisik' ? (

@@ -43,6 +43,7 @@ export interface PdfSignatureConfig {
 }
 
 const STORAGE_KEY = 'mhkn_ga_pdf_signature_config_v1';
+export const PDF_SIGNATURE_STORAGE_KEY = STORAGE_KEY;
 
 export function formatIndonesianTodayDate(d: Date = new Date()): string {
   const formatted = d.toLocaleDateString('id-ID', {
@@ -108,7 +109,11 @@ export function loadPdfSignatureConfig(): PdfSignatureConfig {
 
 export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent = true): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Kuota lokal penuh: tetap sinkronkan ke cloud di bawah.
+  }
   if (emitSyncEvent) {
     syncKvValueToCloud(STORAGE_KEY, config, 'pdf-signature-settings');
     window.dispatchEvent(
@@ -122,7 +127,11 @@ export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent
 export function resetPdfSignatureConfig(): PdfSignatureConfig {
   const defaults = getDefaultPdfSignatureConfig();
   if (typeof window !== 'undefined') {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+    } catch {
+      // Kuota lokal penuh: tetap sinkronkan ke cloud di bawah.
+    }
     syncKvValueToCloud(STORAGE_KEY, defaults, 'pdf-signature-reset');
     window.dispatchEvent(
       new CustomEvent('mhkn-ga-data-mutated', {

@@ -38,6 +38,7 @@ import {
   type DivisionChecklistPdfRow,
 } from '../../utils/pdfSignatureSettings';
 import { KV_UPDATED_EVENT } from '../../utils/realtimeSync';
+import { compressImageFileToJpeg } from '../../utils/imageCompress';
 import { AnimatedMayapadaLogo } from './AnimatedMayapadaLogo';
 
 interface DivisionChecklistWorkspaceProps {
@@ -63,31 +64,17 @@ function getCurrentShiftKey(): ChecklistShiftKey {
   return 'malam';
 }
 
-function compressPhotoFile(file: File, maxDim = 960): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
-      };
-      img.onerror = () => resolve(rawUrl);
-      img.src = rawUrl;
-    };
-    reader.onerror = () => reject(new Error('Gagal membaca foto'));
-    reader.readAsDataURL(file);
-  });
+async function compressPhotoFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Foto bukti harus berupa file gambar.');
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('Ukuran foto asli melebihi 15 MB. Gunakan foto dengan ukuran lebih kecil.');
+  }
+  // Kompresi bersama dengan batas byte tegas; tidak ada fallback foto mentah
+  // tanpa batas yang bisa memenuhi kuota lokal/Firestore.
+  const compressed = await compressImageFileToJpeg(file, 'checklist_divisi', 960, 180_000);
+  return compressed.dataUrl;
 }
 
 function formatStatusLabel(st: ChecklistComplianceStatus): string {
@@ -148,8 +135,52 @@ export function DivisionChecklistWorkspace({
   };
 
   const persistState = (next: DivisionDailyChecklistState, notify = false) => {
-    setState(next);
-    saveDivisionChecklistState(next);
+    // Terapkan hanya perubahan dari state saat ini ke isi storage terkini,
+    // supaya jawaban shift/item lain yang baru masuk dari perangkat lain
+    // tidak tertimpa saat perangkat ini menyimpan berdasarkan state lama.
+    const stored = loadDivisionChecklistState(next.divisionId, next.dateIso, userName);
+    const hasStored =
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(getDivisionChecklistStorageKey(next.divisionId, next.dateIso)) !== null;
+    let merged = next;
+    if (hasStored && stored.divisionId === next.divisionId && stored.dateIso === next.dateIso) {
+      merged = { ...stored };
+      if (next.areaOrUnit !== state.areaOrUnit) merged.areaOrUnit = next.areaOrUnit;
+      merged.officers = { ...stored.officers };
+      (Object.keys(next.officers) as ChecklistShiftKey[]).forEach((shift) => {
+        if (next.officers[shift] !== state.officers[shift]) merged.officers[shift] = next.officers[shift];
+      });
+      merged.customItems = { ...stored.customItems };
+      const customGroupIds = new Set([
+        ...Object.keys(state.customItems),
+        ...Object.keys(next.customItems),
+      ]);
+      customGroupIds.forEach((groupId) => {
+        if (JSON.stringify(next.customItems[groupId] ?? []) !== JSON.stringify(state.customItems[groupId] ?? [])) {
+          merged.customItems[groupId] = next.customItems[groupId] ?? [];
+        }
+      });
+      merged.answers = {
+        pagi: { ...stored.answers.pagi },
+        siang: { ...stored.answers.siang },
+        malam: { ...stored.answers.malam },
+      };
+      (Object.keys(next.answers) as ChecklistShiftKey[]).forEach((shift) => {
+        const itemIds = new Set([
+          ...Object.keys(state.answers[shift] ?? {}),
+          ...Object.keys(next.answers[shift] ?? {}),
+        ]);
+        itemIds.forEach((itemId) => {
+          const before = state.answers[shift]?.[itemId];
+          const after = next.answers[shift]?.[itemId];
+          if (JSON.stringify(before) === JSON.stringify(after)) return;
+          if (after) merged.answers[shift][itemId] = after;
+          else delete merged.answers[shift][itemId];
+        });
+      });
+    }
+    setState(merged);
+    saveDivisionChecklistState(merged);
     if (notify) {
       showToast('Data checklist berhasil disimpan.');
       onSaved?.();
@@ -202,8 +233,8 @@ export function DivisionChecklistWorkspace({
       const dataUrl = await compressPhotoFile(file);
       updateAnswer(itemId, { photoDataUrl: dataUrl, photoName: file.name });
       showToast('Foto bukti lapangan berhasil dilampirkan.');
-    } catch {
-      showToast('Gagal memproses foto bukti.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memproses foto bukti.');
     }
   };
 

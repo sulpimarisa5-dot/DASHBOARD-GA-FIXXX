@@ -1,4 +1,3 @@
-import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -146,16 +145,19 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
       if (e.kind === 'fisik') {
         if (!fMap.has(key)) fMap.set(key, e);
       } else if (e.kind === 'pasien' && e.returned !== 'true') {
-        if (!pMap.has(key)) pMap.set(key, e);
-        loans.push(e);
+        if (!pMap.has(key)) { pMap.set(key, e); loans.push(e); }
       }
     }
 
     let adaCount = 0;
     let rusakHilangCount = 0;
-    for (const f of fMap.values()) {
-      if (f.statusFisik === 'Ada') adaCount += 1;
-      else if (f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang') rusakHilangCount += 1;
+    for (const [key, f] of fMap) {
+      const loan = pMap.get(key);
+      if (f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang' || loan?.statusFisik === 'Rusak' || loan?.statusFisik === 'Hilang') rusakHilangCount += 1;
+      else if (f.statusFisik === 'Ada' && !loan) adaCount += 1;
+    }
+    for (const [key, loan] of pMap) {
+      if (!fMap.has(key) && (loan.statusFisik === 'Rusak' || loan.statusFisik === 'Hilang')) rusakHilangCount += 1;
     }
 
     let sesuaiCount = 0;
@@ -241,15 +243,16 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    persistStructured([record, ...entries]);
+    persistStructured([record, ...entries.map((x) => x.kind === 'pasien' && x.cardNumber === pasienCard && x.returned !== 'true' ? { ...x, returned: 'true', tanggalKembali: pasienTanggal, updatedAt: new Date().toISOString() } : x)]);
     setPasienRmNama('');
     setPasienRuang('');
     showNotice(`Kartu akses ${pasienCard} dicatat berada di pasien/user.`);
   };
 
   const handleReturnLoan = (id: string) => {
+    const target = entries.find((x) => x.id === id);
     const next = entries.map((x) =>
-      x.id === id
+      x.kind === 'pasien' && target && x.cardNumber === target.cardNumber && x.returned !== 'true'
         ? {
             ...x,
             returned: 'true',
@@ -671,7 +674,13 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Tanggal Peminjaman
                 </label>
-                <MayapadaDatePicker required value={pasienTanggal} onChange={(val) => setPasienTanggal(val)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+                <input
+                  type="date"
+                  required
+                  value={pasienTanggal}
+                  onChange={(e) => setPasienTanggal(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
               </div>
               <div className="sm:col-span-2">
                 <button

@@ -18,12 +18,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   autoTrimCanvasToDataUrl,
   loadPdfSignatureConfig,
+  PDF_SIGNATURE_STORAGE_KEY,
   removeWhiteBackgroundFromDataUrl,
   resetPdfSignatureConfig,
   savePdfSignatureConfig,
   type PdfSignatureConfig,
   type SignatureSlotConfig,
 } from '../../utils/pdfSignatureSettings';
+import { KV_UPDATED_EVENT } from '../../utils/realtimeSync';
 
 interface PdfSignatureSettingsModalProps {
   open: boolean;
@@ -59,6 +61,7 @@ function SignatureSlotEditor({
   const [lineWidth, setLineWidth] = useState<1.5 | 2.5 | 4>(2.5);
   const [processingUpload, setProcessingUpload] = useState(false);
   const [appliedToast, setAppliedToast] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const redrawCanvas = useCallback((strokeList: InkStroke[]) => {
     const canvas = canvasRef.current;
@@ -175,14 +178,53 @@ function SignatureSlotEditor({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setUploadError(null);
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Tanda tangan harus berupa file gambar (PNG/JPG/WEBP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('Ukuran gambar tanda tangan asli melebihi 5 MB. Gunakan gambar dengan ukuran lebih kecil.');
+      return;
+    }
     setProcessingUpload(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+      const originalDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
         reader.onerror = () => reject(new Error('Gagal membaca gambar'));
         reader.readAsDataURL(file);
       });
+      // Kecilkan gambar asli yang disimpan (rawImage ikut tersinkron ke
+      // cloud) ke maks. 900px agar konfigurasi TTD tidak membengkak;
+      // hasil olahan tetap bisa dibuat ulang dari rawImage ini.
+      const dataUrl = await new Promise<string>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 900;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          if (scale >= 1 && originalDataUrl.length <= 700_000) {
+            resolve(originalDataUrl);
+            return;
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(originalDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => resolve(originalDataUrl);
+        img.src = originalDataUrl;
+      });
+      if (dataUrl.length > 1_400_000) {
+        setUploadError('Gambar tanda tangan setelah dikecilkan masih terlalu besar. Gunakan gambar yang lebih sederhana/kecil.');
+        return;
+      }
       const processed = slot.removeWhiteBg
         ? await removeWhiteBackgroundFromDataUrl(dataUrl)
         : dataUrl;
@@ -192,6 +234,8 @@ function SignatureSlotEditor({
         rawImage: dataUrl,
         processedImage: processed,
       });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal memproses gambar tanda tangan.');
     } finally {
       setProcessingUpload(false);
     }
@@ -304,6 +348,9 @@ function SignatureSlotEditor({
             <p className="text-[11px] font-medium text-[#0B4F8A] dark:text-sky-300">
               Memproses transparansi tanda tangan...
             </p>
+          )}
+          {uploadError && (
+            <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300">{uploadError}</p>
           )}
         </div>
       ) : (
@@ -477,6 +524,10 @@ export function PdfSignatureSettingsModal({
   const [config, setConfig] = useState<PdfSignatureConfig>(() => loadPdfSignatureConfig());
   const [activeTab, setActiveTab] = useState<'signatures' | 'identity' | 'layout'>('signatures');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [remoteNotice, setRemoteNotice] = useState(false);
+  const baselineConfigRef = useRef<string>('');
+  const configRef = useRef(config);
+  configRef.current = config;
 
   useEffect(() => {
     if (!open) return;
@@ -488,7 +539,33 @@ export function PdfSignatureSettingsModal({
       loaded.inspectorName = activeOfficerName;
     }
     setConfig(loaded);
+    baselineConfigRef.current = JSON.stringify(loaded);
     setSavedNotice(false);
+    setRemoteNotice(false);
+  }, [open, activeDivisionTitle, activeOfficerName]);
+
+  // Pengaturan TTD PDF dari perangkat lain: segarkan modal yang sedang
+  // terbuka hanya bila belum ada editan lokal, agar editan tidak hilang.
+  // Bila sedang mengedit, beri tahu bahwa ada versi lebih baru.
+  useEffect(() => {
+    if (!open) return;
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (!keys.includes(PDF_SIGNATURE_STORAGE_KEY)) return;
+      const loaded = loadPdfSignatureConfig();
+      if (JSON.stringify(configRef.current) === baselineConfigRef.current) {
+        if (!loaded.reportTitle && activeDivisionTitle) loaded.reportTitle = activeDivisionTitle;
+        if (loaded.inspectorName === 'Petugas Pemeriksa GA' && activeOfficerName) {
+          loaded.inspectorName = activeOfficerName;
+        }
+        setConfig(loaded);
+        baselineConfigRef.current = JSON.stringify(loaded);
+      } else {
+        setRemoteNotice(true);
+      }
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
   }, [open, activeDivisionTitle, activeOfficerName]);
 
   useEffect(() => {
@@ -504,6 +581,8 @@ export function PdfSignatureSettingsModal({
 
   const handleSave = () => {
     savePdfSignatureConfig(config);
+    baselineConfigRef.current = JSON.stringify(config);
+    setRemoteNotice(false);
     onSaved?.(config);
     setSavedNotice(true);
     window.setTimeout(() => {
@@ -517,6 +596,8 @@ export function PdfSignatureSettingsModal({
     if (activeDivisionTitle) fresh.reportTitle = activeDivisionTitle;
     if (activeOfficerName) fresh.inspectorName = activeOfficerName;
     setConfig(fresh);
+    baselineConfigRef.current = JSON.stringify(fresh);
+    setRemoteNotice(false);
     onSaved?.(fresh);
   };
 
@@ -582,6 +663,14 @@ export function PdfSignatureSettingsModal({
             })}
           </div>
         </div>
+
+        {remoteNotice && (
+          <div className="px-6 pt-3">
+            <p className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+              Pengaturan TTD PDF baru saja diubah dari perangkat lain. Editan Anda di layar ini belum disimpan dan tidak ditimpa; tutup lalu buka kembali untuk melihat versi terbaru, atau simpan untuk memakai versi Anda.
+            </p>
+          </div>
+        )}
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-3 space-y-5">

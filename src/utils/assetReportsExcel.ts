@@ -479,7 +479,14 @@ export async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions
   const firstFormulaCol = [currencyColIdx, integerColIdx]
     .filter((n) => n > 0)
     .sort((a, b) => a - b)[0];
-  const labelEndCol = firstFormulaCol && firstFormulaCol > 1 ? firstFormulaCol - 1 : Math.min(totalCols, 4);
+  // Tanpa kolom formula (mis. Export Audit Linen), label total membentang
+  // penuh sejak awal; menggabung 1-4 lalu 1-totalCols akan error
+  // "Cannot merge already merged cells" dan export gagal total.
+  const labelEndCol = !firstFormulaCol
+    ? totalCols
+    : firstFormulaCol > 1
+      ? firstFormulaCol - 1
+      : Math.min(totalCols, 4);
   if (labelEndCol >= 1) {
     if (labelEndCol > 1) ws.mergeCells(totalRowNum, 1, totalRowNum, labelEndCol);
     const lbl = totalRow.getCell(1);

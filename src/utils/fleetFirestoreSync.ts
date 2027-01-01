@@ -19,15 +19,23 @@ import {
 } from '../firebase';
 import type { VehicleCardUsageRecord, VehicleWashScheduleRecord } from '../types/erp';
 import { applyRemoteDbPatch, loadLocalErpDb } from './localErpStore';
+import {
+  DATA_CLEAR_CUTOFF_MS,
+  isPreClearRecord,
+  recordOwnTimestampMs,
+} from './realtimeSync';
 
 const RECORDS_COLLECTION = 'ga_sync_records';
 const BLOBS_COLLECTION = 'ga_sync_blobs';
 const META_COLLECTION = 'ga_sync_meta';
 const DEVICE_ID_STORAGE_KEY = 'mhkn_ga_device_id_v1';
 const BLOB_REF_PREFIX = '__mhkn_blob__:';
-const BLOB_CHUNK_CHARS = 120_000;
-const MAX_BLOB_CHUNKS = 180;
-const MAX_SLICE_DOCS = 500;
+const BLOB_CHUNK_CHARS = 60_000;
+const MAX_BLOB_CHUNKS = 400;
+// Tanpa orderBy (hindari kebutuhan composite index), batas dinaikkan agar
+// record lama tidak terpotong acak; pengurutan dilakukan di klien.
+const MAX_SLICE_DOCS = 5000;
+const FLEET_PENDING_KEY = 'mhkn_ga_fleet_pending_v1';
 
 type FleetSliceKey = 'vehicleWash' | 'vehicleCardUsage';
 
@@ -35,6 +43,132 @@ interface OptimisticOverlay<T> {
   deleted: boolean;
   data?: T;
   updatedAtMs: number;
+}
+
+interface FleetPendingOp {
+  sliceKey: FleetSliceKey;
+  recordId: string;
+  deleted: boolean;
+  data?: Record<string, unknown>;
+  updatedAtMs: number;
+  attempts: number;
+  lastError?: string;
+  permanent?: boolean;
+  nextRetryAtMs?: number;
+}
+const fleetPending = new Map<string, FleetPendingOp>();
+let fleetPendingLoaded = false;
+let fleetFlushing = false;
+let fleetRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function fleetOpKey(sliceKey: string, recordId: string): string {
+  return `${sliceKey}::${recordId}`;
+}
+function loadFleetPending(): void {
+  if (fleetPendingLoaded || typeof window === 'undefined') return;
+  fleetPendingLoaded = true;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(FLEET_PENDING_KEY) || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      for (const op of parsed as FleetPendingOp[]) {
+        if (op && op.sliceKey && op.recordId) fleetPending.set(fleetOpKey(op.sliceKey, op.recordId), op);
+      }
+    }
+  } catch { /* antrean korup: overlay memori tetap jalan */ }
+  // Pulihkan overlay dari antrean persisten (refresh saat offline).
+  for (const op of fleetPending.values()) {
+    const overlays = op.sliceKey === 'vehicleWash' ? washOverlays : cardOverlays;
+    (overlays as Map<string, OptimisticOverlay<never>>).set(op.recordId, {
+      deleted: op.deleted,
+      data: op.data as never,
+      updatedAtMs: op.updatedAtMs,
+    });
+  }
+}
+function persistFleetPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(Array.from(fleetPending.values())));
+  } catch {
+    // Kuota: coba tanpa data foto besar; record tetap di cache lokal dan
+    // akan di-upload ulang oleh subscribe (local-not-on-server).
+    try {
+      const slim = Array.from(fleetPending.values()).map((op) => ({ ...op, data: undefined }));
+      window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(slim));
+    } catch { /* memori saja */ }
+  }
+}
+function emitFleetSyncError(message: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('mhkn-ga-sync-status', {
+      detail: { pendingCount: fleetPending.size, failedCount: Array.from(fleetPending.values()).filter((o) => o.permanent).length, lastError: message },
+    }));
+  } catch { /* abaikan */ }
+}
+function scheduleFleetRetry(delayMs = 3_000): void {
+  if (fleetRetryTimer || typeof window === 'undefined') return;
+  fleetRetryTimer = setTimeout(() => {
+    fleetRetryTimer = null;
+    void flushFleetPending();
+  }, delayMs);
+}
+async function flushFleetPending(): Promise<void> {
+  loadFleetPending();
+  if (fleetFlushing || fleetPending.size === 0) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { scheduleFleetRetry(10_000); return; }
+  fleetFlushing = true;
+  try {
+    for (const op of Array.from(fleetPending.values())) {
+      if (op.nextRetryAtMs && op.nextRetryAtMs > Date.now()) continue;
+      try {
+        if (op.deleted) {
+          await deleteRecordFromFirestore(op.sliceKey, op.recordId, op.updatedAtMs, 'fleet-retry');
+        } else if (op.data) {
+          await writeRecordToFirestore(op.sliceKey, op.data as { id: string }, op.updatedAtMs, 'fleet-retry');
+        } else {
+          continue; // data hilang karena kuota: subscribe akan re-upload dari cache lokal
+        }
+        const current = fleetPending.get(fleetOpKey(op.sliceKey, op.recordId));
+        if (current && current.updatedAtMs <= op.updatedAtMs) {
+          fleetPending.delete(fleetOpKey(op.sliceKey, op.recordId));
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const current = fleetPending.get(fleetOpKey(op.sliceKey, op.recordId));
+        if (current) {
+          current.attempts += 1;
+          current.lastError = message;
+          if (!isOfflineOrTransientFirestoreError(error)) {
+            // Permanen: dipertahankan + ditampilkan, bukan dibuang.
+            current.permanent = true;
+            emitFleetSyncError(`Gagal sinkron ${op.sliceKey}/${op.recordId}: ${message}`);
+          }
+          current.nextRetryAtMs = Date.now() + Math.min(300_000, 3_000 * 2 ** Math.min(current.attempts, 6));
+        }
+        if (isOfflineOrTransientFirestoreError(error)) break;
+      }
+    }
+  } finally {
+    fleetFlushing = false;
+    persistFleetPending();
+    if (fleetPending.size > 0) scheduleFleetRetry(5_000);
+  }
+}
+function enqueueFleetPending(op: FleetPendingOp): void {
+  loadFleetPending();
+  const key = fleetOpKey(op.sliceKey, op.recordId);
+  const existing = fleetPending.get(key);
+  if (existing && existing.updatedAtMs >= op.updatedAtMs && existing.deleted === op.deleted) return;
+  fleetPending.set(key, op);
+  persistFleetPending();
+  scheduleFleetRetry(400);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { void flushFleetPending(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void flushFleetPending();
+  });
 }
 
 const hydratedBlobCache = new Map<string, string>();
@@ -72,11 +206,14 @@ function makeRecordDocId(sliceKey: FleetSliceKey, recordId: string): string {
 
 function hashString(input: string): string {
   let h = 2166136261;
+  let h2 = 5381;
   for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
+    const c = input.charCodeAt(i);
+    h ^= c;
     h = Math.imul(h, 16777619);
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
   }
-  return `${input.length}:${(h >>> 0).toString(36)}`;
+  return `${input.length}:${(h >>> 0).toString(36)}:${h2.toString(36)}`;
 }
 
 function stripUndefined<T>(value: T): T {
@@ -110,9 +247,14 @@ function extractLargeBlobs(
 ): unknown {
   if (typeof value === 'string' && value.length > BLOB_CHUNK_CHARS) {
     const total = Math.ceil(value.length / BLOB_CHUNK_CHARS);
-    if (total <= MAX_BLOB_CHUNKS) {
+    if (total > MAX_BLOB_CHUNKS) {
+      emitFleetSyncError(`Lampiran terlalu besar untuk disinkronkan (${Math.round(value.length / 1024)} KB).`);
+      return `${BLOB_REF_PREFIX}oversized:${total}`;
+    }
+    {
       const contentHash = hashString(value).replace(/[^a-zA-Z0-9]/g, '_');
-      const blobId = sanitizeId(`bl_${sliceKey}_${ownerHint}_${contentHash}`);
+      // ID dari isi saja: sama dengan realtimeSync, foto identik tidak diduplikat.
+      const blobId = sanitizeId(`bl_${contentHash}`);
       for (let idx = 0; idx < total; idx += 1) {
         const chunk = value.slice(idx * BLOB_CHUNK_CHARS, (idx + 1) * BLOB_CHUNK_CHARS);
         const docId = sanitizeId(`${blobId}_${idx}`);
@@ -324,17 +466,20 @@ async function writeRecordToFirestore<T extends { id: string }>(
       },
       { merge: true },
     );
-    await setDoc(
-      doc(db, META_COLLECTION, 'workspace'),
-      {
-        updatedAt: serverTimestamp(),
-        updatedAtMs,
-        deviceId,
-        lastSlice: sliceKey,
-        lastSource: source.slice(0, 128),
-      },
-      { merge: true },
-    );
+    // Meta hanya koordinasi: kegagalannya tidak menggagalkan record yang sudah tersimpan.
+    try {
+      await setDoc(
+        doc(db, META_COLLECTION, 'workspace'),
+        {
+          updatedAt: serverTimestamp(),
+          updatedAtMs,
+          deviceId,
+          lastSlice: sliceKey,
+          lastSource: source.slice(0, 128),
+        },
+        { merge: true },
+      );
+    } catch { /* abaikan */ }
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `${RECORDS_COLLECTION}/${docId}`);
     throw error;
@@ -364,17 +509,20 @@ async function deleteRecordFromFirestore(
       },
       { merge: true },
     );
-    await setDoc(
-      doc(db, META_COLLECTION, 'workspace'),
-      {
-        updatedAt: serverTimestamp(),
-        updatedAtMs,
-        deviceId,
-        lastSlice: sliceKey,
-        lastSource: source.slice(0, 128),
-      },
-      { merge: true },
-    );
+    // Meta hanya koordinasi: kegagalannya tidak menggagalkan record yang sudah tersimpan.
+    try {
+      await setDoc(
+        doc(db, META_COLLECTION, 'workspace'),
+        {
+          updatedAt: serverTimestamp(),
+          updatedAtMs,
+          deviceId,
+          lastSlice: sliceKey,
+          lastSource: source.slice(0, 128),
+        },
+        { merge: true },
+      );
+    } catch { /* abaikan */ }
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `${RECORDS_COLLECTION}/${docId}`);
     throw error;
@@ -424,8 +572,8 @@ function subscribeSlice<T extends { id: string }>(
               return;
             }
             const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
-            if (Number((hydrated as any)?.createdAtMs||updatedAtMs||0) <= 1798605949781) return;
             if (!hydrated || typeof hydrated !== 'object') return;
+            if (isPreClearRecord(sliceKey, hydrated, updatedAtMs)) return;
             const normalized = {
               ...hydrated,
               id: recId,
@@ -443,14 +591,31 @@ function subscribeSlice<T extends { id: string }>(
         // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
         // yang belum sampai ke Firestore (write gagal/offline): gabungkan
         // record lokal yang tidak ada di server, kecuali tombstone.
+        loadFleetPending();
         try {
           const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[sliceKey] as Array<Record<string, unknown>>) || [];
           for (const rec of localArr) {
             const id = String(rec?.id || '');
-            if (!id || serverMap.has(id)) continue;
-            const ts = Number((rec as any).createdAtMs || (rec as any).updatedAtMs || Date.parse(String((rec as any).createdAt || '')) || 0);
-            if (ts && ts <= 1798605949781) continue; // data lama sebelum pengosongan 30 Des
-            serverMap.set(id, { data: rec as unknown as T, updatedAtMs: Number((rec as any).updatedAtMs || ts || 0), deleted: false });
+            if (!id) continue;
+            if (isPreClearRecord(sliceKey, rec)) continue;
+            const localMs = recordOwnTimestampMs(rec);
+            const server = serverMap.get(id);
+            if (server) {
+              // Edit lokal lebih baru dari server (mis. offline lalu refresh):
+              // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
+              if (!server.deleted && localMs > server.updatedAtMs && localMs > DATA_CLEAR_CUTOFF_MS) {
+                serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
+                enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
+              }
+              continue;
+            }
+            if (fleetPending.get(fleetOpKey(sliceKey, id))?.deleted) continue;
+            serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
+            // Record lokal yang belum ada di server di-upload ulang (retry
+            // offline wash/RFID), bukan hanya ditampilkan.
+            if (localMs > DATA_CLEAR_CUTOFF_MS) {
+              enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
+            }
           }
         } catch {}
         const merged = mergeWithOverlays(serverMap, overlays, sortFn);
@@ -529,12 +694,19 @@ export async function saveVehicleWashRecord(
     return true;
   }, 'firestore-optimistic');
 
+  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0 });
   try {
     await writeRecordToFirestore('vehicleWash', stamped, updatedAtMs, source);
+    const key = fleetOpKey('vehicleWash', stamped.id);
+    const current = fleetPending.get(key);
+    if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
     return stamped;
   } catch (error) {
+    // Offline maupun permanen: op dipertahankan di antrean persisten untuk
+    // retry; overlay tidak dihapus agar data tidak hilang dari tampilan.
+    scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
-      washOverlays.delete(stamped.id);
+      emitFleetSyncError(`Gagal sinkron vehicleWash/${stamped.id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
     return stamped;
@@ -553,11 +725,16 @@ export async function deleteVehicleWashRecord(
     return draft.vehicleWash.length !== prevLen;
   }, 'firestore-optimistic');
 
+  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: id, deleted: true, updatedAtMs, attempts: 0 });
   try {
     await deleteRecordFromFirestore('vehicleWash', id, updatedAtMs, source);
+    const key = fleetOpKey('vehicleWash', id);
+    const current = fleetPending.get(key);
+    if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
   } catch (error) {
+    scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
-      washOverlays.delete(id);
+      emitFleetSyncError(`Gagal hapus vehicleWash/${id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }
@@ -616,12 +793,19 @@ export async function saveVehicleCardUsageRecord(
     return true;
   }, 'firestore-optimistic');
 
+  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0 });
   try {
     await writeRecordToFirestore('vehicleCardUsage', stamped, updatedAtMs, source);
+    const key = fleetOpKey('vehicleCardUsage', stamped.id);
+    const current = fleetPending.get(key);
+    if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
     return stamped;
   } catch (error) {
+    // Offline maupun permanen: op dipertahankan di antrean persisten untuk
+    // retry; overlay tidak dihapus agar data tidak hilang dari tampilan.
+    scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
-      cardOverlays.delete(stamped.id);
+      emitFleetSyncError(`Gagal sinkron vehicleCardUsage/${stamped.id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
     return stamped;
@@ -640,11 +824,16 @@ export async function deleteVehicleCardUsageRecord(
     return draft.vehicleCardUsage.length !== prevLen;
   }, 'firestore-optimistic');
 
+  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: id, deleted: true, updatedAtMs, attempts: 0 });
   try {
     await deleteRecordFromFirestore('vehicleCardUsage', id, updatedAtMs, source);
+    const key = fleetOpKey('vehicleCardUsage', id);
+    const current = fleetPending.get(key);
+    if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
   } catch (error) {
+    scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
-      cardOverlays.delete(id);
+      emitFleetSyncError(`Gagal hapus vehicleCardUsage/${id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }

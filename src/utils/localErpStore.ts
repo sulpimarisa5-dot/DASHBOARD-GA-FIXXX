@@ -91,30 +91,86 @@ import {
   syncDerivedModulePermissions,
   TRANSPORTATION_SHIFT_WINDOWS,
 } from './erpLogic';
-import { notifyLocalDbSaved, registerLocalDbAdapter } from './realtimeSync';
+import {
+  getRemoteRecordArrivalMs,
+  isPreClearRecord,
+  loadStrippedRecordKeys,
+  notifyLocalDbSaved,
+  recordOwnTimestampMs,
+  registerLocalDbAdapter,
+  saveStrippedRecordKeys,
+} from './realtimeSync';
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 const LOCAL_ERP_DB_BACKUP_KEY = 'mhkn_ga_standalone_db_backup_v1';
+const LOCAL_ERP_DB_CORRUPT_KEY = 'mhkn_ga_standalone_db_corrupt_v1';
+function quarantineRawDb(raw: string | null): void {
+  if (!raw) return;
+  try {
+    if (!window.localStorage.getItem(LOCAL_ERP_DB_CORRUPT_KEY) && raw.length < 2_000_000) {
+      window.localStorage.setItem(LOCAL_ERP_DB_CORRUPT_KEY, raw);
+    }
+  } catch { /* abaikan */ }
+}
+function collectStrippedKeys(full: LocalErpDatabase, slim: LocalErpDatabase): Set<string> {
+  const stripped = new Set<string>();
+  const hasRich = (v: unknown): boolean => JSON.stringify(v ?? '').includes('data:');
+  for (const [key, value] of Object.entries(full as unknown as Record<string, unknown>)) {
+    const slimValue = (slim as unknown as Record<string, unknown>)[key];
+    if (Array.isArray(value) && Array.isArray(slimValue)) {
+      const slimById = new Map(slimValue.map((r: any) => [String(r?.id || ''), r]));
+      for (const rec of value as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (id && hasRich(rec) && !hasRich(slimById.get(id))) stripped.add(`${key}:${id}`);
+      }
+    } else if (key === 'attachments' && value && typeof value === 'object') {
+      for (const [id, att] of Object.entries(value as Record<string, unknown>)) {
+        const slimAtt = (slimValue as Record<string, unknown> | undefined)?.[id];
+        if (hasRich(att) && !hasRich(slimAtt)) stripped.add(`attachments:${id}`);
+      }
+    } else if (hasRich(value) && !hasRich(slimValue)) {
+      stripped.add(`slice:${key}`);
+    }
+  }
+  return stripped;
+}
 function persistLocalDb(db: LocalErpDatabase): boolean {
-  // Jangan simpan salinan backup penuh: DB + backup identik menggandakan
-  // pemakaian localStorage sehingga kuota cepat penuh dan setItem gagal
-  // diam-diam -> input hanya di memori dan hilang saat refresh.
-  try { window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY); } catch {}
+  // Backup TIDAK dihapus: simpan raw sebelumnya sebagai backup bila muat,
+  // agar DB korup bisa dipulihkan (bukan kembali kosong/seed).
+  try {
+    const prevRaw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+    if (prevRaw && prevRaw.length < 2_000_000) {
+      try { JSON.parse(prevRaw); window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, prevRaw); } catch { quarantineRawDb(prevRaw); }
+    }
+  } catch { /* abaikan */ }
   const stripDataUrls = (value: any, maxLen: number): any => {
     if (typeof value === 'string' && value.startsWith('data:') && value.length > maxLen) return '';
     if (Array.isArray(value)) return value.map((v) => stripDataUrls(v, maxLen));
     if (value && typeof value === 'object') { for (const k of Object.keys(value)) value[k] = stripDataUrls(value[k], maxLen); }
     return value;
   };
-  const attempts: Array<() => string> = [
-    () => JSON.stringify(db),
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 200000)); },
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 30000)); },
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 0)); },
+  const attempts: Array<() => LocalErpDatabase> = [
+    () => db,
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return slim; },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 200000); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 30000); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 0); },
   ];
-  for (const makeRaw of attempts) {
-    try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, makeRaw()); return true; } catch {}
+  for (const makeDb of attempts) {
+    const candidate = makeDb();
+    try {
+      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
+      // Tandai record yang dikosongkan karena kuota: realtimeSync tidak
+      // akan meng-upload versi kosong ini menimpa cloud yang lengkap.
+      const stripped = candidate === db ? new Set<string>() : collectStrippedKeys(db, candidate);
+      const previous = loadStrippedRecordKeys();
+      for (const k of previous) if (!k.startsWith('kv:')) previous.delete(k);
+      for (const k of stripped) previous.add(k);
+      saveStrippedRecordKeys(previous);
+      return true;
+    } catch { /* coba versi lebih ramping */ }
   }
+  console.error('Penyimpanan lokal penuh: data hanya di memori dan antrean sync.');
   return false;
 }
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
@@ -908,15 +964,37 @@ export function loadLocalErpDb(): LocalErpDatabase {
   }
   try {
     let raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
-    if (raw) { try { JSON.parse(raw); } catch { raw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY); } }
-    if (!raw) raw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
-    if (!raw) {
+    const tryParseDb = (candidate: string | null): Partial<LocalErpDatabase> | null => {
+      if (!candidate) return null;
+      try {
+        const value = JSON.parse(candidate) as unknown;
+        return value && typeof value === 'object' && !Array.isArray(value)
+          ? (value as Partial<LocalErpDatabase>) : null;
+      } catch { return null; }
+    };
+    let parsed = tryParseDb(raw);
+    if (!parsed && raw) {
+      // DB utama korup: karantina salinannya (jangan ditimpa seed kosong),
+      // lalu pulihkan dari backup.
+      quarantineRawDb(raw);
+      const backupRaw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
+      parsed = tryParseDb(backupRaw);
+      if (!parsed && backupRaw) quarantineRawDb(backupRaw);
+      raw = parsed ? backupRaw : null;
+    }
+    if (!parsed) {
+      const backupRaw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
+      parsed = tryParseDb(backupRaw);
+      raw = parsed ? backupRaw : null;
+    }
+    if (!raw || !parsed) {
+      // Device baru / tidak ada data sah: seed. Data korup sudah dikarantina
+      // di atas sehingga save pertama tidak menghancurkan bukti pemulihan.
       const seeded = createSeedLocalErpDatabase();
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded)); } catch {}
       inMemoryDbCache = seeded;
       return seeded;
     }
-    const parsed = JSON.parse(raw) as Partial<LocalErpDatabase>;
     const defaults = createSeedLocalErpDatabase();
     const merged: LocalErpDatabase = {
       ...defaults,
@@ -943,6 +1021,17 @@ export function loadLocalErpDb(): LocalErpDatabase {
       linenSlaEvaluations: Array.isArray(parsed.linenSlaEvaluations) ? parsed.linenSlaEvaluations : [],
       attachments: parsed.attachments ?? {},
     };
+
+    // Field array yang korup/tipe salah tidak boleh membuat load gagal -> seed kosong.
+    for (const [key, value] of Object.entries(defaults as unknown as Record<string, unknown>)) {
+      const current = (merged as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(value) && !Array.isArray(current)) {
+        (merged as unknown as Record<string, unknown>)[key] = [];
+      }
+    }
+    if (!merged.attachments || typeof merged.attachments !== 'object' || Array.isArray(merged.attachments)) {
+      merged.attachments = {};
+    }
 
     // Migrate v1 dummy seed records cleanly without touching any user-created data
     if (!parsed.version || parsed.version < 2) {
@@ -1095,7 +1184,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
     }
 
     // Kosongkan jadwal & realisasi Monitoring Pembersihan (29 Des 2026)
-    merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> { const ts=Number(w.createdAtMs||w.updatedAtMs||Date.parse(w.createdAt||'')||0); return !ts || ts > 1798534025290; });
+    merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> { const ts=recordOwnTimestampMs(w); return !ts || ts > 1798534025290; });
     if (!merged.version || merged.version < 8) { merged.version = 8; merged.updatedAt = new Date().toISOString(); persistLocalDb(merged); }
 
     // Kosongkan semua isian data dashboard (30 Des 2026)
@@ -1168,6 +1257,22 @@ export function loadLocalErpDb(): LocalErpDatabase {
     merged.assetTransfers=(merged.assetTransfers||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
     merged.assetMaintenance=(merged.assetMaintenance||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
     merged.assetAudits=(merged.assetAudits||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
+    // Bersihkan sisa data sebelum pengosongan 30 Des yang sempat terunduh
+    // ulang device lama (record yang diedit setelahnya tetap dipertahankan).
+    if ((merged.version ?? 0) >= 9) {
+      for (const [key, value] of Object.entries(merged as unknown as Record<string, unknown>)) {
+        // Slice master/config tidak dikosongkan 30 Des, jangan difilter.
+        if (!Array.isArray(value) || ['vehicles','users','roles','departments','locations','assetCategories','masterItems','meetingRooms','rolePermissions'].includes(key)) continue;
+        (merged as unknown as Record<string, unknown>)[key] = value.filter(
+          (rec: any) => !rec || typeof rec !== 'object' || !isPreClearRecord(key, rec),
+        );
+      }
+      for (const [id, att] of Object.entries(merged.attachments)) {
+        if (isPreClearRecord('attachments', att as unknown as Record<string, unknown>)) {
+          delete merged.attachments[id];
+        }
+      }
+    }
     // Ensure every vehicle has odometer service cycle baseline fields
     merged.vehicles = merged.vehicles.map((v) => {
       const intervalKm = getServiceOdometerIntervalKm(v.vehicleType);
@@ -1185,7 +1290,9 @@ export function loadLocalErpDb(): LocalErpDatabase {
 
     inMemoryDbCache = merged;
     return merged;
-  } catch {
+  } catch (error) {
+    console.error('Gagal memuat DB lokal, mencoba backup:', error);
+    try { quarantineRawDb(window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY)); } catch {}
     const seeded = createSeedLocalErpDatabase();
     inMemoryDbCache = seeded;
     return seeded;
@@ -1193,6 +1300,35 @@ export function loadLocalErpDb(): LocalErpDatabase {
 }
 
 export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitEvent = true): void {
+  // Save basi antar-tab: bila localStorage sudah lebih baru dari snapshot
+  // yang disimpan, gabungkan record yang hanya ada di versi tersimpan
+  // (union per id) agar save tab lama tidak menghapus data tab/device lain.
+  if (typeof window !== 'undefined' && source !== 'firestore-remote') {
+    try {
+      const storedRaw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+      const stored = storedRaw ? (JSON.parse(storedRaw) as Partial<LocalErpDatabase>) : null;
+      const storedMs = Date.parse(String(stored?.updatedAt || '')) || 0;
+      const dbMs = Date.parse(String(db.updatedAt || '')) || 0;
+      if (stored && storedMs > dbMs) {
+        for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+          const current = (db as unknown as Record<string, unknown>)[key];
+          if (Array.isArray(value) && Array.isArray(current)) {
+            const currentIds = new Set(current.map((r: any) => String(r?.id || '')));
+            for (const rec of value as Array<Record<string, unknown>>) {
+              const id = String(rec?.id || '');
+              if (id && !currentIds.has(id) && !isPreClearRecord(key, rec)) current.push(rec);
+            }
+          } else if (key === 'attachments' && value && typeof value === 'object' && current && typeof current === 'object') {
+            for (const [id, att] of Object.entries(value as Record<string, unknown>)) {
+              if (!(id in (current as Record<string, unknown>))) {
+                (current as Record<string, unknown>)[id] = att;
+              }
+            }
+          }
+        }
+      }
+    } catch { /* abaikan, lanjut save biasa */ }
+  }
   db.updatedAt = new Date().toISOString();
   inMemoryDbCache = db;
   if (typeof window !== 'undefined') {
@@ -1243,8 +1379,8 @@ export function appendActivityLog(
     details,
     createdAt: new Date().toISOString(),
   });
-  if (db.activityLogs.length > 120) {
-    db.activityLogs = db.activityLogs.slice(0, 120);
+  if (db.activityLogs.length > 500) {
+    db.activityLogs = db.activityLogs.slice(0, 500);
   }
 }
 
@@ -2650,17 +2786,38 @@ export function createSlaRecordLocal(db: LocalErpDatabase, body: Record<string, 
 }
 
 export type LocalCollectionKey = 'benefitParkirForms' | 'manpowerSchedules' | 'manpowerCerts' | 'parkingMembers' | 'parkingCardSignatures' | 'assetAudits' | 'accessCardAudits' | 'parkingCardAudits';
+const collectionLoadedAtMs = new Map<string, number>();
 export function loadLocalCollection<T>(key: LocalCollectionKey): T[] {
+  collectionLoadedAtMs.set(key, Date.now());
   const db = loadLocalErpDb();
   return (db[key] as unknown as T[]) ?? [];
 }
-export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[]): void {
+export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[], deletedIds: string[] = []): void {
   const db = loadLocalErpDb();
-  (db as unknown as Record<string, unknown>)[key] = items;
+  const current = ((db as unknown as Record<string, unknown>)[key] as Array<Record<string, unknown>>) ?? [];
+  const itemIds = new Set(items.map((r: any) => String(r?.id || '')));
+  const loadedAt = collectionLoadedAtMs.get(key) ?? 0;
+  // Record yang baru tiba dari device lain setelah panel memuat daftar
+  // tidak ikut terhapus oleh save array basi; penghapusan eksplisit dan
+  // record yang sudah terlihat saat load tetap terhapus seperti biasa.
+  const preserved = current.filter((rec) => {
+    const id = String(rec?.id || '');
+    if (!id || itemIds.has(id) || deletedIds.includes(id)) return false;
+    return getRemoteRecordArrivalMs(key, id) > loadedAt && loadedAt > 0;
+  });
+  (db as unknown as Record<string, unknown>)[key] = [...items, ...preserved];
+  collectionLoadedAtMs.set(key, Date.now());
   saveLocalErpDb(db, key);
 }
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === LOCAL_ERP_DB_STORAGE_KEY) {
+      // Tab lain menyimpan DB: cache tab ini basi, muat ulang saat dibaca.
+      inMemoryDbCache = null;
+      notifyLocalDataMutated('storage-remote');
+    }
+  });
   registerLocalDbAdapter({
     getDb: loadLocalErpDb,
     applyRemoteDbPatch,

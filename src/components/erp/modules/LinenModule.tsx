@@ -278,6 +278,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditNotice, setAuditNotice] = useState<string | null>(null);
 
+  const auditExportRangeTouchedRef = useRef(false);
   const linensRef = useRef(linens);
   const mutationsRef = useRef(mutations);
   const auditsRef = useRef(audits);
@@ -388,6 +389,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const rusakCount = linens.filter((x) => x.kondisi === 'Rusak').reduce((sum, x) => sum + linenPcs(x), 0);
   const hutangLinens = linens.filter((x) => x.status === 'Hutang');
   const returLinens = linens.filter((x) => x.status === 'Retur');
+  // Highlight Hutang/Retur dalam pcs (sama seperti Total/Baik/Rusak);
+  // jumlah record ditampilkan di sublabel agar cocok dengan daftar di bawahnya.
+  const hutangPcs = hutangLinens.reduce((sum, x) => sum + linenPcs(x), 0);
+  const returPcs = returLinens.reduce((sum, x) => sum + linenPcs(x), 0);
 
   const openCreateModal = () => {
     setError(null);
@@ -486,10 +491,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
       setError('Nama dan Tanda Tangan yang menyerahkan serta yang menerima wajib dilengkapi.');
       return;
     }
-    // Semantik stok Jumlah registrasi: Retur menambah stok; Hutang, Serah
-    // Terima Harian, dan Peminjaman mengurangi stok (tidak boleh di bawah 0).
+    // Semantik stok Jumlah registrasi: hanya Linen Hutang mengurangi stok
+    // dan mengubah status menjadi Hutang; Linen Retur memulihkan stok dan
+    // berstatus Retur. Serah Terima Harian dan Peminjaman hanya dicatat
+    // sebagai riwayat mutasi — stok dan status (termasuk Hutang) tidak berubah.
     const isRetur = mutJenis.includes('Retur');
-    if (!isRetur && target.jumlah !== undefined && qty > target.jumlah) {
+    const isHutang = mutJenis.includes('Hutang');
+    if (isHutang && target.jumlah !== undefined && qty > target.jumlah) {
       setError(
         `Jumlah Mutasi (${qty} pcs) melebihi stok Jumlah linen terdaftar (${target.jumlah} pcs). Stok tidak boleh di bawah 0.`,
       );
@@ -515,22 +523,24 @@ export function LinenModule({ userName }: LinenModuleProps) {
     };
     setMutations(persistMerged(LINEN_MUTATIONS_KEY, [newMut, ...mutations]));
 
-    const nextLinens: LinenItemRecord[] = linens.map((item) =>
-      item.id === target.id
-        ? {
-            ...item,
-            jumlah: isRetur
-              ? (item.jumlah ?? 0) + qty
-              : Math.max(0, (item.jumlah ?? qty) - qty),
-            status: (isRetur ? 'Retur' : 'Hutang') as LinenItemRecord['status'],
-            updatedAt: nowIso,
-          }
-        : item,
-    );
-    setLinens(persistMerged(LINEN_STORAGE_KEY, nextLinens));
+    if (isHutang || isRetur) {
+      const nextLinens: LinenItemRecord[] = linens.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              jumlah: isRetur
+                ? (item.jumlah ?? 0) + qty
+                : Math.max(0, (item.jumlah ?? qty) - qty),
+              status: (isRetur ? 'Retur' : 'Hutang') as LinenItemRecord['status'],
+              updatedAt: nowIso,
+            }
+          : item,
+      );
+      setLinens(persistMerged(LINEN_STORAGE_KEY, nextLinens));
+    }
 
     setMutasiOpen(false);
-    setTab(isRetur ? 'retur' : 'hutang');
+    setTab(isRetur ? 'retur' : isHutang ? 'hutang' : 'all');
   };
 
   const handleSaveAudit = (e: React.FormEvent) => {
@@ -596,18 +606,52 @@ export function LinenModule({ userName }: LinenModuleProps) {
     });
   }, [linens, hutangLinens, returLinens, tab, search, ownershipFilter, conditionFilter]);
 
+  // Satu sumber untuk tabel, KPI, dan Export Excel audit: pencarian +
+  // rentang tanggal yang sama (default bulan berjalan s/d hari ini),
+  // terurut tanggal audit terbaru lalu waktu simpan terbaru. Dengan begitu
+  // baris yang terlihat di tabel persis baris yang diekspor.
+  const displayedAudits = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    const from = auditExportFrom && auditExportTo && auditExportFrom > auditExportTo ? auditExportTo : auditExportFrom;
+    const to = auditExportFrom && auditExportTo && auditExportFrom > auditExportTo ? auditExportFrom : auditExportTo;
+    return audits
+      .filter((a) => {
+        const d = (a.tanggal || '').slice(0, 10);
+        if ((from && d < from) || (to && d > to)) return false;
+        if (!q) return true;
+        return (
+          a.namaLinen.toLowerCase().includes(q) ||
+          a.spesifikasi.toLowerCase().includes(q) ||
+          (a.ukuran || '').toLowerCase().includes(q) ||
+          (a.kepemilikan || '').toLowerCase().includes(q) ||
+          (a.inspectorName || '').toLowerCase().includes(q) ||
+          (a.ownerName || '').toLowerCase().includes(q) ||
+          (a.keterangan || '').toLowerCase().includes(q) ||
+          (a.hasil || '').toLowerCase().includes(q)
+        );
+      })
+      .sort(
+        (a, b) =>
+          String(b.tanggal || '').localeCompare(String(a.tanggal || '')) ||
+          String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+      );
+  }, [audits, auditSearch, auditExportFrom, auditExportTo]);
+
   const auditKpi = useMemo(() => {
-    // Hasil audit terakhir per record terdaftar yang unik (linenId; data lama
-    // memakai kode internal, terakhir gabungan nama+ukuran+spesifikasi+
-    // kepemilikan). Persen Sesuai dihitung dari record unik yang sudah
-    // diaudit, sehingga bisa mencapai 100% bila semua hasil terakhir Sesuai
-    // — termasuk record bernama sama yang masing-masing diaudit.
+    // Hasil audit paling mutakhir (tanggal audit terbaru, lalu simpan
+    // terbaru) per record terdaftar yang unik, di dalam rentang/pencarian
+    // yang sama dengan tabel & export. Persen Sesuai dihitung dari record
+    // unik yang sudah diaudit pada periode itu, sehingga bisa mencapai
+    // 100% bila semua hasil terakhir Sesuai — termasuk record bernama sama
+    // yang masing-masing diaudit. Satuan KPI adalah record, bukan pcs.
     const latestByRecord = new Map<string, LinenAuditRecord>();
-    for (const a of audits) {
+    for (const a of displayedAudits) {
       const k =
         a.linenId ||
         (a.kodeLinen || '').trim().toUpperCase() ||
         `${a.namaLinen}|${a.ukuran}|${a.spesifikasi}|${a.kepemilikan}`.toLowerCase();
+      // displayedAudits sudah terurut terbaru dulu, jadi entri pertama
+      // per record adalah hasil paling mutakhirnya.
       if (k && !latestByRecord.has(k)) latestByRecord.set(k, a);
     }
     let sesuai = 0;
@@ -619,23 +663,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     const denom = sesuai + tidakSesuai;
     const pct = denom > 0 ? ((sesuai / denom) * 100).toFixed(1) : '0.0';
     return { sesuai, tidakSesuai, pct };
-  }, [audits]);
-
-  const filteredAudits = useMemo(() => {
-    const q = auditSearch.trim().toLowerCase();
-    return audits.filter((a) => {
-      if (!q) return true;
-      return (
-        a.namaLinen.toLowerCase().includes(q) ||
-        a.spesifikasi.toLowerCase().includes(q) ||
-        (a.ukuran || '').toLowerCase().includes(q) ||
-        (a.kepemilikan || '').toLowerCase().includes(q) ||
-        (a.inspectorName || '').toLowerCase().includes(q) ||
-        (a.ownerName || '').toLowerCase().includes(q) ||
-        (a.keterangan || '').toLowerCase().includes(q)
-      );
-    });
-  }, [audits, auditSearch]);
+  }, [displayedAudits]);
 
   const linenExportColumns = [
     'Tanggal Penerimaan Linen',
@@ -667,10 +695,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     'Yang Menerima': x.receiverName,
   }));
 
-  const auditExportList = filteredAudits.filter((a) => {
-    const d = (a.tanggal || '').slice(0, 10);
-    return (!auditExportFrom || d >= auditExportFrom) && (!auditExportTo || d <= auditExportTo);
-  });
+  const auditExportList = displayedAudits;
 
   const handleExportAuditExcel = async () => {
     const { buildCorporateExcelReport } = await import('../../../utils/assetReportsExcel');
@@ -692,7 +717,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       filenameBase: 'Hasil-Audit-Linen-GA',
       sheetName: 'Laporan Hasil Audit Linen',
       reportTitle: 'LAPORAN HASIL AUDIT LINEN - UNIT GA',
-      periodLabel: `${fmtDateDisplay(auditExportFrom)} s/d ${fmtDateDisplay(auditExportTo)}`,
+      periodLabel: `${fmtDateDisplay(auditExportFrom > auditExportTo ? auditExportTo : auditExportFrom)} s/d ${fmtDateDisplay(auditExportFrom > auditExportTo ? auditExportFrom : auditExportTo)}`,
       generatedBy: userName,
       columns,
       rows: auditExportList.map((a) => ({
@@ -726,10 +751,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const rekapScopeLabel = isRekapFiltered ? 'Terfilter' : 'Semua';
   const tableHeading =
     tab === 'hutang'
-      ? `Daftar Linen Hutang (${rekapScopeLabel}) (${filteredLinens.length})`
+      ? `Daftar Linen Hutang (${rekapScopeLabel}) (${filteredLinens.length} record)`
       : tab === 'retur'
-        ? `Daftar Linen Retur (${rekapScopeLabel}) (${filteredLinens.length})`
-        : `Daftar Seluruh Linen (${rekapScopeLabel}) (${filteredLinens.length})`;
+        ? `Daftar Linen Retur (${rekapScopeLabel}) (${filteredLinens.length} record)`
+        : `Daftar Seluruh Linen (${rekapScopeLabel}) (${filteredLinens.length} record)`;
 
   const detailMutations = detailTarget
     ? mutations.filter((m) => m.linenId === detailTarget.id)
@@ -786,7 +811,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
         </button>
         <button
           type="button"
-          onClick={() => setSubMenu('audit')}
+          onClick={() => {
+            if (!auditExportRangeTouchedRef.current) {
+              setAuditExportFrom(getTodayIso().slice(0, 8) + '01');
+              setAuditExportTo(getTodayIso());
+            }
+            if (!auditNama && !auditKeterangan) setAuditTanggal(getTodayIso());
+            setSubMenu('audit');
+          }}
           className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors ${
             subMenu === 'audit'
               ? 'bg-blue-600 text-white'
@@ -1040,10 +1072,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     <Check className="w-5 h-5 stroke-[2.5]" />
                   </div>
                   <div>
-                    <div className="text-[11px] font-medium text-slate-500">Sesuai:</div>
+                    <div className="text-[11px] font-medium text-slate-500">Sesuai (record terakhir):</div>
                     <div className="text-lg font-extrabold text-[#00A859] tabular-nums">
                       {auditKpi.sesuai.toLocaleString('id-ID')}{' '}
+                      <span className="text-xs font-bold">record</span>{' '}
                       <span className="text-sm font-bold">({auditKpi.pct}%)</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Periode {fmtDateDisplay(auditExportFrom)} s/d {fmtDateDisplay(auditExportTo)}
                     </div>
                   </div>
                 </div>
@@ -1053,9 +1089,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="text-[11px] font-medium text-slate-500">Selisih/Tidak Sesuai:</div>
+                    <div className="text-[11px] font-medium text-slate-500">Selisih/Tidak Sesuai (record terakhir):</div>
                     <div className="text-lg font-extrabold text-rose-600 tabular-nums">
-                      {auditKpi.tidakSesuai.toLocaleString('id-ID')} Unit
+                      {auditKpi.tidakSesuai.toLocaleString('id-ID')}{' '}
+                      <span className="text-xs font-bold">record</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Periode {fmtDateDisplay(auditExportFrom)} s/d {fmtDateDisplay(auditExportTo)}
                     </div>
                   </div>
                 </div>
@@ -1063,7 +1103,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
 
               <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3.5">
                 <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  Daftar Hasil Audit Linen Terbaru
+                  Daftar Hasil Audit Linen Terbaru ({displayedAudits.length} record)
                 </h4>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="relative flex-1 min-w-[180px] max-w-xs">
@@ -1076,7 +1116,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                     />
                   </div>
-                  <div className="flex items-center gap-1"><MayapadaDatePicker value={auditExportFrom} onChange={setAuditExportFrom} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={auditExportTo} onChange={setAuditExportTo} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+                  <div className="flex items-center gap-1"><MayapadaDatePicker value={auditExportFrom} onChange={(val) => { auditExportRangeTouchedRef.current = true; setAuditExportFrom(val); }} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /><span className="text-xs">-</span><MayapadaDatePicker value={auditExportTo} onChange={(val) => { auditExportRangeTouchedRef.current = true; setAuditExportTo(val); }} className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
                   <button
                     type="button"
                     onClick={() => void handleExportAuditExcel()}
@@ -1103,14 +1143,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {filteredAudits.length === 0 ? (
+                      {displayedAudits.length === 0 ? (
                         <tr>
                           <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
-                            Belum ada hasil audit linen tersimpan.
+                            Belum ada hasil audit linen pada pencarian/periode ini.
                           </td>
                         </tr>
                       ) : (
-                        filteredAudits.map((row) => (
+                        displayedAudits.map((row) => (
                           <tr key={row.id}>
                             <td className="px-3 py-2.5 font-medium">{row.namaLinen}</td>
                             <td className="px-3 py-2.5">
@@ -1162,21 +1202,21 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 id: 'all' as const,
                 label: 'Total Seluruh Linen',
                 value: totalSeluruhLinen,
-                sub: `${baikCount} pcs Baik · ${rusakCount} pcs Rusak`,
+                sub: `${linens.length} record · ${baikCount} pcs Baik · ${rusakCount} pcs Rusak`,
                 color: 'text-[#0077B6] dark:text-sky-400',
               },
               {
                 id: 'hutang' as const,
                 label: 'Linen Hutang',
-                value: hutangLinens.length,
-                sub: 'Klik untuk melihat linen hutang',
+                value: hutangPcs,
+                sub: `${hutangLinens.length} record · Klik untuk melihat linen hutang`,
                 color: 'text-amber-600 dark:text-amber-400',
               },
               {
                 id: 'retur' as const,
                 label: 'Linen Retur',
-                value: returLinens.length,
-                sub: 'Klik untuk melihat linen retur',
+                value: returPcs,
+                sub: `${returLinens.length} record · Klik untuk melihat linen retur`,
                 color: 'text-emerald-600 dark:text-emerald-400',
               },
             ].map((card) => (
@@ -1191,7 +1231,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
               >
                 <div className="text-xs text-slate-500 dark:text-slate-400">{card.label}</div>
                 <div className={`text-3xl font-bold font-mono tabular-nums mt-1 ${card.color}`}>
-                  {card.value}
+                  {card.value.toLocaleString('id-ID')}{' '}
+                  <span className="text-sm font-bold">pcs</span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   {card.sub}
@@ -1657,7 +1698,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-2"
                     >
                       <div>
-                        <span className={`font-bold ${m.jenisMutasi === 'Hutang' ? 'text-amber-600' : 'text-emerald-600'}`}>
+                        <span className={`font-bold ${m.jenisMutasi.includes('Hutang') ? 'text-amber-600' : m.jenisMutasi.includes('Retur') ? 'text-emerald-600' : 'text-blue-600'}`}>
                           {m.jenisMutasi}
                         </span>{' '}
                         · {m.jumlah} pcs · {m.unitTujuan}

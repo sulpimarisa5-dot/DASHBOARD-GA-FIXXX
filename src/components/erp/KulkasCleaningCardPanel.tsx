@@ -95,6 +95,23 @@ function loadYearEntries(year: number): Record<string, KulkasSavedEntry> {
   }
 }
 
+// Gabung per slot (Minggu 2/4 tiap bulan): versi savedAt terbaru menang.
+// Mencegah isian slot lain dari perangkat lain hilang saat satu perangkat
+// menyimpan berdasarkan state yang belum menerima snapshot KV terbaru.
+function mergeYearEntries(
+  local: Record<string, KulkasSavedEntry>,
+  incoming: Record<string, KulkasSavedEntry>,
+): Record<string, KulkasSavedEntry> {
+  const merged: Record<string, KulkasSavedEntry> = { ...incoming };
+  for (const [key, entry] of Object.entries(local)) {
+    const prev = merged[key];
+    if (!prev || String(entry.savedAt || '') >= String(prev.savedAt || '')) {
+      merged[key] = entry;
+    }
+  }
+  return merged;
+}
+
 function saveYearEntries(year: number, entries: Record<string, KulkasSavedEntry>): void {
   const key = `${STORAGE_PREFIX}${year}`;
   try {
@@ -106,8 +123,9 @@ function saveYearEntries(year: number, entries: Record<string, KulkasSavedEntry>
 }
 
 export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelProps) {
-  const [selectedYear, setSelectedYear] = useState<number>(2027);
-  const [entries, setEntries] = useState<Record<string, KulkasSavedEntry>>(() => loadYearEntries(2027));
+  const initialYear = Math.min(2050, Math.max(2027, new Date().getFullYear()));
+  const [selectedYear, setSelectedYear] = useState<number>(initialYear);
+  const [entries, setEntries] = useState<Record<string, KulkasSavedEntry>>(() => loadYearEntries(initialYear));
   const [activeSlot, setActiveSlot] = useState<{ monthIndex: number; week: KulkasWeekSlot }>({
     monthIndex: 0,
     week: 2,
@@ -136,6 +154,8 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
 
+  const entriesRef = useRef(entries);
+  useEffect(() => { entriesRef.current = entries; }, [entries]);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const locationBoxRef = useRef<HTMLDivElement | null>(null);
@@ -167,8 +187,43 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
     const targetKey = `${STORAGE_PREFIX}${selectedYear}`;
     const onKvUpdated = (e: Event) => {
       const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
-      if (keys.includes(targetKey)) {
-        setEntries(loadYearEntries(selectedYear));
+      if (!keys.includes(targetKey)) return;
+      const stored = loadYearEntries(selectedYear);
+      const merged = mergeYearEntries(entriesRef.current, stored);
+      setEntries(merged);
+      if (JSON.stringify(merged) !== JSON.stringify(stored)) {
+        saveYearEntries(selectedYear, merged);
+      }
+      // Segarkan form slot aktif dari perangkat lain hanya bila pengguna
+      // belum mengubah form, agar ketikan yang sedang berjalan tidak hilang.
+      const form = formStateRef.current;
+      const key = slotKey(form.activeSlot.monthIndex, form.activeSlot.week);
+      const previous = entriesRef.current[key];
+      const next = merged[key];
+      const unchangedForm = !previous
+        ? !form.notes.trim() && !form.photo && !form.csSignature && !form.hkSignature
+        : form.location === previous.location &&
+          form.notes === previous.notes &&
+          JSON.stringify(form.photo) === JSON.stringify(previous.photo) &&
+          form.csName === previous.csName &&
+          form.csSignature === previous.csSignature &&
+          form.hkName === previous.hkName &&
+          form.hkSignature === previous.hkSignature;
+      if (unchangedForm && JSON.stringify(previous) !== JSON.stringify(next)) {
+        if (next) {
+          setLocation(next.location);
+          setNotes(next.notes);
+          setPhoto(next.photo);
+          setCsName(next.csName);
+          setCsSignature(next.csSignature);
+          setHkName(next.hkName);
+          setHkSignature(next.hkSignature);
+        } else {
+          setNotes('');
+          setPhoto(null);
+          setCsSignature('');
+          setHkSignature('');
+        }
       }
     };
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
@@ -185,6 +240,9 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
+
+  const formStateRef = useRef({ location, notes, photo, csName, csSignature, hkName, hkSignature, activeSlot });
+  formStateRef.current = { location, notes, photo, csName, csSignature, hkName, hkSignature, activeSlot };
 
   const handleSelectSlot = (monthIndex: number, week: KulkasWeekSlot) => {
     setActiveSlot({ monthIndex, week });
@@ -210,6 +268,14 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
 
   const handlePhotoFile = async (file: File | null | undefined) => {
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ type: 'err', text: 'Bukti dokumentasi harus berupa file gambar.' });
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setFeedback({ type: 'err', text: 'Ukuran foto asli melebihi 15 MB. Gunakan foto dengan ukuran lebih kecil.' });
+      return;
+    }
     setCompressing(true);
     setFeedback(null);
     try {
@@ -284,7 +350,12 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
       savedAt: new Date().toISOString(),
     };
 
-    const nextEntries = { ...entries, [key]: payload };
+    const nextEntries = mergeYearEntries(
+      { ...entries, [key]: payload },
+      loadYearEntries(selectedYear),
+    );
+    // Payload yang baru disimpan selalu menang untuk slot ini.
+    nextEntries[key] = payload;
     setEntries(nextEntries);
     saveYearEntries(selectedYear, nextEntries);
     setFeedback({

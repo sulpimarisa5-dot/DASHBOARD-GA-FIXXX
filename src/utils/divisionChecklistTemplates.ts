@@ -364,7 +364,12 @@ export function saveDivisionChecklistState(
   if (typeof window === 'undefined') return;
   const key = getDivisionChecklistStorageKey(state.divisionId, state.dateIso);
   const payload = { ...state, updatedAt: new Date().toISOString() };
-  window.localStorage.setItem(key, JSON.stringify(payload));
+  try {
+    window.localStorage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Kuota lokal penuh (foto bukti): tetap sinkronkan ke cloud di bawah,
+    // jangan sampai simpan checklist gagal total.
+  }
   if (emitSyncEvent) {
     syncKvValueToCloud(key, payload, `checklist-${state.divisionId}`);
     window.dispatchEvent(

@@ -37,7 +37,16 @@ import type {
 import { erpApi } from '../../../utils/erpApi';
 import { getMortuaryMissingFields, hasModulePermission } from '../../../utils/erpLogic';
 import { exportMortuaryPatientToPdf, exportRowsToExcel } from '../../../utils/exportUtils';
-import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../../utils/imageCompress';
+import {
+  compressImageFileToJpeg,
+  compressServiceEvidenceFile,
+  resolveEvidenceBlobUrl,
+  type CompressedCameraPhoto,
+} from '../../../utils/imageCompress';
+
+const MAX_MORTUARY_DOC_PHOTOS = 10;
+const MAX_ATTACHMENT_ORIGINAL_BYTES = 15 * 1024 * 1024;
+const MAX_ATTACHMENT_RAW_BYTES = 2_200_000;
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SignaturePad } from '../SignaturePad';
@@ -480,26 +489,49 @@ export function MortuaryModule({
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
-    setDocumentationPhotos((prev) => [
-      ...prev,
-      {
-        dataUrl: photo.dataUrl,
-        fileName: photo.fileName,
-        sizeBytes: photo.sizeBytes,
-      },
-    ]);
+    if (documentationPhotos.length >= MAX_MORTUARY_DOC_PHOTOS) {
+      setError(`Maksimal ${MAX_MORTUARY_DOC_PHOTOS} foto bukti dokumentasi.`);
+      return;
+    }
+    setDocumentationPhotos((prev) =>
+      prev.length >= MAX_MORTUARY_DOC_PHOTOS
+        ? prev
+        : [
+            ...prev,
+            {
+              dataUrl: photo.dataUrl,
+              fileName: photo.fileName,
+              sizeBytes: photo.sizeBytes,
+            },
+          ],
+    );
   };
 
   const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
     if (files.length === 0) return;
+    if (documentationPhotos.length + files.length > MAX_MORTUARY_DOC_PHOTOS) {
+      setError(
+        `Maksimal ${MAX_MORTUARY_DOC_PHOTOS} foto bukti dokumentasi (sudah ada ${documentationPhotos.length}).`,
+      );
+      return;
+    }
+    const invalid = files.find((f) => !f.type.startsWith('image/') || f.size > MAX_ATTACHMENT_ORIGINAL_BYTES);
+    if (invalid) {
+      setError(
+        !invalid.type.startsWith('image/')
+          ? 'Bukti dokumentasi dari galeri harus berupa file gambar.'
+          : 'Ukuran foto asli melebihi 15 MB. Gunakan foto dengan ukuran lebih kecil.',
+      );
+      return;
+    }
     setError(null);
     setCompressingGallery(true);
     try {
       const compressedList: MortuaryDocumentationPhoto[] = [];
       for (const file of files) {
-        const compressed = await compressImageFileToJpeg(file, 'mortuary_galeri');
+        const compressed = await compressImageFileToJpeg(file, 'mortuary_galeri', 1280, 320_000);
         compressedList.push({
           dataUrl: compressed.dataUrl,
           fileName: compressed.fileName,
@@ -679,24 +711,50 @@ export function MortuaryModule({
 
   const handleFileUpload = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const result = String(reader.result || '');
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      try {
-        const up = await erpApi.uploadAttachment(token, {
-          entityType: 'mortuary',
-          fileName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          dataBase64: base64,
-        });
-        setEditAttachmentId(up.id);
-        setEditAttachmentLabel(up.fileName);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal mengunggah berkas.');
+    setError(null);
+    try {
+      if (file.size > MAX_ATTACHMENT_ORIGINAL_BYTES) {
+        throw new Error('Ukuran berkas asli melebihi 15 MB. Gunakan berkas dengan ukuran lebih kecil.');
       }
-    };
-    reader.readAsDataURL(file);
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      let fileName = file.name;
+      let mimeType = file.type || 'application/octet-stream';
+      let dataBase64: string;
+      if (isPdf || file.type.startsWith('image/')) {
+        // PDF digzip / gambar dikompresi JPEG dengan batas hasil 2,2 MB,
+        // sama seperti bukti servis. PDF gzip disimpan dengan mime
+        // application/gzip agar unduhan bisa mengembalikannya ke PDF asli.
+        const compressed = await compressServiceEvidenceFile(file, 'mortuary_lampiran');
+        fileName = compressed.fileName;
+        mimeType = compressed.compression === 'gzip' ? 'application/gzip' : compressed.mimeType;
+        dataBase64 = compressed.dataUrl.includes(',')
+          ? compressed.dataUrl.split(',')[1]
+          : compressed.dataUrl;
+      } else {
+        if (file.size > MAX_ATTACHMENT_RAW_BYTES) {
+          throw new Error(
+            'Ukuran berkas selain PDF/gambar maksimal 2,2 MB. Gunakan berkas dengan ukuran lebih kecil.',
+          );
+        }
+        const result = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Gagal membaca berkas.'));
+          reader.readAsDataURL(file);
+        });
+        dataBase64 = result.includes(',') ? result.split(',')[1] : result;
+      }
+      const up = await erpApi.uploadAttachment(token, {
+        entityType: 'mortuary',
+        fileName,
+        mimeType,
+        dataBase64,
+      });
+      setEditAttachmentId(up.id);
+      setEditAttachmentLabel(up.fileName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunggah berkas.');
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -727,12 +785,20 @@ export function MortuaryModule({
   const handleDownloadAttachment = async (attId: string) => {
     try {
       const att = await erpApi.getAttachment(token, attId);
+      const dataUrl = `data:${att.mimeType};base64,${att.dataBase64}`;
+      // Lampiran PDF terkompresi gzip dikembalikan ke PDF asli saat diunduh.
+      const href = await resolveEvidenceBlobUrl(
+        dataUrl,
+        att.mimeType === 'application/gzip' ? 'gzip' : undefined,
+        'application/pdf',
+      );
       const a = document.createElement('a');
-      a.href = `data:${att.mimeType};base64,${att.dataBase64}`;
+      a.href = href;
       a.download = att.fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      if (href.startsWith('blob:')) window.setTimeout(() => URL.revokeObjectURL(href), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengunduh lampiran.');
     }
@@ -1734,7 +1800,7 @@ export function MortuaryModule({
                         Bukti Dokumentasi
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Ambil foto langsung melalui kamera atau pilih dari galeri perangkat dengan kompresi otomatis (auto-compress).
+                        Ambil foto langsung melalui kamera atau pilih dari galeri perangkat dengan kompresi otomatis (auto-compress, maks. {MAX_MORTUARY_DOC_PHOTOS} foto).
                       </p>
                     </div>
 
@@ -2334,14 +2400,14 @@ export function MortuaryModule({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold mb-1">Lampiran Dokumen (Opsional)</label>
+              <label className="block text-xs font-semibold mb-1">Lampiran Dokumen (Opsional, PDF/gambar dikompresi maks. hasil 2,2 MB)</label>
               <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900">
                 <FileUp className="w-4 h-4 text-[#1D63B8]" />
                 <span>{editAttachmentLabel || 'Unggah Berkas / Surat Keterangan'}</span>
                 <input
                   type="file"
                   className="hidden"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0])}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void handleFileUpload(f); }}
                 />
               </label>
             </div>

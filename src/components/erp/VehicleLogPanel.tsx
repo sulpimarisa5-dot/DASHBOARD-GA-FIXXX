@@ -13,7 +13,13 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
+import {
+  DATA_CLEAR_CUTOFF_MS,
+  KV_UPDATED_EVENT,
+  loadStrippedRecordKeys,
+  saveStrippedRecordKeys,
+  syncKvRecordsToCloud,
+} from '../../utils/realtimeSync';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { SignaturePad } from './SignaturePad';
@@ -46,6 +52,7 @@ interface VehicleInOutLogRecord {
   signerName: string;
   signatureData: string;
   createdAt: string;
+  updatedAtMs?: number;
 }
 
 interface VehicleLogPanelProps {
@@ -169,43 +176,95 @@ function getCompletedDepartureIds(source: VehicleInOutLogRecord[]): Set<string> 
   return resolved;
 }
 
-function loadLogs(): VehicleInOutLogRecord[] {
+function logTimestampMs(item: VehicleInOutLogRecord): number {
+  return Math.max(
+    Number(item.updatedAtMs) || 0,
+    Date.parse(item.createdAt || '') || 0,
+  );
+}
+function readDeletedLogIds(): Record<string, number> {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return (parsed as VehicleInOutLogRecord[]).map((item) => ({
+    const parsed = JSON.parse(window.localStorage.getItem(`${STORAGE_KEY}__deletedIds`) || '{}') as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch { return {}; }
+}
+function normalizeLogs(items: VehicleInOutLogRecord[]): VehicleInOutLogRecord[] {
+  const deleted = readDeletedLogIds();
+  const byId = new Map<string, VehicleInOutLogRecord>();
+  for (const item of items) {
+    if (!item?.id || deleted[item.id]) continue;
+    // Log sebelum pengosongan 30 Des tidak hidup lagi; tanpa timestamp
+    // tidak bisa dibuktikan lama, tetap dipertahankan.
+    const ts = logTimestampMs(item);
+    if (ts > 0 && ts <= DATA_CLEAR_CUTOFF_MS) continue;
+    const normalized = {
       ...item,
+      photos: Array.isArray(item.photos) ? item.photos : [],
       kmEnd:
         item.kmEnd === null || item.kmEnd === undefined
           ? null
           : item.tripDetail === 'Berangkat' && Number(item.kmEnd) === 0
             ? null
             : Number(item.kmEnd),
-    }));
+    };
+    const existing = byId.get(item.id);
+    if (!existing || logTimestampMs(normalized) >= logTimestampMs(existing)) {
+      byId.set(item.id, normalized);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => logTimestampMs(b) - logTimestampMs(a));
+}
+function loadLogs(): VehicleInOutLogRecord[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return normalizeLogs(parsed as VehicleInOutLogRecord[]);
   } catch {
     return [];
   }
 }
 
-function persistLogs(logs: VehicleInOutLogRecord[]): void {
+function persistLogs(logs: VehicleInOutLogRecord[], deletedIds: string[] = []): VehicleInOutLogRecord[] {
+  // Merge per-record dengan isi localStorage terkini: save dari state basi
+  // (tab/device lain baru menambah log) tidak menghapus log tersebut.
+  // Penghapusan hanya lewat deletedIds eksplisit + tombstone persisten.
+  const deleted = readDeletedLogIds();
+  for (const id of deletedIds) deleted[id] = Date.now();
+  try { window.localStorage.setItem(`${STORAGE_KEY}__deletedIds`, JSON.stringify(deleted)); } catch {}
+  const merged = normalizeLogs([...logs, ...loadLogs()]);
+  let stored = merged;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
-  } catch {
-    // Kuota penuh: bebaskan backup DB lama, lalu simpan tanpa foto besar
-    // agar record log tetap bertahan setelah refresh.
-    try { window.localStorage.removeItem('mhkn_ga_standalone_db_backup_v1'); } catch {}
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
-    } catch {
-      try {
-        const slim = logs.map((l) => ({ ...l, photos: [], signatureData: '' }));
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
-      } catch {}
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    const stripped = loadStrippedRecordKeys();
+    let changed = false;
+    for (const k of Array.from(stripped)) {
+      if (k.startsWith(`kv:${STORAGE_KEY}:`)) { stripped.delete(k); changed = true; }
     }
+    if (changed) saveStrippedRecordKeys(stripped);
+  } catch {
+    // Kuota penuh: simpan slim HANYA lokal dan tandai stripped agar versi
+    // tanpa foto/TTD ini tidak menimpa cloud. Backup DB tidak dihapus.
+    try {
+      stored = merged.map((l) => ({ ...l, photos: [], signatureData: '' }));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+      const stripped = loadStrippedRecordKeys();
+      for (const l of merged) {
+        if (l.photos.length > 0 || l.signatureData) stripped.add(`kv:${STORAGE_KEY}:${l.id}`);
+      }
+      saveStrippedRecordKeys(stripped);
+    } catch { /* data tetap di state + antrean sync */ }
   }
-  try { syncKvValueToCloud(STORAGE_KEY, logs, 'vehicle-log'); } catch {}
+  try {
+    syncKvRecordsToCloud(
+      STORAGE_KEY,
+      merged as unknown as Array<Record<string, unknown>>,
+      deletedIds,
+      'vehicle-log',
+    );
+  } catch {}
+  return stored;
 }
 
 export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
@@ -374,7 +433,13 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
   };
 
   const handleCameraCapture = (photo: CompressedCameraPhoto) => {
-    setPhotos((prev) => [...prev, photo]);
+    if (photos.length >= 10) {
+      setFeedback({ type: 'err', text: 'Maksimal 10 foto dokumentasi per catatan.' });
+    } else if ((photo.dataUrl?.length ?? 0) > 900_000) {
+      setFeedback({ type: 'err', text: 'Foto terlalu besar, ambil ulang dengan jarak/resolusi lebih kecil.' });
+    } else {
+      setPhotos((prev) => [...prev, photo]);
+    }
     setCameraOpen(false);
   };
 
@@ -384,11 +449,11 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
     setFeedback(null);
     try {
       const nextPhotos: CompressedCameraPhoto[] = [];
-      for (const file of Array.from(files)) {
+      for (const file of Array.from(files).slice(0, 10)) {
         const compressed = await compressImageFileToJpeg(file, 'log_kendaraan', 1000, 120_000);
-        nextPhotos.push(compressed);
+        if ((compressed.dataUrl?.length ?? 0) <= 900_000) nextPhotos.push(compressed);
       }
-      setPhotos((prev) => [...prev, ...nextPhotos]);
+      setPhotos((prev) => [...prev, ...nextPhotos].slice(0, 10));
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -508,11 +573,11 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       signerName: signerName.trim(),
       signatureData,
       createdAt: new Date().toISOString(),
+      updatedAtMs: Date.now(),
     };
 
     const nextLogs = [newRecord, ...logs];
-    setLogs(nextLogs);
-    persistLogs(nextLogs);
+    setLogs(persistLogs(nextLogs));
 
     if (effectiveDetail === 'Berangkat') {
       setFeedback({
@@ -560,8 +625,7 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
 
   const handleDeleteLog = (id: string) => {
     const nextLogs = logs.filter((item) => item.id !== id);
-    setLogs(nextLogs);
-    persistLogs(nextLogs);
+    setLogs(persistLogs(nextLogs, [id]));
     if (previewRecord?.id === id) setPreviewRecord(null);
   };
 

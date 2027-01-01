@@ -267,8 +267,18 @@ export function DashboardModule({
   });
   const handleDismissMortuaryFinding = (id: string) => {
     setDismissedMortuaryFindingIds((prev) => {
-      if (prev.includes(id)) return prev;
-      const next = [...prev, id];
+      // Union dengan storage terkini agar sembunyian dari perangkat lain
+      // tidak tertimpa state lama di perangkat ini.
+      let stored: string[] = [];
+      try {
+        const raw = localStorage.getItem('mhkn_dismissed_mortuary_apd_findings_v1');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) stored = parsed.filter((x): x is string => typeof x === 'string');
+      } catch {
+        stored = [];
+      }
+      const next = Array.from(new Set([...stored, ...prev, id]));
+      if (next.length === prev.length && prev.includes(id)) return prev;
       try {
         localStorage.setItem('mhkn_dismissed_mortuary_apd_findings_v1', JSON.stringify(next));
       } catch {
@@ -289,7 +299,11 @@ export function DashboardModule({
         const raw = localStorage.getItem('mhkn_dismissed_mortuary_apd_findings_v1');
         const parsed = raw ? JSON.parse(raw) : [];
         if (Array.isArray(parsed)) {
-          setDismissedMortuaryFindingIds(parsed.filter((x): x is string => typeof x === 'string'));
+          const incoming = parsed.filter((x): x is string => typeof x === 'string');
+          setDismissedMortuaryFindingIds((prev) => {
+            const merged = Array.from(new Set([...prev, ...incoming]));
+            return merged.length === prev.length ? prev : merged;
+          });
         }
       } catch {
         // ignore
@@ -798,10 +812,15 @@ export function DashboardModule({
       e.target.value = '';
       return;
     }
+    if (file.size > 15 * 1024 * 1024) {
+      setActionError('Ukuran foto asli melebihi 15 MB. Gunakan foto dengan ukuran lebih kecil.');
+      e.target.value = '';
+      return;
+    }
     setActionError(null);
     setTourPhotoUploading(true);
     try {
-      const compressed = await compressImageFileToJpeg(file, 'facility_tour_galeri', 1280);
+      const compressed = await compressImageFileToJpeg(file, 'facility_tour_galeri', 1280, 320_000);
       await uploadCompressedTourPhoto(compressed);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Gagal mengompresi atau mengunggah foto bukti temuan.');

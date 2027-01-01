@@ -463,13 +463,13 @@ export async function exportParkingCardAuditExcel(opts: {
     const d = parkingAuditDateOf(e);
     return Boolean(d) && (!from || d >= from) && (!to || d <= to);
   });
-  // KPI = keadaan terkini keseluruhan (sama layar), bukan hanya rentang
-  // filter, resolved per card by resolveParkingCardAuditState: a card Ada
+  // KPI = keadaan pada periode filter (sama layar Hasil Audit), resolved per card by resolveParkingCardAuditState: a card Ada
   // di Pasien or Rusak/Hilang is never also Ada di Regist, returned loans
   // (manual or Benefit Pulang) are closed, and with registeredCardKeys the
   // KPI only counts registered cards so it can never exceed the total.
-  const auditState = resolveParkingCardAuditState(allEntries, {
-    benefitRecords,
+  const periodBenefit = (benefitRecords || []).filter((r:any)=>!to || String(r.tanggal||'').slice(0,10)<=to).map((r:any)=> r.section==='pulang' && to && String(r.tanggalPenerimaanKembali||r.tanggalKembali||'').slice(0,10)>to ? {...r,section:'rwi'} : r);
+  const auditState = resolveParkingCardAuditState(entries, {
+    benefitRecords: periodBenefit,
     registeredCardKeys,
   });
   const adaDiPosCount = auditState.registMap.size;

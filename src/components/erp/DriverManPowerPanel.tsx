@@ -107,6 +107,11 @@ function getCertStatus(expiryDate: string): 'Aktif' | 'Segera Habis' | 'Kedaluwa
 function loadList<T>(key: string): T[] {
   const coll = key === SCHEDULES_KEY ? loadLocalCollection<T>('manpowerSchedules') : loadLocalCollection<T>('manpowerCerts');
   if (coll.length) return coll;
+  // Koleksi kosong bisa berarti semua dihapus / pengosongan 30 Des:
+  // legacy localStorage hanya dipakai bila belum pernah ada penanda migrasi.
+  try {
+    if (window.localStorage.getItem(`${key}__migrated`)) return [];
+  } catch {}
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return [];
@@ -117,9 +122,12 @@ function loadList<T>(key: string): T[] {
   }
 }
 
-function saveList<T>(key: string, items: T[]): void {
-  saveLocalCollection(key === SCHEDULES_KEY ? 'manpowerSchedules' : 'manpowerCerts', items);
-  try { window.localStorage.setItem(key, JSON.stringify(items)); } catch { /* ignore */ }
+function saveList<T>(key: string, items: T[], deletedIds: string[] = []): void {
+  saveLocalCollection(key === SCHEDULES_KEY ? 'manpowerSchedules' : 'manpowerCerts', items, deletedIds);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+    window.localStorage.setItem(`${key}__migrated`, '1');
+  } catch { /* ignore */ }
 }
 
 export function DriverManPowerPanel({
@@ -281,7 +289,7 @@ export function DriverManPowerPanel({
   const handleDeleteSchedule = (id: string) => {
     const next = schedules.filter((item) => item.id !== id);
     setSchedules(next);
-    saveList(SCHEDULES_KEY, next);
+    saveList(SCHEDULES_KEY, next, [id]);
   };
 
   const handleExportSchedulesExcel = () => {
@@ -381,7 +389,7 @@ export function DriverManPowerPanel({
   const handleDeleteCert = (id: string) => {
     const next = certs.filter((item) => item.id !== id);
     setCerts(next);
-    saveList(CERTS_KEY, next);
+    saveList(CERTS_KEY, next, [id]);
   };
 
   const handleExportCertsExcel = () => {

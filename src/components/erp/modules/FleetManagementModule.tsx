@@ -60,6 +60,7 @@ import {
   exportVehicleCardUsageExcel,
   normalizeUsageDateIso,
 } from '../../../utils/vehicleUsageExcel';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../../utils/realtimeSync';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { DriverManPowerPanel } from '../DriverManPowerPanel';
 import { TransportationChecklistMonitorCard } from '../TransportationChecklistMonitorCard';
@@ -2423,11 +2424,21 @@ function loadDismissedFindingIds(): Set<string> {
 
 function saveDismissedFindingIds(ids: Set<string>) {
   if (typeof window === 'undefined') return;
+  // Union dengan isi storage terkini: temuan yang disembunyikan dari
+  // perangkat lain tidak muncul lagi hanya karena perangkat ini menyimpan
+  // berdasarkan state lama. Tidak ada fitur menampilkan kembali, jadi
+  // union aman.
+  const merged = new Set<string>([...loadDismissedFindingIds(), ...ids]);
   try {
-    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    window.localStorage.setItem(DISMISSED_FINDINGS_STORAGE_KEY, JSON.stringify(Array.from(merged)));
   } catch {
     // ignore storage quota errors
   }
+  syncKvValueToCloud(
+    DISMISSED_FINDINGS_STORAGE_KEY,
+    Array.from(merged),
+    'fleet-findings-dismiss',
+  );
 }
 
 function FleetFindingsSection({
@@ -2445,6 +2456,18 @@ function FleetFindingsSection({
 }) {
   const [tab, setTab] = useState<'daily' | 'weekly' | 'periodik'>('daily');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedFindingIds());
+  useEffect(() => {
+    const onKvUpdated = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (!keys.includes(DISMISSED_FINDINGS_STORAGE_KEY)) return;
+      setDismissedIds((prev) => {
+        const merged = new Set<string>([...prev, ...loadDismissedFindingIds()]);
+        return merged.size === prev.size ? prev : merged;
+      });
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+  }, []);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const nowForFindings = new Date();
   const [findingStart, setFindingStart] = useState(

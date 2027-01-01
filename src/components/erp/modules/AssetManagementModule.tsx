@@ -2400,6 +2400,14 @@ export function AssetManagementModule({
             onSubmit={async (e) => {
               e.preventDefault();
               setError(null);
+              if (!pemusnahan.beritaAcaraPdf) {
+                setError('Upload PDF Berita Acara wajib dilengkapi.');
+                return;
+              }
+              if (pemusnahan.beritaAcaraPdf.length > 3_100_000) {
+                setError('Ukuran PDF Berita Acara setelah kompresi melebihi 2,2 MB. Upload ulang PDF dengan ukuran lebih kecil.');
+                return;
+              }
               if (
                 !pemusnahan.senderSignName.trim() ||
                 !pemusnahan.senderSignature ||
@@ -2449,48 +2457,78 @@ export function AssetManagementModule({
               <input
                 type="file"
                 accept="application/pdf"
-                required
                 className="w-full mt-2 text-xs"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
+                  e.target.value = '';
                   if (!f) return;
+                  setError(null);
+                  const MAX_BA_ORIGINAL_BYTES = 15 * 1024 * 1024;
+                  const MAX_BA_COMPRESSED_BYTES = 2_200_000;
+                  const MAX_BA_PAGES = 20;
                   try {
+                    if (!(f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))) {
+                      throw new Error('Lampiran Berita Acara harus berupa file PDF.');
+                    }
+                    if (f.size > MAX_BA_ORIGINAL_BYTES) {
+                      throw new Error('Ukuran PDF Berita Acara asli melebihi 15 MB. Gunakan PDF dengan ukuran lebih kecil.');
+                    }
                     const { PDFDocument } = await import('pdf-lib');
                     const bytes = new Uint8Array(await f.arrayBuffer());
-                    let compressed: Uint8Array;
+                    let compressed: Uint8Array | null = null;
                     try {
                       const pdfjs: any = await import('pdfjs-dist');
                       pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
                       const src = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-                      const outPdf = await PDFDocument.create();
-                      for (let i=1;i<=src.numPages;i++) {
-                        const page = await src.getPage(i);
-                        const viewport = page.getViewport({ scale: 1.5 });
-                        const canvas = document.createElement('canvas'); canvas.width=viewport.width; canvas.height=viewport.height;
-                        const ctx = canvas.getContext('2d')!;
-                        await page.render({ canvasContext: ctx, viewport }).promise;
-                        const jpg = await new Promise<Blob>((res)=>canvas.toBlob((b)=>res(b!),'image/jpeg',0.65));
-                        const img = await outPdf.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
-                        const pg = outPdf.addPage([viewport.width/1.5, viewport.height/1.5]);
-                        pg.drawImage(img,{x:0,y:0,width:pg.getWidth(),height:pg.getHeight()});
+                      if (src.numPages > MAX_BA_PAGES) {
+                        throw new Error(`PDF Berita Acara maksimal ${MAX_BA_PAGES} halaman (file ini ${src.numPages} halaman).`);
                       }
-                      compressed = await outPdf.save({ useObjectStreams: true });
-                    } catch {
+                      // Turunkan skala/kualitas bertahap sampai hasil
+                      // kompresi muat batas, bukan menyimpan scan mentah
+                      // tanpa batas ke data aset.
+                      for (const [scale, quality] of [[1.5, 0.65], [1.2, 0.55], [1.0, 0.5], [0.8, 0.42]] as const) {
+                        const outPdf = await PDFDocument.create();
+                        for (let i=1;i<=src.numPages;i++) {
+                          const page = await src.getPage(i);
+                          const viewport = page.getViewport({ scale });
+                          const canvas = document.createElement('canvas'); canvas.width=viewport.width; canvas.height=viewport.height;
+                          const ctx = canvas.getContext('2d')!;
+                          await page.render({ canvasContext: ctx, viewport }).promise;
+                          const jpg = await new Promise<Blob>((res, rej)=>canvas.toBlob((b)=>(b ? res(b) : rej(new Error('Gagal mengompresi halaman PDF.'))),'image/jpeg',quality));
+                          const img = await outPdf.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+                          const pg = outPdf.addPage([viewport.width/scale, viewport.height/scale]);
+                          pg.drawImage(img,{x:0,y:0,width:pg.getWidth(),height:pg.getHeight()});
+                        }
+                        compressed = await outPdf.save({ useObjectStreams: true });
+                        if (compressed.length <= MAX_BA_COMPRESSED_BYTES) break;
+                      }
+                    } catch (err) {
+                      if (err instanceof Error && err.message.includes('maksimal')) throw err;
                       const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+                      if (pdf.getPageCount() > MAX_BA_PAGES) {
+                        throw new Error(`PDF Berita Acara maksimal ${MAX_BA_PAGES} halaman (file ini ${pdf.getPageCount()} halaman).`);
+                      }
                       pdf.setTitle(''); pdf.setAuthor(''); pdf.setSubject(''); pdf.setKeywords([]); pdf.setProducer(''); pdf.setCreator('');
                       compressed = await pdf.save({ useObjectStreams: true });
                     }
-                    const out = compressed.length < bytes.length ? compressed : bytes;
-                    let binary=''; out.forEach((b)=>{binary+=String.fromCharCode(b);});
+                    const out = compressed && compressed.length < bytes.length ? compressed : bytes;
+                    if (out.length > MAX_BA_COMPRESSED_BYTES) {
+                      throw new Error('Ukuran PDF Berita Acara setelah kompresi melebihi 2,2 MB. Gunakan PDF scan dengan resolusi/ukuran lebih kecil.');
+                    }
+                    let binary='';
+                    for (let i=0;i<out.length;i+=0x8000) {
+                      binary += String.fromCharCode(...out.subarray(i, i + 0x8000));
+                    }
                     setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: `data:application/pdf;base64,${btoa(binary)}` }));
-                  } catch {
-                    const r = new FileReader();
-                    r.onload = () => setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: String(r.result || '') }));
-                    r.readAsDataURL(f);
+                  } catch (err) {
+                    setPemusnahan((prev) => ({ ...prev, beritaAcaraPdf: '' }));
+                    setError(err instanceof Error ? err.message : 'Gagal memproses PDF Berita Acara.');
                   }
                 }}
               />
-              {pemusnahan.beritaAcaraPdf && <span className="text-[11px] text-emerald-600">PDF Berita Acara terlampir (akan otomatis digabung ke hasil Export PDF)</span>}
+              <span className="text-[11px] text-slate-500">PDF maks. 15 MB / 20 halaman, dikompresi otomatis maks. hasil 2,2 MB.</span>
+              {pemusnahan.beritaAcaraPdf && <span className="block text-[11px] text-emerald-600">PDF Berita Acara terlampir (akan otomatis digabung ke hasil Export PDF)</span>}
+              {error && <span className="block text-[11px] font-semibold text-rose-600">{error}</span>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
               <SignaturePad
