@@ -252,7 +252,7 @@ test('dashboard access rules enforce full Super Admin, Admin division scope, and
 
   // Super Admin accesses overview + Rapor Kendaraan + all 6 operational sub-menus
   const superMenus = getAllowedDashboardMenus('SUPER_ADMIN', 'usr-superadmin-01', rules);
-  assert.equal(superMenus.length, 8);
+  assert.equal(superMenus.length, 9);
   assert.equal(canAccessDashboardSubMenu('SUPER_ADMIN', 'usr-superadmin-01', 'dashboard-rapor-kendaraan', rules), true);
   assert.equal(resolveEffectiveUserDivision('SUPER_ADMIN', 'Security', rules), 'Semua Bagian');
   assert.equal(canMutateDashboardSubMenu('SUPER_ADMIN', 'usr-superadmin-01', 'dashboard-work-program', 'update', rules), true);
@@ -414,28 +414,28 @@ test('formatIndonesianMonthYear and all 5 daily vehicle checklist templates matc
     AMBULANCE_HYGIENE_TEMPLATE.reduce((acc, s) => acc + s.items.length, 0),
     18,
   );
-  // 4. Ceklis Kendaraan Ambulance Operasional (40 items)
+  // 4. Ceklis Kendaraan Ambulance Operasional (44 items)
   assert.equal(
     AMBULANCE_OPERATIONAL_TEMPLATE.reduce((acc, s) => acc + s.items.length, 0),
-    40,
+    44,
   );
-  // 5a. Ceklis Kendaraan Mobil Operasional (46 items)
+  // 5a. Ceklis Kendaraan Mobil Operasional (48 items)
   assert.equal(
     MOBIL_OPERATIONAL_TEMPLATE.reduce((acc, s) => acc + s.items.length, 0),
-    46,
+    48,
   );
-  // 5b. Ceklis Kendaraan Motor Operasional (30 items)
+  // 5b. Ceklis Kendaraan Motor Operasional (32 items)
   assert.deepEqual(
     MOTOR_OPERATIONAL_TEMPLATE.map((s) => s.section),
     ['KETERSEDIAAN ASSET', 'TES FUNGSI', 'PENGECEKAN', 'APD'],
   );
   assert.equal(
     MOTOR_OPERATIONAL_TEMPLATE.reduce((acc, s) => acc + s.items.length, 0),
-    30,
+    32,
   );
 });
 
-test('ROLE_MATRIX_TREE defines revised 7-group hierarchy and 26 leaf keys', () => {
+test('ROLE_MATRIX_TREE defines revised 7-group hierarchy and 28 leaf keys', () => {
   assert.equal(ROLE_MATRIX_TREE.length, 7);
   assert.deepEqual(
     ROLE_MATRIX_TREE.map((g) => g.label),
@@ -451,10 +451,10 @@ test('ROLE_MATRIX_TREE defines revised 7-group hierarchy and 26 leaf keys', () =
   );
   assert.equal(ROLE_MATRIX_TREE[0].children?.length, 8);
   assert.equal(DASHBOARD_MATRIX_KEYS.length, 8);
-  assert.equal(ROLE_MATRIX_TREE[3].children?.length, 4);
+  assert.equal(ROLE_MATRIX_TREE[3].children?.length, 3);
   assert.equal(ROLE_MATRIX_TREE[4].children?.length, 4);
   assert.equal(ROLE_MATRIX_TREE[5].children?.[0].subItems?.length, 4);
-  assert.equal(ROLE_MATRIX_ALL_KEYS.length, 26);
+  assert.equal(ROLE_MATRIX_ALL_KEYS.length, 28);
 });
 
 test('Role Access Matrix rules enforce 4-role guardrails and View dependency', () => {
@@ -643,7 +643,7 @@ test('Kartu Pemeriksaan Mobil metadata, operational status labels, and strict ma
 
   assert.equal(MOBIL_OPERATIONAL_TEMPLATE.length, 4);
   assert.equal(MOBIL_OPERATIONAL_TEMPLATE[0].section, 'PEMERIKSAAN KETERSEDIAAN ASSET');
-  assert.equal(MOBIL_OPERATIONAL_TEMPLATE[0].items.length, 14);
+  assert.equal(MOBIL_OPERATIONAL_TEMPLATE[0].items.length, 16);
   assert.equal(MOBIL_OPERATIONAL_TEMPLATE[1].section, 'TES FUNGSI');
   assert.equal(MOBIL_OPERATIONAL_TEMPLATE[1].items.length, 13);
   assert.equal(MOBIL_OPERATIONAL_TEMPLATE[2].section, 'PENGECEKAN');
