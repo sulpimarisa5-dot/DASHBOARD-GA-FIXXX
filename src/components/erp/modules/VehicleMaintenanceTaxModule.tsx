@@ -592,6 +592,14 @@ export function VehicleMaintenanceModule({
   const handleSaveWashRealization = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWashRealization || activeWashRealization.realization) return;
+    // Realisasi/TTD dari perangkat lain yang masuk saat form terbuka
+    // tidak ditimpa save basi.
+    const latestWash = washRecords.find((w) => w.id === activeWashRealization.id);
+    if (latestWash?.realization || (latestWash && (latestWash.updatedAtMs ?? 0) > (activeWashRealization.updatedAtMs ?? 0) && latestWash.status === 'Selesai')) {
+      setError('Realisasi sudah terisi dari perangkat lain; data basi tidak disimpan.');
+      setActiveWashRealization(null);
+      return;
+    }
     setError(null);
     if (!realizationDriverName.trim()) {
       setError('Nama Driver wajib diisi.');

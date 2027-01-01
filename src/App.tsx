@@ -381,11 +381,13 @@ export default function App() {
       debounce = setTimeout(refreshSilent, 300);
     };
     const onStorage = (e: StorageEvent) => {
-      // Perubahan database dari tab/jendela lain.
+      // Perubahan database dari tab/jendela lain. Key antrean/marker/
+      // baseline tidak me-remount modul (form/TTD yang sedang diisi
+      // tidak hilang); hanya perubahan DB utama yang me-refresh modul.
       if (e.key && !e.key.includes('erp') && !e.key.includes('mhkn')) return;
       invalidateLocalErpDbCache();
       refreshSilent();
-      setSyncRefreshKey((k) => k + 1);
+      if (e.key === 'mhkn_ga_standalone_db_v1') setSyncRefreshKey((k) => k + 1);
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshSilent();

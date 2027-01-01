@@ -1,9 +1,9 @@
 import {
   collection,
   doc,
-  getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -20,9 +20,15 @@ import {
 import type { VehicleCardUsageRecord, VehicleWashScheduleRecord } from '../types/erp';
 import { applyRemoteDbPatch, loadLocalErpDb } from './localErpStore';
 import {
+  blobIdForContent,
   DATA_CLEAR_CUTOFF_MS,
+  hasUploadedBlob,
+  hydrateLargeBlobs,
   isPreClearRecord,
+  loadStrippedRecordKeys,
+  markUploadedBlob,
   recordOwnTimestampMs,
+  registerExternalSyncStatusProvider,
 } from './realtimeSync';
 
 const RECORDS_COLLECTION = 'ga_sync_records';
@@ -36,6 +42,8 @@ const MAX_BLOB_CHUNKS = 400;
 // record lama tidak terpotong acak; pengurutan dilakukan di klien.
 const MAX_SLICE_DOCS = 5000;
 const FLEET_PENDING_KEY = 'mhkn_ga_fleet_pending_v1';
+const MAX_FLEET_ATTEMPTS = 12;
+const MAX_FLEET_PENDING = 500;
 
 type FleetSliceKey = 'vehicleWash' | 'vehicleCardUsage';
 
@@ -87,24 +95,40 @@ function loadFleetPending(): void {
 }
 function persistFleetPending(): void {
   if (typeof window === 'undefined') return;
+  // Daftar persisten dibatasi: op terbaru dipertahankan, yang terpotong
+  // tetap di memori dan ditampilkan sebagai pending/gagal, bukan hilang.
+  const ops = Array.from(fleetPending.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  const capped = ops.slice(0, MAX_FLEET_PENDING);
+  if (ops.length > MAX_FLEET_PENDING) {
+    fleetLastError = `Antrean wash/RFID sangat besar (${ops.length}); sebagian hanya di memori sampai koneksi pulih.`;
+  }
   try {
-    window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(Array.from(fleetPending.values())));
+    window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(capped));
   } catch {
-    // Kuota: coba tanpa data foto besar; record tetap di cache lokal dan
-    // akan di-upload ulang oleh subscribe (local-not-on-server).
-    try {
-      const slim = Array.from(fleetPending.values()).map((op) => ({ ...op, data: undefined }));
-      window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(slim));
-    } catch { /* memori saja */ }
+    // Kuota: buang data hanya dari op berfoto terbesar satu per satu,
+    // bukan semua op; op tanpa data dipulihkan dari cache lokal saat flush.
+    const slim = capped.map((op) => ({ ...op }));
+    const bySize = [...slim].sort((a, b) => JSON.stringify(b.data ?? '').length - JSON.stringify(a.data ?? '').length);
+    for (const op of bySize) {
+      op.data = undefined;
+      try {
+        window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(slim));
+        fleetLastError = 'Penyimpanan lokal penuh: sebagian antrean wash/RFID hanya di memori sampai koneksi pulih.';
+        return;
+      } catch { /* lanjut rampingkan op berikutnya */ }
+    }
   }
 }
+let fleetLastError: string | null = null;
 function emitFleetSyncError(message: string | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.dispatchEvent(new CustomEvent('mhkn-ga-sync-status', {
-      detail: { pendingCount: fleetPending.size, failedCount: Array.from(fleetPending.values()).filter((o) => o.permanent).length, lastError: message },
-    }));
-  } catch { /* abaikan */ }
+  fleetLastError = message;
+  // Status digabung realtimeSync (provider di bawah) agar badge tidak
+  // Live saat antrean wash/RFID gagal; detail parsial tidak dikirim.
+  registerExternalSyncStatusProvider(() => ({
+    pendingCount: fleetPending.size,
+    failedCount: Array.from(fleetPending.values()).filter((o) => o.permanent).length,
+    lastError: fleetLastError,
+  }));
 }
 function scheduleFleetRetry(delayMs = 3_000): void {
   if (fleetRetryTimer || typeof window === 'undefined') return;
@@ -113,6 +137,14 @@ function scheduleFleetRetry(delayMs = 3_000): void {
     void flushFleetPending();
   }, delayMs);
 }
+const fleetInFlight = new Set<string>();
+function isStrippedEmptyFleetRecord(sliceKey: string, recordId: string, data: Record<string, unknown> | undefined): boolean {
+  if (!data) return false;
+  if (!loadStrippedRecordKeys().has(`${sliceKey}:${recordId}`)) return false;
+  // Versi slim hasil kuota (foto/TTD kosong) tidak boleh menimpa cloud;
+  // versi lengkap di memori tetap boleh di-upload.
+  return !JSON.stringify(data).includes('data:');
+}
 async function flushFleetPending(): Promise<void> {
   loadFleetPending();
   if (fleetFlushing || fleetPending.size === 0) return;
@@ -120,14 +152,33 @@ async function flushFleetPending(): Promise<void> {
   fleetFlushing = true;
   try {
     for (const op of Array.from(fleetPending.values())) {
+      if (op.attempts >= MAX_FLEET_ATTEMPTS) continue; // retry otomatis finite
       if (op.nextRetryAtMs && op.nextRetryAtMs > Date.now()) continue;
+      if (fleetInFlight.has(fleetOpKey(op.sliceKey, op.recordId))) continue;
+      if (!op.deleted && !op.data) {
+        // Data terpotong kuota saat persist: pulihkan dari cache lokal.
+        try {
+          const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[op.sliceKey] as Array<Record<string, unknown>>) || [];
+          const found = localArr.find((r) => String(r?.id || '') === op.recordId);
+          if (found) op.data = found;
+        } catch { /* abaikan */ }
+      }
+      if (!op.deleted && isStrippedEmptyFleetRecord(op.sliceKey, op.recordId, op.data)) {
+        op.permanent = true;
+        op.lastError = 'Foto/TTD record ini kosong karena penyimpanan lokal penuh; ditahan agar tidak menimpa cloud.';
+        emitFleetSyncError(op.lastError);
+        continue;
+      }
       try {
         if (op.deleted) {
           await deleteRecordFromFirestore(op.sliceKey, op.recordId, op.updatedAtMs, 'fleet-retry');
         } else if (op.data) {
           await writeRecordToFirestore(op.sliceKey, op.data as { id: string }, op.updatedAtMs, 'fleet-retry');
         } else {
-          continue; // data hilang karena kuota: subscribe akan re-upload dari cache lokal
+          op.permanent = true;
+          op.lastError = 'Data antrean wash/RFID tidak ditemukan di perangkat ini; simpan ulang record tersebut.';
+          emitFleetSyncError(op.lastError);
+          continue;
         }
         const current = fleetPending.get(fleetOpKey(op.sliceKey, op.recordId));
         if (current && current.updatedAtMs <= op.updatedAtMs) {
@@ -144,7 +195,9 @@ async function flushFleetPending(): Promise<void> {
             current.permanent = true;
             emitFleetSyncError(`Gagal sinkron ${op.sliceKey}/${op.recordId}: ${message}`);
           }
-          current.nextRetryAtMs = Date.now() + Math.min(300_000, 3_000 * 2 ** Math.min(current.attempts, 6));
+          current.nextRetryAtMs = current.attempts >= MAX_FLEET_ATTEMPTS
+            ? Number.MAX_SAFE_INTEGER
+            : Date.now() + Math.min(300_000, 3_000 * 2 ** Math.min(current.attempts, 6));
         }
         if (isOfflineOrTransientFirestoreError(error)) break;
       }
@@ -152,26 +205,41 @@ async function flushFleetPending(): Promise<void> {
   } finally {
     fleetFlushing = false;
     persistFleetPending();
-    if (fleetPending.size > 0) scheduleFleetRetry(5_000);
+    emitFleetSyncError(fleetLastError);
+    // Hanya jadwalkan retry bila masih ada op yang boleh dicoba lagi.
+    const retryable = Array.from(fleetPending.values()).some(
+      (op) => op.attempts < MAX_FLEET_ATTEMPTS && (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER,
+    );
+    if (retryable) {
+      const nextDue = Math.min(...Array.from(fleetPending.values())
+        .filter((op) => op.attempts < MAX_FLEET_ATTEMPTS)
+        .map((op) => Math.max(1_000, (op.nextRetryAtMs ?? Date.now()) - Date.now())));
+      scheduleFleetRetry(Math.min(nextDue, 60_000));
+    }
   }
 }
 function enqueueFleetPending(op: FleetPendingOp): void {
   loadFleetPending();
   const key = fleetOpKey(op.sliceKey, op.recordId);
   const existing = fleetPending.get(key);
-  if (existing && existing.updatedAtMs >= op.updatedAtMs && existing.deleted === op.deleted) return;
+  if (existing && existing.updatedAtMs >= op.updatedAtMs && existing.deleted === op.deleted && (existing.data || !op.data)) return;
   fleetPending.set(key, op);
   persistFleetPending();
+  emitFleetSyncError(fleetLastError);
   scheduleFleetRetry(400);
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => { void flushFleetPending(); });
+  window.addEventListener('online', () => {
+    for (const op of fleetPending.values()) {
+      if (!op.permanent) { op.attempts = 0; op.nextRetryAtMs = undefined; }
+    }
+    void flushFleetPending();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void flushFleetPending();
   });
 }
 
-const hydratedBlobCache = new Map<string, string>();
 const washOverlays = new Map<string, OptimisticOverlay<VehicleWashScheduleRecord>>();
 const cardOverlays = new Map<string, OptimisticOverlay<VehicleCardUsageRecord>>();
 
@@ -204,17 +272,6 @@ function makeRecordDocId(sliceKey: FleetSliceKey, recordId: string): string {
   return sanitizeId(`${sliceKey}__${recordId}`);
 }
 
-function hashString(input: string): string {
-  let h = 2166136261;
-  let h2 = 5381;
-  for (let i = 0; i < input.length; i += 1) {
-    const c = input.charCodeAt(i);
-    h ^= c;
-    h = Math.imul(h, 16777619);
-    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
-  }
-  return `${input.length}:${(h >>> 0).toString(36)}:${h2.toString(36)}`;
-}
 
 function stripUndefined<T>(value: T): T {
   if (value === null || value === undefined) return null as T;
@@ -252,9 +309,13 @@ function extractLargeBlobs(
       return `${BLOB_REF_PREFIX}oversized:${total}`;
     }
     {
-      const contentHash = hashString(value).replace(/[^a-zA-Z0-9]/g, '_');
-      // ID dari isi saja: sama dengan realtimeSync, foto identik tidak diduplikat.
-      const blobId = sanitizeId(`bl_${contentHash}`);
+      // ID dari isi saja: sama dengan realtimeSync, foto identik tidak
+      // diduplikat dan foto yang sama tidak di-upload ulang tiap save.
+      const blobId = blobIdForContent(value);
+      if (hasUploadedBlob(blobId)) return `${BLOB_REF_PREFIX}${blobId}:${total}`;
+      if (blobOps.some((op) => String(op.payload.blobId) === blobId)) {
+        return `${BLOB_REF_PREFIX}${blobId}:${total}`;
+      }
       for (let idx = 0; idx < total; idx += 1) {
         const chunk = value.slice(idx * BLOB_CHUNK_CHARS, (idx + 1) * BLOB_CHUNK_CHARS);
         const docId = sanitizeId(`${blobId}_${idx}`);
@@ -286,51 +347,6 @@ function extractLargeBlobs(
       out[k] = extractLargeBlobs(v, sliceKey, `${ownerHint}_${k}`, updatedAtMs, deviceId, blobOps);
     }
     return out;
-  }
-  return value;
-}
-
-async function hydrateLargeBlobs(value: unknown): Promise<unknown> {
-  if (typeof value === 'string' && value.startsWith(BLOB_REF_PREFIX)) {
-    const rest = value.slice(BLOB_REF_PREFIX.length);
-    const sep = rest.lastIndexOf(':');
-    if (sep > 0) {
-      const blobId = rest.slice(0, sep);
-      const total = Number(rest.slice(sep + 1));
-      if (Number.isFinite(total) && total >= 1 && total <= MAX_BLOB_CHUNKS) {
-        const cacheKey = `${blobId}:${total}`;
-        const cached = hydratedBlobCache.get(cacheKey);
-        if (cached !== undefined) return cached;
-        const parts: string[] = [];
-        for (let idx = 0; idx < total; idx += 1) {
-          const docId = sanitizeId(`${blobId}_${idx}`);
-          try {
-            const snap = await getDoc(doc(db, BLOBS_COLLECTION, docId));
-            if (!snap.exists()) return value;
-            const chunk = snap.data()?.chunk;
-            if (typeof chunk !== 'string') return value;
-            parts.push(chunk);
-          } catch (error) {
-            logFirestoreError(error, OperationType.GET, `${BLOBS_COLLECTION}/${docId}`);
-            return value;
-          }
-        }
-        const reassembled = parts.join('');
-        hydratedBlobCache.set(cacheKey, reassembled);
-        return reassembled;
-      }
-    }
-  }
-  if (Array.isArray(value)) {
-    return Promise.all(value.map((item) => hydrateLargeBlobs(item)));
-  }
-  if (value && typeof value === 'object') {
-    const entries = await Promise.all(
-      Object.entries(value as Record<string, unknown>).map(
-        async ([k, v]) => [k, await hydrateLargeBlobs(v)] as const,
-      ),
-    );
-    return Object.fromEntries(entries);
   }
   return value;
 }
@@ -411,6 +427,7 @@ function mergeWithOverlays<T extends { id: string }>(
   return sortFn(Array.from(merged.values()));
 }
 
+const knownFleetServer = new Map<string, { updatedAtMs: number; hasRealization: boolean; deleted: boolean }>();
 async function writeRecordToFirestore<T extends { id: string }>(
   sliceKey: FleetSliceKey,
   record: T,
@@ -418,6 +435,21 @@ async function writeRecordToFirestore<T extends { id: string }>(
   source: string,
 ): Promise<void> {
   if (!hasFirestoreConfig) return;
+  if (isStrippedEmptyFleetRecord(sliceKey, record.id, record as unknown as Record<string, unknown>)) {
+    throw new Error('Foto/TTD record ini kosong karena penyimpanan lokal penuh; ditahan agar tidak menimpa cloud.');
+  }
+  // Save realisasi basi tidak menghapus realisasi/TTD yang sudah masuk
+  // dari device lain.
+  const known = knownFleetServer.get(fleetOpKey(sliceKey, record.id));
+  const recObj = record as unknown as Record<string, unknown>;
+  if (known && known.updatedAtMs > updatedAtMs) {
+    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+  }
+  if (known?.hasRealization && sliceKey === 'vehicleWash' && !recObj.realization) {
+    throw new Error('Realisasi sudah terisi dari perangkat lain; data basi tidak disimpan.');
+  }
+  fleetInFlight.add(fleetOpKey(sliceKey, record.id));
+  try {
   const deviceId = getDeviceId();
   const docId = makeRecordDocId(sliceKey, record.id);
   const sanitized = stripUndefined({
@@ -435,6 +467,7 @@ async function writeRecordToFirestore<T extends { id: string }>(
   ) as Record<string, unknown>;
 
   // Write any photo blobs FIRST so listeners never see dangling blob refs
+  const writtenBlobIds = new Set<string>();
   for (const op of blobOps) {
     try {
       await setDoc(
@@ -445,11 +478,13 @@ async function writeRecordToFirestore<T extends { id: string }>(
         },
         { merge: true },
       );
+      writtenBlobIds.add(String(op.payload.blobId || ''));
     } catch (error) {
       logFirestoreError(error, OperationType.WRITE, `${BLOBS_COLLECTION}/${op.docId}`);
       throw error;
     }
   }
+  for (const blobId of writtenBlobIds) markUploadedBlob(blobId);
 
   try {
     await setDoc(
@@ -483,6 +518,9 @@ async function writeRecordToFirestore<T extends { id: string }>(
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `${RECORDS_COLLECTION}/${docId}`);
     throw error;
+  }
+  } finally {
+    fleetInFlight.delete(fleetOpKey(sliceKey, record.id));
   }
 }
 
@@ -543,100 +581,113 @@ function subscribeSlice<T extends { id: string }>(
 
   let active = true;
   let version = 0;
+  // State server gabungan dari beberapa query: terbaru (orderBy), live
+  // saja, dan tombstone saja. Tombstone tidak menghabiskan jendela live,
+  // dan record terbaru tidak terpotong urutan docId.
+  const serverState = new Map<string, { data: T; updatedAtMs: number; deleted: boolean }>();
 
-  const q = query(
-    collection(db, RECORDS_COLLECTION),
-    where('sliceKey', '==', sliceKey),
-    limit(MAX_SLICE_DOCS),
-  );
-
-  const unsubscribe = onSnapshot(
-    q,
-    (snapshot) => {
-      const myVersion = ++version;
-      void (async () => {
-        const serverMap = new Map<string, { data: T; updatedAtMs: number; deleted: boolean }>();
-        await Promise.all(
-          snapshot.docs.map(async (snapDoc) => {
-            const raw = snapDoc.data() as Record<string, unknown>;
-            const recId = String(raw.recordId || '');
-            if (!recId) return;
-            const deleted = raw.deleted === true;
-            const updatedAtMs = Number(raw.updatedAtMs) || 0;
-            if (deleted) {
-              serverMap.set(recId, {
-                data: { id: recId } as T,
-                updatedAtMs,
-                deleted: true,
-              });
-              return;
-            }
-            const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
-            if (!hydrated || typeof hydrated !== 'object') return;
-            if (isPreClearRecord(sliceKey, hydrated, updatedAtMs)) return;
-            const normalized = {
-              ...hydrated,
-              id: recId,
-              updatedAtMs: Number(hydrated.updatedAtMs ?? updatedAtMs) || updatedAtMs,
-            } as unknown as T;
-            serverMap.set(recId, {
-              data: normalized,
-              updatedAtMs,
-              deleted: false,
-            });
-          }),
-        );
-
-        if (!active || myVersion !== version) return;
-        // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
-        // yang belum sampai ke Firestore (write gagal/offline): gabungkan
-        // record lokal yang tidak ada di server, kecuali tombstone.
-        loadFleetPending();
-        try {
-          const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[sliceKey] as Array<Record<string, unknown>>) || [];
-          for (const rec of localArr) {
-            const id = String(rec?.id || '');
-            if (!id) continue;
-            if (isPreClearRecord(sliceKey, rec)) continue;
-            const localMs = recordOwnTimestampMs(rec);
-            const server = serverMap.get(id);
-            if (server) {
-              // Edit lokal lebih baru dari server (mis. offline lalu refresh):
-              // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
-              if (!server.deleted && localMs > server.updatedAtMs && localMs > DATA_CLEAR_CUTOFF_MS) {
-                serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
-                enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
-              }
-              continue;
-            }
-            if (fleetPending.get(fleetOpKey(sliceKey, id))?.deleted) continue;
-            serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
-            // Record lokal yang belum ada di server di-upload ulang (retry
-            // offline wash/RFID), bukan hanya ditampilkan.
-            if (localMs > DATA_CLEAR_CUTOFF_MS) {
+  const processSnapshot = (docs: Array<{ data: () => Record<string, unknown> }>): void => {
+    const myVersion = ++version;
+    void (async () => {
+      await Promise.all(
+        docs.map(async (snapDoc) => {
+          const raw = snapDoc.data();
+          const recId = String(raw.recordId || '');
+          if (!recId) return;
+          const deleted = raw.deleted === true;
+          const updatedAtMs = Number(raw.updatedAtMs) || 0;
+          const prev = serverState.get(recId);
+          if (prev && prev.updatedAtMs > updatedAtMs) return;
+          if (deleted) {
+            serverState.set(recId, { data: { id: recId } as T, updatedAtMs, deleted: true });
+            knownFleetServer.set(fleetOpKey(sliceKey, recId), { updatedAtMs, hasRealization: false, deleted: true });
+            return;
+          }
+          const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
+          if (!hydrated || typeof hydrated !== 'object') return;
+          if (isPreClearRecord(sliceKey, hydrated, updatedAtMs)) return;
+          const normalized = {
+            ...hydrated,
+            id: recId,
+            updatedAtMs: Number(hydrated.updatedAtMs ?? updatedAtMs) || updatedAtMs,
+          } as unknown as T;
+          const prev2 = serverState.get(recId);
+          if (prev2 && prev2.updatedAtMs > updatedAtMs) return;
+          serverState.set(recId, { data: normalized, updatedAtMs, deleted: false });
+          knownFleetServer.set(fleetOpKey(sliceKey, recId), {
+            updatedAtMs,
+            hasRealization: Boolean((hydrated as Record<string, unknown>).realization),
+            deleted: false,
+          });
+        }),
+      );
+      if (!active || myVersion !== version) return;
+      const serverMap = new Map(serverState);
+      // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
+      // yang belum sampai ke Firestore (write gagal/offline): gabungkan
+      // record lokal yang tidak ada di server, kecuali tombstone.
+      loadFleetPending();
+      try {
+        const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[sliceKey] as Array<Record<string, unknown>>) || [];
+        for (const rec of localArr) {
+          const id = String(rec?.id || '');
+          if (!id) continue;
+          if (isPreClearRecord(sliceKey, rec)) continue;
+          const localMs = recordOwnTimestampMs(rec);
+          const server = serverMap.get(id);
+          if (server) {
+            // Versi slim lokal (kuota) tidak menimpa versi lengkap server
+            // dan tidak di-upload ulang sebagai foto/TTD kosong.
+            if (isStrippedEmptyFleetRecord(sliceKey, id, rec)) continue;
+            // Edit lokal lebih baru dari server (mis. offline lalu refresh):
+            // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
+            if (!server.deleted && localMs > server.updatedAtMs && localMs > DATA_CLEAR_CUTOFF_MS) {
+              serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
               enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
             }
+            continue;
           }
-        } catch {}
-        const merged = mergeWithOverlays(serverMap, overlays, sortFn);
-        // Mirror silently to local cache for global Dashboard KPI summaries (no echo write)
-        applyRemoteDbPatch((draft) => {
-          (draft as unknown as Record<string, unknown>)[sliceKey] = merged;
-          return true;
-        }, 'firestore-remote');
-        onRecords(merged);
-      })();
-    },
-    (error) => {
-      if (isOfflineOrTransientFirestoreError(error)) return;
-      logFirestoreError(error, OperationType.LIST, RECORDS_COLLECTION);
-      onError?.(`Gagal menyinkronkan data ${sliceKey} dari Firestore.`);
-    },
-  );
+          if (fleetPending.get(fleetOpKey(sliceKey, id))?.deleted) continue;
+          if (knownFleetServer.get(fleetOpKey(sliceKey, id))?.deleted) continue;
+          serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
+          // Record lokal yang belum ada di server di-upload ulang (retry
+          // offline wash/RFID), bukan hanya ditampilkan. Versi slim
+          // stripped tidak di-upload sebagai kosong.
+          if (localMs > DATA_CLEAR_CUTOFF_MS && !isStrippedEmptyFleetRecord(sliceKey, id, rec)) {
+            enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
+          }
+        }
+      } catch {}
+      const merged = mergeWithOverlays(serverMap, overlays, sortFn);
+      applyRemoteDbPatch((draft) => {
+        (draft as unknown as Record<string, unknown>)[sliceKey] = merged;
+        return true;
+      }, 'firestore-remote');
+      onRecords(merged);
+    })();
+  };
+
+  const unsubs: Unsubscribe[] = [];
+  const subscribeQuery = (q: ReturnType<typeof query>, reportError: boolean): void => {
+    unsubs.push(onSnapshot(
+      q,
+      (snapshot) => processSnapshot(snapshot.docs as unknown as Array<{ data: () => Record<string, unknown> }>),
+      (error) => {
+        if (isOfflineOrTransientFirestoreError(error)) return;
+        logFirestoreError(error, OperationType.LIST, RECORDS_COLLECTION);
+        if (reportError) onError?.(`Gagal menyinkronkan data ${sliceKey} dari Firestore.`);
+      },
+    ));
+  };
+  // Terbaru dulu; bila composite index belum ada, query equality di bawah
+  // tetap jalan sebagai fallback (error query orderBy tidak mengosongkan).
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), orderBy('updatedAtMs', 'desc'), limit(MAX_SLICE_DOCS)), false);
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', false), limit(MAX_SLICE_DOCS)), true);
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', true), limit(1000)), false);
 
   return () => {
     active = false;
-    unsubscribe();
+    for (const unsub of unsubs) unsub();
   };
 }
 

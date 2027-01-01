@@ -208,7 +208,11 @@ function normalizeLogs(items: VehicleInOutLogRecord[]): VehicleInOutLogRecord[] 
             : Number(item.kmEnd),
     };
     const existing = byId.get(item.id);
-    if (!existing || logTimestampMs(normalized) >= logTimestampMs(existing)) {
+    // Versi lebih baru menang; seri: versi berfoto/TTD menang atas slim,
+    // lalu versi pertama (tersimpan) menang atas salinan basi.
+    const rich = (r: VehicleInOutLogRecord) => (r.photos?.length || r.signatureData ? 1 : 0);
+    if (!existing || logTimestampMs(normalized) > logTimestampMs(existing) ||
+      (logTimestampMs(normalized) === logTimestampMs(existing) && rich(normalized) > rich(existing))) {
       byId.set(item.id, normalized);
     }
   }
@@ -233,14 +237,21 @@ function persistLogs(logs: VehicleInOutLogRecord[], deletedIds: string[] = []): 
   const deleted = readDeletedLogIds();
   for (const id of deletedIds) deleted[id] = Date.now();
   try { window.localStorage.setItem(`${STORAGE_KEY}__deletedIds`, JSON.stringify(deleted)); } catch {}
-  const merged = normalizeLogs([...logs, ...loadLogs()]);
+  const merged = normalizeLogs([...loadLogs(), ...logs]);
   let stored = merged;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    // Marker hanya dibersihkan untuk record yang kini tersimpan lengkap
+    // atau sudah dihapus; marker record lain tidak bocor/dihapus paksa.
     const stripped = loadStrippedRecordKeys();
     let changed = false;
+    const mergedIds = new Set(merged.map((l) => l.id));
     for (const k of Array.from(stripped)) {
-      if (k.startsWith(`kv:${STORAGE_KEY}:`)) { stripped.delete(k); changed = true; }
+      if (!k.startsWith(`kv:${STORAGE_KEY}:`)) continue;
+      const recId = k.slice(`kv:${STORAGE_KEY}:`.length);
+      if (mergedIds.has(recId) || deletedIds.includes(recId) || deleted[recId]) {
+        stripped.delete(k); changed = true;
+      }
     }
     if (changed) saveStrippedRecordKeys(stripped);
   } catch {
@@ -252,7 +263,9 @@ function persistLogs(logs: VehicleInOutLogRecord[], deletedIds: string[] = []): 
       const stripped = loadStrippedRecordKeys();
       for (const l of merged) {
         if (l.photos.length > 0 || l.signatureData) stripped.add(`kv:${STORAGE_KEY}:${l.id}`);
+        else stripped.delete(`kv:${STORAGE_KEY}:${l.id}`);
       }
+      for (const id of deletedIds) stripped.delete(`kv:${STORAGE_KEY}:${id}`);
       saveStrippedRecordKeys(stripped);
     } catch { /* data tetap di state + antrean sync */ }
   }

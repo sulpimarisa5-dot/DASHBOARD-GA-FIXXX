@@ -11,7 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getLocalIsoDate } from '../../utils/erpLogic';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
-import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
+import { getKvRecordDocMs, KV_UPDATED_EVENT, syncKvRecordsToCloud } from '../../utils/realtimeSync';
 import { SignaturePad } from './SignaturePad';
 
 interface KulkasCleaningCardPanelProps {
@@ -112,14 +112,24 @@ function mergeYearEntries(
   return merged;
 }
 
-function saveYearEntries(year: number, entries: Record<string, KulkasSavedEntry>): void {
+function saveYearEntries(
+  year: number,
+  entries: Record<string, KulkasSavedEntry>,
+  changedSlotKeys?: string[],
+): void {
   const key = `${STORAGE_PREFIX}${year}`;
   try {
     window.localStorage.setItem(key, JSON.stringify(entries));
   } catch {
-    // Handle storage quota silently
+    // Kuota lokal: versi lengkap tetap disinkronkan per slot di bawah.
   }
-  syncKvValueToCloud(key, entries, 'kulkas-cleaning-card');
+  // Sinkron per slot, bukan whole-year: save basi satu slot tidak
+  // menimpa slot lain dari perangkat lain.
+  const slots = changedSlotKeys ?? Object.keys(entries);
+  const records = slots
+    .filter((slot) => entries[slot])
+    .map((slot) => ({ ...entries[slot], id: slot }) as unknown as Record<string, unknown>);
+  if (records.length > 0) syncKvRecordsToCloud(key, records, [], 'kulkas-cleaning-card');
 }
 
 export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelProps) {
@@ -191,9 +201,8 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
       const stored = loadYearEntries(selectedYear);
       const merged = mergeYearEntries(entriesRef.current, stored);
       setEntries(merged);
-      if (JSON.stringify(merged) !== JSON.stringify(stored)) {
-        saveYearEntries(selectedYear, merged);
-      }
+      // Tidak ada echo-save: meng-upload ulang gabungan bisa menimpa
+      // slot yang lebih baru dari perangkat lain.
       // Segarkan form slot aktif dari perangkat lain hanya bila pengguna
       // belum mengubah form, agar ketikan yang sedang berjalan tidak hilang.
       const form = formStateRef.current;
@@ -335,6 +344,18 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
     }
 
     const key = slotKey(activeSlot.monthIndex, activeSlot.week);
+    // Slot yang sama sudah disimpan perangkat lain setelah form dibuka:
+    // save basi tidak menimpa foto/TTD terbaru.
+    const baseSavedMs = Date.parse(entries[key]?.savedAt || '') || 0;
+    const remoteDocMs = getKvRecordDocMs(`${STORAGE_PREFIX}${selectedYear}`, key);
+    const storedSlot = loadYearEntries(selectedYear)[key];
+    const storedSavedMs = Date.parse(storedSlot?.savedAt || '') || 0;
+    if ((remoteDocMs > baseSavedMs + 5 * 60_000 && storedSavedMs <= baseSavedMs) ||
+        storedSavedMs > baseSavedMs + 5 * 60_000) {
+      setFeedback({ type: 'err', text: 'Slot ini baru disimpan dari perangkat lain. Muat ulang slot sebelum menyimpan.' });
+      if (storedSlot) setEntries(mergeYearEntries(entries, loadYearEntries(selectedYear)));
+      return;
+    }
     const payload: KulkasSavedEntry = {
       year: selectedYear,
       monthIndex: activeSlot.monthIndex,
@@ -357,7 +378,7 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
     // Payload yang baru disimpan selalu menang untuk slot ini.
     nextEntries[key] = payload;
     setEntries(nextEntries);
-    saveYearEntries(selectedYear, nextEntries);
+    saveYearEntries(selectedYear, nextEntries, [key]);
     setFeedback({
       type: 'ok',
       text: `Catatan ${MONTH_NAMES[activeSlot.monthIndex]} Minggu ${activeSlot.week} (${selectedYear}) berhasil disimpan.`,

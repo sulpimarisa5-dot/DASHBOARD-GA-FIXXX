@@ -3,6 +3,8 @@ import autoTable from 'jspdf-autotable';
 import type { GeneratedReportPayload, MortuaryRecord } from '../types/erp';
 import { drawMayapadaHeaderBanner, withMayapadaLogo } from './pdfBrandLogo';
 
+function jakartaTodayIso(): string { return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }
+
 function escapeXml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -23,7 +25,7 @@ export function exportRowsToExcel(
     `<Row><Cell ss:StyleID="Title"><Data ss:Type="String">${escapeXml(metadata?.companyName ?? 'Mayapada Hospital Kuningan — GA Operations')}</Data></Cell></Row>`,
     `<Row><Cell ss:StyleID="Subtitle"><Data ss:Type="String">${escapeXml(title)}</Data></Cell></Row>`,
     `<Row><Cell ss:StyleID="Meta"><Data ss:Type="String">${escapeXml(
-      `Periode: ${metadata?.periodLabel ?? 'Semua Data'} | Dibuat oleh: ${metadata?.generatedBy ?? 'GA System'} | Tanggal: ${new Date().toISOString().slice(0, 10)}`,
+      `Periode: ${metadata?.periodLabel ?? 'Semua Data'} | Dibuat oleh: ${metadata?.generatedBy ?? 'GA System'} | Tanggal: ${jakartaTodayIso()}`,
     )}</Data></Cell></Row>`,
     `<Row></Row>`,
   ];
@@ -69,7 +71,7 @@ export function exportRowsToExcel(
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${filenameBase}-${new Date().toISOString().slice(0, 10)}.xls`;
+  link.download = `${filenameBase}-${jakartaTodayIso()}.xls`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -208,7 +210,7 @@ ${worksheetsXml}
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${filenameBase}-${new Date().toISOString().slice(0, 10)}.xls`;
+  link.download = `${filenameBase}-${jakartaTodayIso()}.xls`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -233,7 +235,7 @@ export function exportRowsToCsv(
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${filenameBase}-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `${filenameBase}-${jakartaTodayIso()}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -284,7 +286,7 @@ export function exportRowsToPdf(
     const metaLine = [
       metadata?.subtitle ? metadata.subtitle : null,
       `Dibuat oleh: ${metadata?.generatedBy ?? 'GA System'}`,
-      `Tanggal Cetak: ${new Date().toISOString().slice(0, 10)}`,
+      `Tanggal Cetak: ${jakartaTodayIso()}`,
     ]
       .filter(Boolean)
       .join('  |  ');
@@ -335,7 +337,7 @@ export function exportRowsToPdf(
         doc.text(role, cx, y + 94, { align: 'center' });
       });
     }
-    doc.save(`${filenameBase}-${new Date().toISOString().slice(0, 10)}.pdf`);
+    doc.save(`${filenameBase}-${jakartaTodayIso()}.pdf`);
   });
 }
 
@@ -763,7 +765,7 @@ export function exportMortuaryPatientToPdf(record: MortuaryRecord, generatedBy: 
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `${sheetLabel} · Dicetak oleh ${generatedBy} pada ${new Date().toISOString().slice(0, 10)}`,
+        `${sheetLabel} · Dicetak oleh ${generatedBy} pada ${jakartaTodayIso()}`,
         marginX,
         pageHeight - 8,
       );

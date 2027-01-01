@@ -12,7 +12,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   DATA_MUTATED_EVENT,
   loadLocalCollection,
+  loadLocalErpDb,
   saveLocalCollection,
+  saveLocalErpDb,
 } from '../../utils/localErpStore';
 import {
   ACCESS_CARDS_BY_FLOOR,
@@ -22,6 +24,7 @@ import {
   FLOOR_7_CARDS,
   FLOOR_8_CARDS,
   inferFloorFromCard,
+  resolveAccessCardAuditState,
   TOTAL_ACCESS_CARDS,
   type AccessCardAuditEntry,
   type AccessFloor,
@@ -30,7 +33,10 @@ import { MAYAPADA_LOGO_URL } from '../../utils/pdfBrandLogo';
 
 interface AccessCardAuditWorkspaceProps {
   userName: string;
+  variant?: 'akses' | 'visitor';
 }
+const VISITOR_CUTOFF = '2026-12-30';
+const isVisitorCardNotes = (notes?: string) => /visitor/i.test(notes || '');
 
 const OVERDUE_DAYS_THRESHOLD = 7;
 
@@ -81,7 +87,9 @@ function isStructuredAuditEntry(x: unknown): x is AccessCardAuditEntry {
   return (rec.kind === 'fisik' || rec.kind === 'pasien') && typeof rec.cardNumber === 'string';
 }
 
-export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceProps) {
+export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: AccessCardAuditWorkspaceProps) {
+  const isVisitor = variant === 'visitor';
+  const cardLabel = isVisitor ? 'Visitor' : 'Akses';
   const [mode, setMode] = useState<'fisik' | 'pasien'>('fisik');
   const [rawAll, setRawAll] = useState<Array<Record<string, string>>>(() =>
     loadLocalCollection<Record<string, string>>('accessCardAudits'),
@@ -98,6 +106,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
   const [pasienRmNama, setPasienRmNama] = useState('');
   const [pasienRuang, setPasienRuang] = useState('');
   const [pasienTanggal, setPasienTanggal] = useState(() => getTodayIso());
+  const [pasienStatusFisik, setPasienStatusFisik] = useState<'Ada' | 'Rusak' | 'Hilang'>('Ada');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Real-time auto-sync via Firestore onSnapshot + BroadcastChannel without refresh
@@ -111,11 +120,13 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
         source === ''
       ) {
         setRawAll(loadLocalCollection<Record<string, string>>('accessCardAudits'));
+        setRegistrationCards(loadLocalErpDb().accessCards || []);
       }
     };
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key.includes('mhkn-ga')) {
         setRawAll(loadLocalCollection<Record<string, string>>('accessCardAudits'));
+        setRegistrationCards(loadLocalErpDb().accessCards || []);
       }
     };
     window.addEventListener(DATA_MUTATED_EVENT, syncEntries);
@@ -126,77 +137,85 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
     };
   }, []);
 
-  const entries = useMemo<AccessCardAuditEntry[]>(
-    () =>
-      rawAll.filter(
-        (row): row is Record<string, string> & AccessCardAuditEntry =>
-          isStructuredAuditEntry(row),
-      ),
-    [rawAll],
-  );
-
-  const { fisikMap, pasienMap, activeLoans, fisikKpi, pasienKpi } = useMemo(() => {
-    const fMap = new Map<string, AccessCardAuditEntry>();
-    const pMap = new Map<string, AccessCardAuditEntry>();
-    const loans: AccessCardAuditEntry[] = [];
-
-    for (const e of entries) {
-      const key = e.cardNumber.trim();
-      if (e.kind === 'fisik') {
-        if (!fMap.has(key)) fMap.set(key, e);
-      } else if (e.kind === 'pasien' && e.returned !== 'true') {
-        if (!pMap.has(key)) { pMap.set(key, e); loans.push(e); }
-      }
+  const [registrationCards, setRegistrationCards] = useState<any[]>(() => loadLocalErpDb().accessCards || []);
+  const entries = useMemo<AccessCardAuditEntry[]>(() => {
+    // Audit Visitor has its own data: only variant='visitor' entries.
+    // Legacy entries without variant belong to Akses. Visitor entries
+    // before 30 Dec 2026 stay hidden.
+    const own = rawAll.filter(
+      (row): row is Record<string, string> & AccessCardAuditEntry =>
+        isStructuredAuditEntry(row) &&
+        (isVisitor ? row.variant === 'visitor' : row.variant !== 'visitor') &&
+        (!isVisitor || (row.tanggalAudit || row.updatedAt || '').slice(0, 10) >= VISITOR_CUTOFF),
+    );
+    // Tindakan/Registrasi Hilang appears in Rusak/Hilang until a newer audit.
+    const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+    const synthetic: AccessCardAuditEntry[] = [];
+    for (const c of registrationCards) {
+      if (c.status !== 'Lost') continue;
+      if (isVisitorCardNotes(c.notes) !== isVisitor) continue;
+      const regDate = String(c.notes?.match(/Tanggal Serah Terima: ([^|]+)/)?.[1]?.trim() || c.registrationDate || '').slice(0, 10);
+      if (isVisitor && regDate && regDate < VISITOR_CUTOFF) continue;
+      const tindakan = sigs.find((sig) => sig.kind === 'access' && sig.cardNumber === c.cardNumber && sig.mode === 'tindakan' && sig.action === 'lost' && (isVisitor ? sig.variant === 'visitor' || /visitor/i.test(sig.notes || '') : sig.variant !== 'visitor'));
+      const tanggal = String(tindakan?.tanggal || regDate || '').slice(0, 10);
+      if (isVisitor && tanggal && tanggal < VISITOR_CUTOFF) continue;
+      synthetic.push({
+        id: `synthetic-lost-${variant}-${c.cardNumber}`,
+        kind: 'fisik', floor: inferFloorFromCard(c.cardNumber), cardNumber: c.cardNumber,
+        statusFisik: 'Hilang', tanggalAudit: tanggal || getTodayIso(),
+        petugas: tindakan?.namaPetugasGA || 'Tindakan Kartu', updatedAt: tindakan?.tanggal || tanggal,
+        variant, keterangan: tindakan?.catatan || 'Registrasi kartu Hilang',
+      });
     }
+    return [...own, ...synthetic];
+  }, [rawAll, registrationCards, isVisitor, variant]);
 
-    let adaCount = 0;
-    let rusakHilangCount = 0;
-    for (const [key, f] of fMap) {
-      const loan = pMap.get(key);
-      if (f.statusFisik === 'Rusak' || f.statusFisik === 'Hilang' || loan?.statusFisik === 'Rusak' || loan?.statusFisik === 'Hilang') rusakHilangCount += 1;
-      else if (f.statusFisik === 'Ada' && !loan) adaCount += 1;
+  const auditState = useMemo(() => resolveAccessCardAuditState(entries), [entries]);
+  const { activeLoans } = auditState;
+  const fisikKpi = { total: TOTAL_ACCESS_CARDS, ada: auditState.adaDiPos, rusakHilang: auditState.rusakHilang };
+  const pasienKpi = useMemo(() => {
+    let sesuaiCount = 0; let overdueCount = 0;
+    for (const l of activeLoans) {
+      if (l.statusFisik === 'Rusak' || l.statusFisik === 'Hilang') continue;
+      if (calcLoanDays(l.tanggalPeminjaman) > OVERDUE_DAYS_THRESHOLD) overdueCount += 1; else sesuaiCount += 1;
     }
-    for (const [key, loan] of pMap) {
-      if (!fMap.has(key) && (loan.statusFisik === 'Rusak' || loan.statusFisik === 'Hilang')) rusakHilangCount += 1;
-    }
-
-    let sesuaiCount = 0;
-    let overdueCount = 0;
-    for (const l of loans) {
-      if (calcLoanDays(l.tanggalPeminjaman) > OVERDUE_DAYS_THRESHOLD) overdueCount += 1;
-      else sesuaiCount += 1;
-    }
-
-    return {
-      fisikMap: fMap,
-      pasienMap: pMap,
-      activeLoans: loans,
-      fisikKpi: {
-        total: TOTAL_ACCESS_CARDS,
-        ada: adaCount,
-        rusakHilang: rusakHilangCount,
-      },
-      pasienKpi: {
-        aktif: loans.length,
-        sesuai: sesuaiCount,
-        overdue: overdueCount,
-      },
-    };
-  }, [entries]);
+    return { aktif: auditState.diPasien, sesuai: sesuaiCount, overdue: overdueCount };
+  }, [activeLoans, auditState.diPasien]);
 
   const showNotice = (msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => setFeedback(null), 2800);
   };
 
+  const freshOwnEntries = (): AccessCardAuditEntry[] =>
+    loadLocalCollection<Record<string, string>>('accessCardAudits').filter(
+      (row): row is Record<string, string> & AccessCardAuditEntry =>
+        isStructuredAuditEntry(row) && (isVisitor ? row.variant === 'visitor' : row.variant !== 'visitor'),
+    );
   const persistStructured = (nextEntries: AccessCardAuditEntry[]) => {
-    const legacyRows = rawAll.filter((r) => !isStructuredAuditEntry(r));
+    const freshRaw = loadLocalCollection<Record<string, string>>('accessCardAudits');
+    const keep = freshRaw.filter(
+      (r) => !isStructuredAuditEntry(r) || (isVisitor ? r.variant !== 'visitor' : r.variant === 'visitor'),
+    );
     const combined = [
-      ...(nextEntries as unknown as Array<Record<string, string>>),
-      ...legacyRows,
+      ...(nextEntries.map((e) => ({ ...e, variant })) as unknown as Array<Record<string, string>>),
+      ...keep,
     ];
     setRawAll(combined);
     saveLocalCollection('accessCardAudits', combined);
+  };
+  // Audit Hilang sets the registration card Hilang (own variant only).
+  const setRegistrationLost = (cardNumber: string) => {
+    const db = loadLocalErpDb();
+    let changed = false;
+    db.accessCards = (db.accessCards || []).map((c: any) => {
+      if (c.cardNumber === cardNumber && isVisitorCardNotes(c.notes) === isVisitor && c.status !== 'Lost') {
+        changed = true;
+        return { ...c, status: 'Lost' };
+      }
+      return c;
+    });
+    if (changed) { saveLocalErpDb(db, 'access-card-audit-lost'); setRegistrationCards(db.accessCards); }
   };
 
   const handleFloorChange = (floor: AccessFloor) => {
@@ -217,11 +236,9 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    const next = [
-      record,
-      ...entries.filter((x) => !(x.kind === 'fisik' && x.cardNumber === selectedCard)),
-    ];
-    persistStructured(next);
+    // Keep fisik history (newest determines category); save on fresh data.
+    persistStructured([record, ...freshOwnEntries()]);
+    if (statusFisik === 'Hilang') setRegistrationLost(selectedCard);
     showNotice(`Status kartu ${selectedCard} (Lantai ${selectedFloor}) disimpan: ${statusFisik}`);
   };
 
@@ -240,18 +257,21 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
       tanggalPeminjaman: pasienTanggal,
       tanggalAudit: getTodayIso(),
       returned: 'false',
+      statusFisik: pasienStatusFisik,
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    persistStructured([record, ...entries.map((x) => x.kind === 'pasien' && x.cardNumber === pasienCard && x.returned !== 'true' ? { ...x, returned: 'true', tanggalKembali: pasienTanggal, updatedAt: new Date().toISOString() } : x)]);
+    persistStructured([record, ...freshOwnEntries().map((x) => x.kind === 'pasien' && x.cardNumber === pasienCard && x.returned !== 'true' ? { ...x, returned: 'true', tanggalKembali: pasienTanggal, updatedAt: new Date().toISOString() } : x)]);
+    if (pasienStatusFisik === 'Hilang') setRegistrationLost(pasienCard);
     setPasienRmNama('');
     setPasienRuang('');
-    showNotice(`Kartu akses ${pasienCard} dicatat berada di pasien/user.`);
+    showNotice(`Kartu ${cardLabel.toLowerCase()} ${pasienCard} dicatat berada di pasien/user.`);
   };
 
   const handleReturnLoan = (id: string) => {
-    const target = entries.find((x) => x.id === id);
-    const next = entries.map((x) =>
+    const fresh = freshOwnEntries();
+    const target = fresh.find((x) => x.id === id) || entries.find((x) => x.id === id);
+    const next = fresh.map((x) =>
       x.kind === 'pasien' && target && x.cardNumber === target.cardNumber && x.returned !== 'true'
         ? {
             ...x,
@@ -262,17 +282,17 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
         : x,
     );
     persistStructured(next);
-    showNotice('Kartu akses ditandai sudah dikembalikan.');
+    showNotice(`Kartu ${cardLabel.toLowerCase()} ditandai sudah dikembalikan.`);
   };
 
   const handleDeleteLoan = (id: string) => {
-    persistStructured(entries.filter((x) => x.id !== id));
+    persistStructured(freshOwnEntries().filter((x) => x.id !== id));
   };
 
   const handleExportExcel = async () => {
     setExporting(true);
     try {
-      await exportAccessCardAuditExcel({ entries, userName });
+      await exportAccessCardAuditExcel({ entries, userName, variant });
     } finally {
       setExporting(false);
     }
@@ -281,8 +301,10 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
   const floorCardOptions = ACCESS_CARDS_BY_FLOOR[selectedFloor];
 
   const renderCardTile = (floor: AccessFloor, cardNumber: string) => {
-    const fisik = fisikMap.get(cardNumber);
-    const loaned = pasienMap.has(cardNumber);
+    const category = auditState.categoryMap.get(cardNumber);
+    const determining = auditState.determiningMap.get(cardNumber);
+    const fisik = category === 'regist' || category === 'rusakHilang' ? determining : undefined;
+    const loaned = category === 'pasien';
     const isSelected = selectedCard === cardNumber;
 
     let styleCls =
@@ -313,7 +335,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
         onClick={() => {
           setSelectedFloor(floor);
           setSelectedCard(cardNumber);
-          setStatusFisik(fisik?.statusFisik || 'Ada');
+          setStatusFisik(determining?.kind === 'fisik' ? determining.statusFisik || 'Ada' : 'Ada');
         }}
         className={`rounded-lg border px-2 py-1.5 text-center transition-all cursor-pointer hover:brightness-95 ${styleCls} ${
           isSelected ? 'ring-2 ring-[#0A366C] dark:ring-sky-400 scale-[1.03]' : ''
@@ -343,10 +365,10 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                 Mayapada Hospital Kuningan
               </div>
               <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight">
-                Audit Kartu Akses — Unit GA
+                Audit Kartu {cardLabel} — Unit GA
               </h1>
               <p className="text-xs text-white/75">
-                Pengelolaan Parkir · Kartu Akses Lantai 5, 7, 8 ({ALL_ACCESS_CARDS.length} Kartu)
+                Pengelolaan Parkir · Kartu {cardLabel} Lantai 5, 7, 8 ({ALL_ACCESS_CARDS.length} Kartu)
               </p>
             </div>
           </div>
@@ -642,6 +664,9 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                       </option>
                     ))}
                   </optgroup>
+                  {[...new Set(registrationCards.filter((c: any) => isVisitorCardNotes(c.notes) === isVisitor).map((c: any) => String(c.cardNumber || '')).filter(Boolean))]
+                    .filter((num) => !(ALL_ACCESS_CARDS as any[]).some((c) => c.cardNumber === num))
+                    .map((num) => (<option key={num} value={num}>{num}</option>))}
                 </select>
               </div>
               <div className="sm:col-span-4">
@@ -683,6 +708,12 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                 />
               </div>
               <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Status Fisik</label>
+                <select value={pasienStatusFisik} onChange={(e) => setPasienStatusFisik(e.target.value as 'Ada' | 'Rusak' | 'Hilang')} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+                  <option>Ada</option><option>Rusak</option><option>Hilang</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
                 <button
                   type="submit"
                   className="w-full py-2 rounded-lg bg-[#0A366C] hover:bg-[#082B56] text-white text-xs font-bold cursor-pointer"
@@ -697,7 +728,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
           <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Daftar Kartu Akses Berada di Pasien / User ({activeLoans.length})
+                Daftar Kartu {cardLabel} Berada di Pasien / User ({activeLoans.length})
               </h2>
               <button
                 type="button"
@@ -730,7 +761,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                         colSpan={7}
                         className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                       >
-                        Belum ada kartu akses yang tercatat berada di pasien / user.
+                        Belum ada kartu {cardLabel.toLowerCase()} yang tercatat berada di pasien / user.
                       </td>
                     </tr>
                   ) : (
@@ -765,7 +796,7 @@ export function AccessCardAuditWorkspace({ userName }: AccessCardAuditWorkspaceP
                                   : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
                               }`}
                             >
-                              {isOverdue ? 'Overdue' : 'Sesuai'}
+                              {loan.statusFisik === 'Rusak' || loan.statusFisik === 'Hilang' ? loan.statusFisik : isOverdue ? 'Overdue' : 'Sesuai'}
                             </span>
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">

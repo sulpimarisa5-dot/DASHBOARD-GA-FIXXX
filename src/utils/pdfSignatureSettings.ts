@@ -19,6 +19,7 @@ export interface SignatureSlotConfig {
   processedImage: string;
   removeWhiteBg: boolean;
   heightMm: number;
+  updatedAtMs?: number;
 }
 
 export interface PdfSignatureConfig {
@@ -40,6 +41,7 @@ export interface PdfSignatureConfig {
   showEvidencePhotos: boolean;
   slot1: SignatureSlotConfig;
   slot2: SignatureSlotConfig;
+  updatedAtMs?: number;
 }
 
 const STORAGE_KEY = 'mhkn_ga_pdf_signature_config_v1';
@@ -109,6 +111,30 @@ export function loadPdfSignatureConfig(): PdfSignatureConfig {
 
 export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent = true): void {
   if (typeof window === 'undefined') return;
+  // Gabung dengan config tersimpan: save basi tidak menghapus TTD slot
+  // lain / mengganti tanggal tanda tangan yang sudah tersimpan.
+  const stored = loadPdfSignatureConfig();
+  const hasStored = Boolean(window.localStorage.getItem(STORAGE_KEY));
+  const nowMs = Date.now();
+  const mergeSlot = (incoming: SignatureSlotConfig, storedSlot: SignatureSlotConfig): SignatureSlotConfig => {
+    const incomingHasImage = Boolean(incoming.rawImage || incoming.processedImage);
+    const storedHasImage = Boolean(storedSlot.rawImage || storedSlot.processedImage);
+    if (hasStored && storedHasImage && !incomingHasImage) return storedSlot;
+    if (hasStored && (storedSlot.updatedAtMs ?? 0) > (incoming.updatedAtMs ?? 0) &&
+        storedSlot.rawImage !== incoming.rawImage) return storedSlot;
+    const changed = incoming.rawImage !== storedSlot.rawImage || incoming.processedImage !== storedSlot.processedImage;
+    return { ...incoming, updatedAtMs: changed || !incoming.updatedAtMs ? nowMs : incoming.updatedAtMs };
+  };
+  const merged: PdfSignatureConfig = {
+    ...config,
+    signCityDate: hasStored && stored.signCityDate && config.signCityDate === formatIndonesianTodayDate() && stored.signCityDate !== config.signCityDate && (config.updatedAtMs ?? 0) <= (stored.updatedAtMs ?? 0)
+      ? stored.signCityDate
+      : config.signCityDate,
+    slot1: mergeSlot(config.slot1, stored.slot1),
+    slot2: mergeSlot(config.slot2, stored.slot2),
+    updatedAtMs: nowMs,
+  };
+  config = merged;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
   } catch {
@@ -126,6 +152,10 @@ export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent
 
 export function resetPdfSignatureConfig(): PdfSignatureConfig {
   const defaults = getDefaultPdfSignatureConfig();
+  const nowMs = Date.now();
+  defaults.updatedAtMs = nowMs;
+  defaults.slot1.updatedAtMs = nowMs;
+  defaults.slot2.updatedAtMs = nowMs;
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));

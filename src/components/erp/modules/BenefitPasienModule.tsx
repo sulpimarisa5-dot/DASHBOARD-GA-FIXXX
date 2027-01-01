@@ -200,7 +200,12 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       namaPetugasKasir: petugasKasir.trim(),
       section,
     };
-    const next = [record, ...saved];
+    const freshSaved = loadLocalCollection<Record<string, string>>('benefitParkirForms');
+    if (isRwi && freshSaved.some((r) => r.section === 'rwi' && r.noPendaftaran === record.noPendaftaran && r.noRm === record.noRm)) {
+      setSaved(freshSaved);
+      return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
+    }
+    const next = [record, ...freshSaved];
     setSaved(next);
     saveLocalCollection('benefitParkirForms', next);
     resetForm();
@@ -245,7 +250,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
         hasParking && found.nomorKartu && found.nomorKartu2 && found.nomorKartu !== found.nomorKartu2 ? found.nomorKartu2 : '',
       );
       setKeterangan(found.keterangan || '');
-      setPetugas(found.petugas || '');
+      setPetugas(found.petugas || ''); setPetugasKasir(found.namaPetugasKasir || '');
       setDeposit((found.deposit || '').replace(/\D/g, ''));
       setRealTimeDate(found.tanggal || todayIso()); setKetPulang(''); setTglKembali(todayIso()); setShowNext(false);
       setFoundRecord(true);
@@ -577,7 +582,9 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
             const a = new Date(`${realTimeDate}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`);
             const totalHari = String(Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000)) + 1);
             if(!noPendaftaran || !noRm || !foundRecord) { setError('Data pasien RWI tidak ditemukan.'); return; } const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
-            if (saved.some((r)=>r.section==='pulang' && r.noPendaftaran===noPendaftaran && r.noRm===noRm)) { setError('Data pasien pulang sudah ada, tidak bisa double input.'); return; } const next = [record, ...saved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false);
+            const freshSaved = loadLocalCollection<Record<string, string>>('benefitParkirForms');
+            if (freshSaved.some((r)=>r.section==='pulang' && r.noPendaftaran===noPendaftaran && r.noRm===noRm && (r.tanggal||'')===realTimeDate)) { setSaved(freshSaved); setError('Data pasien pulang sudah ada, tidak bisa double input.'); return; }
+            const next = [record, ...freshSaved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false); setFoundRecord(false); setSearchQuery('');
           }}>
             <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><MayapadaDatePicker required min={realTimeDate} value={tglKembali} onChange={(val) => setTglKembali(val < realTimeDate ? realTimeDate : val)} className={inputCls} /></div>
             <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={Math.max(0, Math.round((new Date(`${tglKembali}T00:00:00`).getTime() - new Date(`${realTimeDate}T00:00:00`).getTime()) / 86400000)) + 1} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>

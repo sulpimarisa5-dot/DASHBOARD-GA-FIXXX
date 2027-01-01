@@ -236,6 +236,9 @@ export function resolveParkingCardAuditState(
   opts: {
     benefitRecords?: BenefitParkingRecord[];
     registeredCardKeys?: Iterable<string>;
+    /** Period end: returns after this date do not close the loan yet,
+     *  identically for manual return and Benefit Pulang. */
+    asOf?: string;
   } = {},
 ): ParkingCardAuditState {
   const benefitRecords = opts.benefitRecords || [];
@@ -254,12 +257,19 @@ export function resolveParkingCardAuditState(
   const returnDateById = new Map<string, string>();
   for (const e of entries) {
     if (e.kind !== 'pasien') continue;
-    const benefitReturn = benefitReturnForEntry(e, benefitRecords);
-    if (e.returned === 'true' || benefitReturn) {
+    const benefitReturnRaw = benefitReturnForEntry(e, benefitRecords);
+    const benefitReturn =
+      benefitReturnRaw && (!opts.asOf || !benefitReturnRaw.returnDate || benefitReturnRaw.returnDate <= opts.asOf)
+        ? benefitReturnRaw
+        : null;
+    const manualReturnDate = (e.tanggalKembali || '').slice(0, 10);
+    const manualReturned =
+      e.returned === 'true' && (!opts.asOf || !manualReturnDate || manualReturnDate <= opts.asOf);
+    if (manualReturned || benefitReturn) {
       state.effectiveReturnedIds.add(e.id);
       returnDateById.set(
         e.id,
-        benefitReturn?.returnDate || (e.tanggalKembali || '').slice(0, 10) || parkingAuditDateOf(e),
+        benefitReturn?.returnDate || manualReturnDate || parkingAuditDateOf(e),
       );
     }
   }
@@ -471,6 +481,7 @@ export async function exportParkingCardAuditExcel(opts: {
   const auditState = resolveParkingCardAuditState(entries, {
     benefitRecords: periodBenefit,
     registeredCardKeys,
+    asOf: to,
   });
   const adaDiPosCount = auditState.registMap.size;
   const diPasienCount = auditState.pasienMap.size;
@@ -678,6 +689,14 @@ export async function exportParkingCardAuditExcel(opts: {
   }
   const rowEntries = dedupePasienAuditRows(entries)
     .filter((e) => (e.kind === 'pasien') || (e.kind === 'fisik' && newestFisikInRange.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id))
+    // One Rusak/Hilang row per card: the determining row. A second rusak
+    // row (fisik + pasien) for the same card is not repeated.
+    .filter((e) => {
+      const key = makeCardKey(e.vehicleType, e.cardNumber);
+      if (auditState.categoryMap.get(key) !== 'rusakHilang') return true;
+      if (e.statusFisik !== 'Rusak' && e.statusFisik !== 'Hilang') return true;
+      return auditState.determiningMap.get(key)?.id === e.id;
+    })
     .sort((a, b) =>
       `${parkingAuditDateOf(a)}|${a.vehicleType}|${a.cardNumber}|${a.kind}|${a.updatedAt || ''}`.localeCompare(
         `${parkingAuditDateOf(b)}|${b.vehicleType}|${b.cardNumber}|${b.kind}|${b.updatedAt || ''}`,
@@ -711,7 +730,13 @@ export async function exportParkingCardAuditExcel(opts: {
       p?.noRm || '-',
       p?.namaPasien || '-',
       p?.ruang || '-',
-      e.statusFisik || (p ? 'Ada' : '-'),
+      // KONDISI Rusak/Hilang appears only on the determining row, so the
+      // count of Rusak/Hilang in this column equals the KPI.
+      isDetermining && category === 'rusakHilang'
+        ? e.statusFisik || '-'
+        : e.statusFisik === 'Ada' || p
+          ? 'Ada'
+          : '-',
       petugas,
     ];
     const isAlt = (rowIdx - 8) % 2 === 0;
@@ -731,10 +756,10 @@ export async function exportParkingCardAuditExcel(opts: {
     });
     // Semantic tints: KONDISI FISIK (col J) and ADA DI PASIEN (col F)
     const kondisiCell = row.getCell(10);
-    if (e.statusFisik === 'Rusak') {
+    if (isDetermining && category === 'rusakHilang' && e.statusFisik === 'Rusak') {
       kondisiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
       kondisiCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
-    } else if (e.statusFisik === 'Hilang') {
+    } else if (isDetermining && category === 'rusakHilang' && e.statusFisik === 'Hilang') {
       kondisiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
       kondisiCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF991B1B' } };
     }

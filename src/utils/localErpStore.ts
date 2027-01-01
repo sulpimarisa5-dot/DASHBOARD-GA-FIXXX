@@ -1307,16 +1307,27 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
     try {
       const storedRaw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
       const stored = storedRaw ? (JSON.parse(storedRaw) as Partial<LocalErpDatabase>) : null;
-      const storedMs = Date.parse(String(stored?.updatedAt || '')) || 0;
+      // Jam tab lain yang jauh di depan tidak boleh menang selamanya.
+      const storedMs = Math.min(Date.parse(String(stored?.updatedAt || '')) || 0, Date.now() + 5 * 60_000);
       const dbMs = Date.parse(String(db.updatedAt || '')) || 0;
       if (stored && storedMs > dbMs) {
         for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
           const current = (db as unknown as Record<string, unknown>)[key];
           if (Array.isArray(value) && Array.isArray(current)) {
-            const currentIds = new Set(current.map((r: any) => String(r?.id || '')));
+            const indexById = new Map(current.map((r: any, i: number) => [String(r?.id || ''), i]));
             for (const rec of value as Array<Record<string, unknown>>) {
               const id = String(rec?.id || '');
-              if (id && !currentIds.has(id) && !isPreClearRecord(key, rec)) current.push(rec);
+              if (!id || isPreClearRecord(key, rec)) continue;
+              const idx = indexById.get(id);
+              if (idx === undefined) {
+                current.push(rec);
+              } else {
+                // Save tab basi tidak menimpa edit record yang sama dari
+                // tab lain: versi tersimpan yang lebih baru menang.
+                const storedOwnMs = Math.min(recordOwnTimestampMs(rec), Date.now() + 5 * 60_000);
+                const currentOwnMs = recordOwnTimestampMs(current[idx] as Record<string, unknown>);
+                if (storedOwnMs > currentOwnMs) current[idx] = rec;
+              }
             }
           } else if (key === 'attachments' && value && typeof value === 'object' && current && typeof current === 'object') {
             for (const [id, att] of Object.entries(value as Record<string, unknown>)) {
@@ -2787,26 +2798,57 @@ export function createSlaRecordLocal(db: LocalErpDatabase, body: Record<string, 
 
 export type LocalCollectionKey = 'benefitParkirForms' | 'manpowerSchedules' | 'manpowerCerts' | 'parkingMembers' | 'parkingCardSignatures' | 'assetAudits' | 'accessCardAudits' | 'parkingCardAudits';
 const collectionLoadedAtMs = new Map<string, number>();
+const collectionLoadedIds = new Map<string, Set<string>>();
 export function loadLocalCollection<T>(key: LocalCollectionKey): T[] {
-  collectionLoadedAtMs.set(key, Date.now());
+  if (!collectionLoadedAtMs.has(key)) collectionLoadedAtMs.set(key, Date.now());
   const db = loadLocalErpDb();
-  return (db[key] as unknown as T[]) ?? [];
+  const list = (db[key] as unknown as T[]) ?? [];
+  const ids = new Set(list.map((r: any) => String(r?.id || '')).filter(Boolean));
+  const prev = collectionLoadedIds.get(key);
+  // Irisan antar-load: record yang baru tiba setelah load pertama tidak
+  // dianggap "sudah terlihat" hanya karena komponen lain memuat ulang.
+  collectionLoadedIds.set(key, prev ? new Set(Array.from(prev).filter((id) => ids.has(id))) : ids);
+  return list;
 }
 export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[], deletedIds: string[] = []): void {
   const db = loadLocalErpDb();
   const current = ((db as unknown as Record<string, unknown>)[key] as Array<Record<string, unknown>>) ?? [];
   const itemIds = new Set(items.map((r: any) => String(r?.id || '')));
   const loadedAt = collectionLoadedAtMs.get(key) ?? 0;
+  const loadedIds = collectionLoadedIds.get(key);
+  const currentById = new Map(current.map((rec) => [String(rec?.id || ''), rec]));
+  // Edit basi (Manpower/Log-like array) tidak menimpa versi lebih baru
+  // yang sudah ada di DB dari device/tab lain.
+  const mergedItems = items.map((item: any) => {
+    const id = String(item?.id || '');
+    const existing = id ? currentById.get(id) : undefined;
+    // Benefit/TTD kartu: stempel tanggal simpan hanya record baru/berubah.
+    // Record lama tanpa timestamp yang tidak berubah tetap tanpa stempel,
+    // sehingga cutoff 30 Des menyembunyikannya dan tidak meng-upload ulang.
+    if ((key === 'benefitParkirForms' || key === 'parkingCardSignatures') && item && typeof item === 'object') {
+      const stripTs = (r: any) => { const c = { ...(r || {}) }; delete c.updatedAtMs; delete c.createdAtMs; return JSON.stringify(c); };
+      if (!existing || stripTs(existing) !== stripTs(item)) {
+        return { ...item, createdAtMs: Number(item.createdAtMs) || Number(existing?.createdAtMs) || Date.now(), updatedAtMs: Date.now() };
+      }
+      return item;
+    }
+    if (!existing || deletedIds.includes(id)) return item;
+    const existingMs = Math.min(recordOwnTimestampMs(existing), Date.now() + 5 * 60_000);
+    const itemMs = recordOwnTimestampMs(item as Record<string, unknown>);
+    return existingMs > itemMs && itemMs > 0 ? existing : item;
+  });
   // Record yang baru tiba dari device lain setelah panel memuat daftar
   // tidak ikut terhapus oleh save array basi; penghapusan eksplisit dan
   // record yang sudah terlihat saat load tetap terhapus seperti biasa.
   const preserved = current.filter((rec) => {
     const id = String(rec?.id || '');
     if (!id || itemIds.has(id) || deletedIds.includes(id)) return false;
+    if (loadedIds && !loadedIds.has(id)) return true;
     return getRemoteRecordArrivalMs(key, id) > loadedAt && loadedAt > 0;
   });
-  (db as unknown as Record<string, unknown>)[key] = [...items, ...preserved];
+  (db as unknown as Record<string, unknown>)[key] = [...mergedItems, ...preserved];
   collectionLoadedAtMs.set(key, Date.now());
+  collectionLoadedIds.set(key, new Set([...itemIds, ...preserved.map((r) => String(r.id || ''))].filter(Boolean)));
   saveLocalErpDb(db, key);
 }
 

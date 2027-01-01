@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import { loadLocalCollection, saveLocalCollection } from '../../utils/localErpStore';
 
@@ -125,7 +125,8 @@ function loadList<T>(key: string): T[] {
 function saveList<T>(key: string, items: T[], deletedIds: string[] = []): void {
   saveLocalCollection(key === SCHEDULES_KEY ? 'manpowerSchedules' : 'manpowerCerts', items, deletedIds);
   try {
-    window.localStorage.setItem(key, JSON.stringify(items));
+    // Legacy localStorage tidak ditulis ulang dari state panel yang bisa
+    // basi; sumber kebenaran adalah koleksi DB yang tersinkronisasi.
     window.localStorage.setItem(`${key}__migrated`, '1');
   } catch { /* ignore */ }
 }
@@ -171,6 +172,26 @@ export function DriverManPowerPanel({
   const [cExpiryDate, setCExpiryDate] = useState('');
   const [cNotes, setCNotes] = useState('');
   const [certError, setCertError] = useState<string | null>(null);
+
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current = scheduleModalOpen || certModalOpen;
+  useEffect(() => {
+    const refresh = () => {
+      if (modalOpenRef.current) return; // form terbuka tidak ditimpa
+      setSchedules(loadList<DriverScheduleRecord>(SCHEDULES_KEY));
+      setCerts(loadList<DriverCertificationRecord>(CERTS_KEY));
+    };
+    const onMutated = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
+      if (source === 'firestore-remote' || source === 'broadcast-remote' || source === 'storage-remote') refresh();
+    };
+    window.addEventListener('mhkn-ga-data-mutated', onMutated);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('mhkn-ga-data-mutated', onMutated);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
 
   const filteredSchedules = useMemo(() => {
     const q = scheduleSearch.trim().toLowerCase();

@@ -34,6 +34,12 @@ export interface LinenItemRecord {
   kondisi: 'Baik' | 'Rusak';
   lantai: string;
   jumlah?: number;
+  // Jumlah awal saat registrasi (tidak berubah oleh mutasi). Stok efektif
+  // dihitung dari jumlahAwal - hutang tersisa hasil gabungan riwayat mutasi,
+  // sehingga mutasi bersamaan dari dua perangkat tidak saling menimpa stok.
+  jumlahAwal?: number;
+  // Hutang tersisa (pcs) hasil rekonsiliasi mutasi Hutang - Retur.
+  hutangJumlah?: number;
   lokasi: string;
   status: 'Tersedia' | 'Hutang' | 'Retur';
   senderName: string;
@@ -109,11 +115,16 @@ const LINEN_RECEIVER_FLOOR_UNITS: Record<string, string[]> = {
 const LINEN_RECEIVER_FLOORS = Object.keys(LINEN_RECEIVER_FLOOR_UNITS);
 
 function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  // Selalu tanggal Asia/Jakarta (WIB), bukan timezone perangkat/UTC,
+  // agar tanggal form, rentang audit, dan export tidak bergeser dini hari.
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 function fmtDateDisplay(iso?: string): string {
@@ -206,9 +217,96 @@ function linenPcs(item: LinenItemRecord): number {
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
 }
 
+function mutationQty(m: LinenMutationRecord): number {
+  const n = Number(m.jumlah);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+const isHutangJenis = (jenis: string) => jenis.includes('Hutang');
+const isReturJenis = (jenis: string) => jenis.includes('Retur');
+
+interface LinenDebtInfo {
+  /** Hutang - Retur mentah (bisa negatif pada data lama yang retur berlebih). */
+  rawNet: number;
+  /** Hutang tersisa yang masih wajib diretur (>= 0). */
+  outstanding: number;
+  hasRetur: boolean;
+  hasHutang: boolean;
+}
+
+// Hutang tersisa per linen dari SELURUH riwayat mutasi (union antar
+// perangkat). Serah Terima Harian dan Peminjaman tidak mengubah stok/hutang.
+function debtInfoByLinen(mutations: LinenMutationRecord[]): Map<string, LinenDebtInfo> {
+  const map = new Map<string, LinenDebtInfo>();
+  for (const m of mutations) {
+    if (!m.linenId) continue;
+    const hutang = isHutangJenis(m.jenisMutasi || '');
+    const retur = isReturJenis(m.jenisMutasi || '');
+    if (!hutang && !retur) continue;
+    const info = map.get(m.linenId) ?? { rawNet: 0, outstanding: 0, hasRetur: false, hasHutang: false };
+    info.rawNet += hutang ? mutationQty(m) : -mutationQty(m);
+    info.hasHutang = info.hasHutang || hutang;
+    info.hasRetur = info.hasRetur || retur;
+    info.outstanding = Math.max(0, info.rawNet);
+    map.set(m.linenId, info);
+  }
+  return map;
+}
+
+// Rekonsiliasi stok/status dari riwayat mutasi gabungan. Record linen yang
+// menang saat merge antar-perangkat bisa saja membawa jumlah basi (mutasi
+// perangkat lain belum termasuk), jadi jumlah/status/hutangJumlah selalu
+// diturunkan ulang: stok = jumlahAwal - hutang tersisa. Data lama tanpa
+// jumlahAwal: jumlahAwal diturunkan sekali dari jumlah tersimpan + net
+// mutasi saat itu (retur berlebih lama ikut terkoreksi, stok tidak menggelembung).
+// Retur sebagian -> hutang tersisa > 0 -> status tetap Hutang.
+function reconcileLinens(
+  items: LinenItemRecord[],
+  mutations: LinenMutationRecord[],
+): LinenItemRecord[] {
+  const debts = debtInfoByLinen(mutations);
+  return items.map((item) => {
+    const info = debts.get(item.id);
+    const outstanding = info?.outstanding ?? 0;
+    const base =
+      item.jumlahAwal !== undefined && Number.isFinite(Number(item.jumlahAwal))
+        ? Math.trunc(Number(item.jumlahAwal))
+        : item.jumlah !== undefined && Number.isFinite(Number(item.jumlah))
+          ? Math.trunc(Number(item.jumlah)) + (info?.rawNet ?? 0)
+          : undefined;
+    const jumlah = base !== undefined ? Math.max(0, base - outstanding) : item.jumlah;
+    const status: LinenItemRecord['status'] =
+      outstanding > 0
+        ? 'Hutang'
+        : info?.hasRetur && (item.status === 'Hutang' || item.status === 'Retur')
+          ? 'Retur'
+          : item.status;
+    if (
+      item.jumlah === jumlah &&
+      item.jumlahAwal === base &&
+      item.hutangJumlah === outstanding &&
+      item.status === status
+    ) {
+      return item;
+    }
+    return { ...item, jumlah, jumlahAwal: base, hutangJumlah: outstanding, status };
+  });
+}
+
+function linenDebtPcs(item: LinenItemRecord): number {
+  const n = Number(item.hutangJumlah);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
 // Label pembeda record terdaftar untuk selektor nama sama (tanpa Kode Linen).
-function linenSelectorLabel(item: LinenItemRecord): string {
-  return `${item.namaLinen} — Ukuran ${item.ukuran} — ${item.spesifikasi} — ${item.kepemilikan} — Kondisi ${item.kondisi} — Jumlah ${item.jumlah ?? '-'} pcs`;
+// Ordinal pilihan memastikan record yang semua atributnya identik pun tetap
+// bisa dibedakan saat dipilih.
+function linenSelectorLabel(item: LinenItemRecord, index?: number, total?: number): string {
+  const ordinal =
+    index !== undefined && total !== undefined && total > 1
+      ? ` — Pilihan ${index + 1} dari ${total}`
+      : '';
+  return `${item.namaLinen} — Ukuran ${item.ukuran} — ${item.spesifikasi} — ${item.kepemilikan} — Kondisi ${item.kondisi} — Jumlah ${item.jumlah ?? '-'} pcs — Hutang tersisa ${linenDebtPcs(item)} pcs — Terdaftar ${fmtDateDisplay(item.tanggalPermintaan)} — ${item.lantai} / ${item.lokasi} — Status ${item.status}${ordinal}`;
 }
 
 export function LinenModule({ userName }: LinenModuleProps) {
@@ -286,6 +384,14 @@ export function LinenModule({ userName }: LinenModuleProps) {
   useEffect(() => { mutationsRef.current = mutations; }, [mutations]);
   useEffect(() => { auditsRef.current = audits; }, [audits]);
 
+  // Tampilan selalu memakai hasil rekonsiliasi stok/hutang dari gabungan
+  // riwayat mutasi, walau record linen tersimpan masih membawa jumlah basi
+  // dari perangkat lain (mutasi bersamaan tidak saling menimpa stok).
+  const effectiveLinens = useMemo(
+    () => reconcileLinens(linens, mutations),
+    [linens, mutations],
+  );
+
   useEffect(() => {
     // Merge isi storage (yang mungkin baru ditimpa snapshot perangkat lain)
     // dengan state lokal per id; bila hasil merge berbeda dari storage,
@@ -302,24 +408,39 @@ export function LinenModule({ userName }: LinenModuleProps) {
         saveJsonArray(key, merged);
       }
     };
+    const applyLinensMerged = () => {
+      const stored = loadJsonArray<LinenItemRecord>(LINEN_STORAGE_KEY);
+      const mergedMutations = mergeRecordsById(
+        mutationsRef.current,
+        loadJsonArray<LinenMutationRecord>(LINEN_MUTATIONS_KEY),
+      );
+      const merged = reconcileLinens(
+        mergeRecordsById(linensRef.current, stored),
+        mergedMutations,
+      );
+      setLinens(merged);
+      if (JSON.stringify(merged) !== JSON.stringify(stored)) {
+        saveJsonArray(LINEN_STORAGE_KEY, merged);
+      }
+    };
     const syncAll = () => {
-      applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
       applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
+      applyLinensMerged();
       applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === LINEN_STORAGE_KEY) applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
-      if (e.key === LINEN_MUTATIONS_KEY) applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
+      if (e.key === LINEN_STORAGE_KEY) applyLinensMerged();
+      if (e.key === LINEN_MUTATIONS_KEY) { applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations); applyLinensMerged(); }
       if (e.key === LINEN_AUDITS_KEY) applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
     };
     const onKvUpdated = (e: Event) => {
       const detail = (e as CustomEvent<{ keys?: string[] }>).detail;
       const keys = detail?.keys ?? [];
-      if (keys.length === 0 || keys.includes(LINEN_STORAGE_KEY)) {
-        applyMerged(LINEN_STORAGE_KEY, linensRef.current, setLinens);
-      }
       if (keys.length === 0 || keys.includes(LINEN_MUTATIONS_KEY)) {
         applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations);
+      }
+      if (keys.length === 0 || keys.includes(LINEN_STORAGE_KEY) || keys.includes(LINEN_MUTATIONS_KEY)) {
+        applyLinensMerged();
       }
       if (keys.length === 0 || keys.includes(LINEN_AUDITS_KEY)) {
         applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
@@ -341,10 +462,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
     const nama = mutNama.trim().toLowerCase();
     const ukuran = mutUkuran.trim().toLowerCase();
     if (!nama || !ukuran) return [];
-    return linens.filter(
+    return effectiveLinens.filter(
       (l) => l.namaLinen.trim().toLowerCase() === nama && l.ukuran.trim().toLowerCase() === ukuran,
     );
-  }, [mutNama, mutUkuran, linens]);
+  }, [mutNama, mutUkuran, effectiveLinens]);
 
   const matchedMutLinen = useMemo(
     () =>
@@ -354,25 +475,25 @@ export function LinenModule({ userName }: LinenModuleProps) {
   );
 
   const mutNamaOptions = useMemo(
-    () => Array.from(new Set(linens.map((l) => l.namaLinen.trim()).filter(Boolean))),
-    [linens],
+    () => Array.from(new Set(effectiveLinens.map((l) => l.namaLinen.trim()).filter(Boolean))),
+    [effectiveLinens],
   );
   const mutUkuranOptions = useMemo(() => {
     const nama = mutNama.trim().toLowerCase();
     const byNama = nama
-      ? linens.filter((l) => l.namaLinen.trim().toLowerCase() === nama)
-      : linens;
-    const source = byNama.length > 0 ? byNama : linens;
+      ? effectiveLinens.filter((l) => l.namaLinen.trim().toLowerCase() === nama)
+      : effectiveLinens;
+    const source = byNama.length > 0 ? byNama : effectiveLinens;
     return Array.from(new Set(source.map((l) => l.ukuran.trim()).filter(Boolean)));
-  }, [mutNama, linens]);
+  }, [mutNama, effectiveLinens]);
 
   // Kandidat audit: semua record dengan nama sama; bila lebih dari satu,
   // pengguna memilih record spesifik lewat selektor pembeda.
   const auditCandidates = useMemo(() => {
     const nama = auditNama.trim().toLowerCase();
     if (!nama) return [];
-    return linens.filter((l) => l.namaLinen.trim().toLowerCase() === nama);
-  }, [auditNama, linens]);
+    return effectiveLinens.filter((l) => l.namaLinen.trim().toLowerCase() === nama);
+  }, [auditNama, effectiveLinens]);
 
   const matchedAuditLinen = useMemo(
     () =>
@@ -380,18 +501,21 @@ export function LinenModule({ userName }: LinenModuleProps) {
       (auditCandidates.length === 1 ? auditCandidates[0] : undefined),
     [auditCandidates, auditLinenId],
   );
-  const auditNamaOptions = useMemo(() => Array.from(new Set(linens.map((l) => l.namaLinen.trim()).filter(Boolean))), [linens]);
+  const auditNamaOptions = useMemo(() => Array.from(new Set(effectiveLinens.map((l) => l.namaLinen.trim()).filter(Boolean))), [effectiveLinens]);
 
   // Highlight counts (ONLY 3 cards). Total Linen = total pcs (jumlah Jumlah),
   // bukan jumlah record; rincian Baik/Rusak juga dalam pcs.
-  const totalSeluruhLinen = linens.reduce((sum, x) => sum + linenPcs(x), 0);
-  const baikCount = linens.filter((x) => x.kondisi === 'Baik').reduce((sum, x) => sum + linenPcs(x), 0);
-  const rusakCount = linens.filter((x) => x.kondisi === 'Rusak').reduce((sum, x) => sum + linenPcs(x), 0);
-  const hutangLinens = linens.filter((x) => x.status === 'Hutang');
-  const returLinens = linens.filter((x) => x.status === 'Retur');
-  // Highlight Hutang/Retur dalam pcs (sama seperti Total/Baik/Rusak);
-  // jumlah record ditampilkan di sublabel agar cocok dengan daftar di bawahnya.
-  const hutangPcs = hutangLinens.reduce((sum, x) => sum + linenPcs(x), 0);
+  const totalSeluruhLinen = effectiveLinens.reduce((sum, x) => sum + linenPcs(x), 0);
+  const baikCount = effectiveLinens.filter((x) => x.kondisi === 'Baik').reduce((sum, x) => sum + linenPcs(x), 0);
+  const rusakCount = effectiveLinens.filter((x) => x.kondisi === 'Rusak').reduce((sum, x) => sum + linenPcs(x), 0);
+  // Daftar Hutang = masih ada hutang tersisa (termasuk retur sebagian);
+  // record lama berstatus Hutang tanpa riwayat mutasi tetap ditampilkan.
+  const hutangLinens = effectiveLinens.filter((x) => linenDebtPcs(x) > 0 || x.status === 'Hutang');
+  const returLinens = effectiveLinens.filter((x) => x.status === 'Retur' && linenDebtPcs(x) === 0);
+  // Highlight Hutang = total hutang tersisa (pcs yang wajib diretur), BUKAN
+  // stok yang tersisa pada record hutang. Highlight Retur = stok pcs record
+  // yang hutangnya sudah lunas diretur.
+  const hutangPcs = hutangLinens.reduce((sum, x) => sum + linenDebtPcs(x), 0);
   const returPcs = returLinens.reduce((sum, x) => sum + linenPcs(x), 0);
 
   const openCreateModal = () => {
@@ -436,7 +560,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
       setError('Nama dan Tanda Tangan yang menyerahkan serta yang menerima wajib dilengkapi.');
       return;
     }
-    const kodeLinen = nextUniqueKodeLinen(linens);
+    const freshLinens = mergeRecordsById(linens, loadJsonArray<LinenItemRecord>(LINEN_STORAGE_KEY));
+    const kodeLinen = nextUniqueKodeLinen(freshLinens);
     const newRecord: LinenItemRecord = {
       id: `linen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kodeLinen,
@@ -448,6 +573,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
       kondisi,
       lantai: 'Basement',
       jumlah: jumlahPcs,
+      jumlahAwal: jumlahPcs,
+      hutangJumlah: 0,
       lokasi: 'Linen Central',
       status: 'Tersedia',
       senderName: senderName.trim(),
@@ -457,10 +584,12 @@ export function LinenModule({ userName }: LinenModuleProps) {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    setLinens(persistMerged(LINEN_STORAGE_KEY, [newRecord, ...linens]));
+    const mergedMutations = mergeRecordsById(mutations, loadJsonArray<LinenMutationRecord>(LINEN_MUTATIONS_KEY));
+    setLinens(persistMerged(LINEN_STORAGE_KEY, reconcileLinens([newRecord, ...freshLinens], mergedMutations)));
     setCreateOpen(false);
     setJumlahLinen(''); setNamaLinen(''); setSpesifikasi(''); setUkuran(''); setSenderName(''); setSenderSignature(''); setReceiverName(''); setReceiverSignature('');
-    setTab('all');
+    // Data baru tidak boleh tersembunyi filter lama.
+    setSubMenu('rekap'); setTab('all'); setSearch(''); setOwnershipFilter('ALL'); setConditionFilter('ALL');
   };
 
   const handleSaveMutasi = (e: React.FormEvent) => {
@@ -492,23 +621,42 @@ export function LinenModule({ userName }: LinenModuleProps) {
       return;
     }
     // Semantik stok Jumlah registrasi: hanya Linen Hutang mengurangi stok
-    // dan mengubah status menjadi Hutang; Linen Retur memulihkan stok dan
+    // dan mengubah status menjadi Hutang; Linen Retur memulihkan stok sebatas
+    // hutang tersisa — retur sebagian statusnya tetap Hutang, lunas baru
     // berstatus Retur. Serah Terima Harian dan Peminjaman hanya dicatat
     // sebagai riwayat mutasi — stok dan status (termasuk Hutang) tidak berubah.
-    const isRetur = mutJenis.includes('Retur');
-    const isHutang = mutJenis.includes('Hutang');
-    if (isHutang && target.jumlah !== undefined && qty > target.jumlah) {
+    const isRetur = isReturJenis(mutJenis);
+    const isHutang = isHutangJenis(mutJenis);
+    // Baca ulang storage terkini + rekonsiliasi gabungan mutasi, agar batas
+    // stok/hutang memakai keadaan terbaru (tab/perangkat lain bisa saja baru
+    // menyimpan mutasi untuk linen yang sama).
+    const freshMutations = mergeRecordsById(mutations, loadJsonArray<LinenMutationRecord>(LINEN_MUTATIONS_KEY));
+    const freshLinens = reconcileLinens(
+      mergeRecordsById(linens, loadJsonArray<LinenItemRecord>(LINEN_STORAGE_KEY)),
+      freshMutations,
+    );
+    const freshTarget = freshLinens.find((l) => l.id === target.id) ?? target;
+    const debtBefore = linenDebtPcs(freshTarget);
+    if (isHutang && freshTarget.jumlah !== undefined && qty > freshTarget.jumlah) {
       setError(
-        `Jumlah Mutasi (${qty} pcs) melebihi stok Jumlah linen terdaftar (${target.jumlah} pcs). Stok tidak boleh di bawah 0.`,
+        `Jumlah Mutasi (${qty} pcs) melebihi stok Jumlah linen terdaftar (${freshTarget.jumlah} pcs). Stok tidak boleh di bawah 0.`,
+      );
+      return;
+    }
+    if (isRetur && qty > debtBefore) {
+      setError(
+        debtBefore > 0
+          ? `Jumlah Retur (${qty} pcs) melebihi hutang tersisa (${debtBefore} pcs). Retur maksimal ${debtBefore} pcs.`
+          : 'Linen ini tidak mempunyai hutang tersisa, sehingga tidak bisa diretur.',
       );
       return;
     }
     const nowIso = new Date().toISOString();
     const newMut: LinenMutationRecord = {
       id: `linmut-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      linenId: target.id,
-      kodeLinen: target.kodeLinen,
-      namaLinen: target.namaLinen, ukuran: target.ukuran, spesifikasi: target.spesifikasi, kepemilikan: target.kepemilikan, kondisi: target.kondisi, senderNik: mutSenderNik, senderJabatan: mutSenderJabatan, senderLantai: 'Basement', senderUnit: 'Central Linen', receiverNik: mutReceiverNik, receiverJabatan: mutReceiverJabatan, receiverLantai: mutReceiverLantai, receiverUnit: mutReceiverUnit,
+      linenId: freshTarget.id,
+      kodeLinen: freshTarget.kodeLinen,
+      namaLinen: freshTarget.namaLinen, ukuran: freshTarget.ukuran, spesifikasi: freshTarget.spesifikasi, kepemilikan: freshTarget.kepemilikan, kondisi: freshTarget.kondisi, senderNik: mutSenderNik, senderJabatan: mutSenderJabatan, senderLantai: 'Basement', senderUnit: 'Central Linen', receiverNik: mutReceiverNik, receiverJabatan: mutReceiverJabatan, receiverLantai: mutReceiverLantai, receiverUnit: mutReceiverUnit,
       jenisMutasi: mutJenis,
       tanggal: mutTanggal,
       jumlah: qty,
@@ -521,26 +669,26 @@ export function LinenModule({ userName }: LinenModuleProps) {
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    setMutations(persistMerged(LINEN_MUTATIONS_KEY, [newMut, ...mutations]));
+    const mergedMutations = persistMerged(LINEN_MUTATIONS_KEY, [newMut, ...freshMutations]);
+    setMutations(mergedMutations);
 
-    if (isHutang || isRetur) {
-      const nextLinens: LinenItemRecord[] = linens.map((item) =>
-        item.id === target.id
-          ? {
-              ...item,
-              jumlah: isRetur
-                ? (item.jumlah ?? 0) + qty
-                : Math.max(0, (item.jumlah ?? qty) - qty),
-              status: (isRetur ? 'Retur' : 'Hutang') as LinenItemRecord['status'],
-              updatedAt: nowIso,
-            }
-          : item,
-      );
-      setLinens(persistMerged(LINEN_STORAGE_KEY, nextLinens));
-    }
+    // Stok/status/hutang tersisa diturunkan dari gabungan mutasi (termasuk
+    // mutasi bersamaan perangkat lain), bukan ditambah/dikurang dari jumlah
+    // basi. Serah Terima Harian/Peminjaman tidak mengubah ketiganya.
+    const reconciled = reconcileLinens(freshLinens, mergedMutations).map((item) =>
+      item.id === freshTarget.id && (isHutang || isRetur)
+        ? { ...item, updatedAt: nowIso }
+        : item,
+    );
+    setLinens(persistMerged(LINEN_STORAGE_KEY, reconciled));
 
     setMutasiOpen(false);
-    setTab(isRetur ? 'retur' : isHutang ? 'hutang' : 'all');
+    // Data baru tidak boleh tersembunyi filter lama; retur sebagian tetap
+    // tampil di daftar Hutang karena hutangnya belum lunas.
+    const debtAfter = isHutang ? debtBefore + qty : isRetur ? debtBefore - qty : debtBefore;
+    setSubMenu('rekap');
+    setSearch(''); setOwnershipFilter('ALL'); setConditionFilter('ALL');
+    setTab(debtAfter > 0 ? 'hutang' : isRetur ? 'retur' : 'all');
   };
 
   const handleSaveAudit = (e: React.FormEvent) => {
@@ -576,7 +724,13 @@ export function LinenModule({ userName }: LinenModuleProps) {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    setAudits(persistMerged(LINEN_AUDITS_KEY, [entry, ...audits]));
+    setAudits(persistMerged(LINEN_AUDITS_KEY, [entry, ...mergeRecordsById(audits, loadJsonArray<LinenAuditRecord>(LINEN_AUDITS_KEY))]));
+    // Hasil audit baru tidak boleh tersembunyi pencarian/rentang lama:
+    // pencarian dibersihkan dan rentang diperluas mencakup tanggal audit ini.
+    setAuditSearch('');
+    auditExportRangeTouchedRef.current = true;
+    setAuditExportFrom((prev) => (prev && prev < entry.tanggal ? prev : entry.tanggal));
+    setAuditExportTo((prev) => (prev && prev > entry.tanggal ? prev : entry.tanggal));
     // Entri audit berikutnya mulai dari default: Hasil Sesuai, Tanggal hari ini.
     setAuditNama(''); setAuditLinenId(''); setAuditKeterangan(''); setAuditInspectorName(''); setAuditInspectorSig(''); setAuditOwnerName(''); setAuditOwnerSig('');
     setAuditHasil('Sesuai');
@@ -588,7 +742,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
   const filteredLinens = useMemo(() => {
     const q = search.trim().toLowerCase();
     const base =
-      tab === 'hutang' ? hutangLinens : tab === 'retur' ? returLinens : linens;
+      tab === 'hutang' ? hutangLinens : tab === 'retur' ? returLinens : effectiveLinens;
     return base.filter((x) => {
       if (ownershipFilter !== 'ALL' && x.kepemilikan !== ownershipFilter) return false;
       if (conditionFilter !== 'ALL' && x.kondisi !== conditionFilter) return false;
@@ -604,7 +758,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
         x.receiverName.toLowerCase().includes(q)
       );
     });
-  }, [linens, hutangLinens, returLinens, tab, search, ownershipFilter, conditionFilter]);
+  }, [effectiveLinens, hutangLinens, returLinens, tab, search, ownershipFilter, conditionFilter]);
 
   // Satu sumber untuk tabel, KPI, dan Export Excel audit: pencarian +
   // rentang tanggal yang sama (default bulan berjalan s/d hari ini),
@@ -673,6 +827,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     'Kepemilikan',
     'Kondisi',
     'Jumlah',
+    'Hutang Tersisa',
     'Lantai',
     'Lokasi',
     'Status',
@@ -688,6 +843,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
     Kepemilikan: x.kepemilikan,
     Kondisi: x.kondisi,
     Jumlah: x.jumlah ?? '-',
+    'Hutang Tersisa': linenDebtPcs(x),
     Lantai: x.lantai,
     Lokasi: x.lokasi,
     Status: x.status,
@@ -696,6 +852,8 @@ export function LinenModule({ userName }: LinenModuleProps) {
   }));
 
   const auditExportList = displayedAudits;
+  const auditRangeFrom = auditExportFrom && auditExportTo && auditExportFrom > auditExportTo ? auditExportTo : auditExportFrom;
+  const auditRangeTo = auditExportFrom && auditExportTo && auditExportFrom > auditExportTo ? auditExportFrom : auditExportTo;
 
   const handleExportAuditExcel = async () => {
     const { buildCorporateExcelReport } = await import('../../../utils/assetReportsExcel');
@@ -712,12 +870,11 @@ export function LinenModule({ userName }: LinenModuleProps) {
       { header: 'Unit Linen Central', key: 'ownerName', minWidth: 18, maxWidth: 26 },
       { header: 'Tanda Tangan Unit Linen Central', key: 'ownerSig', minWidth: 20, maxWidth: 26, align: 'center' as const },
     ];
-    const sesuai = auditExportList.filter((a) => a.hasil !== 'Tidak Sesuai').length;
     await buildCorporateExcelReport({
       filenameBase: 'Hasil-Audit-Linen-GA',
       sheetName: 'Laporan Hasil Audit Linen',
       reportTitle: 'LAPORAN HASIL AUDIT LINEN - UNIT GA',
-      periodLabel: `${fmtDateDisplay(auditExportFrom > auditExportTo ? auditExportTo : auditExportFrom)} s/d ${fmtDateDisplay(auditExportFrom > auditExportTo ? auditExportFrom : auditExportTo)}`,
+      periodLabel: `${fmtDateDisplay(auditRangeFrom)} s/d ${fmtDateDisplay(auditRangeTo)}`,
       generatedBy: userName,
       columns,
       rows: auditExportList.map((a) => ({
@@ -742,7 +899,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
           : []),
       ]),
       totalLabel: 'TOTAL AUDIT',
-      totalDetailText: `${auditExportList.length} Record (Sesuai: ${sesuai} | Tidak Sesuai: ${auditExportList.length - sesuai})`,
+      // Footer Excel sama persis dengan KPI layar: hasil terakhir per record
+      // unik pada pencarian/periode yang sama (bukan hitungan semua baris).
+      totalDetailText: `${auditKpi.sesuai + auditKpi.tidakSesuai} Record Terakhir (Sesuai: ${auditKpi.sesuai} | Tidak Sesuai: ${auditKpi.tidakSesuai}) dari ${auditExportList.length} Baris Audit`,
     });
   };
 
@@ -756,9 +915,34 @@ export function LinenModule({ userName }: LinenModuleProps) {
         ? `Daftar Linen Retur (${rekapScopeLabel}) (${filteredLinens.length} record)`
         : `Daftar Seluruh Linen (${rekapScopeLabel}) (${filteredLinens.length} record)`;
 
-  const detailMutations = detailTarget
-    ? mutations.filter((m) => m.linenId === detailTarget.id)
+  const detailRecord = detailTarget
+    ? (effectiveLinens.find((l) => l.id === detailTarget.id) ?? detailTarget)
+    : null;
+  const detailMutations = detailRecord
+    ? mutations
+        .filter((m) => m.linenId === detailRecord.id)
+        .sort(
+          (a, b) =>
+            String(b.tanggal || '').localeCompare(String(a.tanggal || '')) ||
+            String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+        )
     : [];
+  // Penanda record bernama/atribut sama pada daftar, agar baris duplikat
+  // tetap bisa dibedakan (ordinal stabil mengikuti urutan data terdaftar).
+  const duplicateOrdinal = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const item of effectiveLinens) {
+      const key = [item.namaLinen, item.ukuran, item.spesifikasi, item.kepemilikan, item.kondisi]
+        .join('|')
+        .toLowerCase();
+      groups.set(key, [...(groups.get(key) ?? []), item.id]);
+    }
+    const map = new Map<string, { index: number; total: number }>();
+    for (const ids of groups.values()) {
+      if (ids.length > 1) ids.forEach((id, index) => map.set(id, { index, total: ids.length }));
+    }
+    return map;
+  }, [effectiveLinens]);
 
   return (
     <div className="space-y-5">
@@ -910,9 +1094,9 @@ export function LinenModule({ userName }: LinenModuleProps) {
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                   >
                     <option value="">Pilih salah satu linen terdaftar...</option>
-                    {auditCandidates.map((item) => (
+                    {auditCandidates.map((item, idx) => (
                       <option key={item.id} value={item.id}>
-                        {linenSelectorLabel(item)}
+                        {linenSelectorLabel(item, idx, auditCandidates.length)}
                       </option>
                     ))}
                   </select>
@@ -1079,7 +1263,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       <span className="text-sm font-bold">({auditKpi.pct}%)</span>
                     </div>
                     <div className="text-[10px] text-slate-400">
-                      Periode {fmtDateDisplay(auditExportFrom)} s/d {fmtDateDisplay(auditExportTo)}
+                      Periode {fmtDateDisplay(auditRangeFrom)} s/d {fmtDateDisplay(auditRangeTo)}
                     </div>
                   </div>
                 </div>
@@ -1095,7 +1279,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
                       <span className="text-xs font-bold">record</span>
                     </div>
                     <div className="text-[10px] text-slate-400">
-                      Periode {fmtDateDisplay(auditExportFrom)} s/d {fmtDateDisplay(auditExportTo)}
+                      Periode {fmtDateDisplay(auditRangeFrom)} s/d {fmtDateDisplay(auditRangeTo)}
                     </div>
                   </div>
                 </div>
@@ -1202,21 +1386,21 @@ export function LinenModule({ userName }: LinenModuleProps) {
                 id: 'all' as const,
                 label: 'Total Seluruh Linen',
                 value: totalSeluruhLinen,
-                sub: `${linens.length} record · ${baikCount} pcs Baik · ${rusakCount} pcs Rusak`,
+                sub: `${effectiveLinens.length} record · ${baikCount} pcs Baik · ${rusakCount} pcs Rusak`,
                 color: 'text-[#0077B6] dark:text-sky-400',
               },
               {
                 id: 'hutang' as const,
                 label: 'Linen Hutang',
                 value: hutangPcs,
-                sub: `${hutangLinens.length} record · Klik untuk melihat linen hutang`,
+                sub: `${hutangLinens.length} record · hutang tersisa wajib diretur`,
                 color: 'text-amber-600 dark:text-amber-400',
               },
               {
                 id: 'retur' as const,
                 label: 'Linen Retur',
                 value: returPcs,
-                sub: `${returLinens.length} record · Klik untuk melihat linen retur`,
+                sub: `${returLinens.length} record · stok pcs hutang sudah lunas diretur`,
                 color: 'text-emerald-600 dark:text-emerald-400',
               },
             ].map((card) => (
@@ -1347,6 +1531,11 @@ export function LinenModule({ userName }: LinenModuleProps) {
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
                           {item.namaLinen}
+                          {duplicateOrdinal.has(item.id) && (
+                            <div className="text-[11px] font-normal text-slate-500">
+                              Pilihan {duplicateOrdinal.get(item.id)!.index + 1} dari {duplicateOrdinal.get(item.id)!.total} record sama · Terdaftar {fmtDateDisplay(item.tanggalPermintaan)} · {item.senderName} → {item.receiverName}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">{item.spesifikasi}</td>
                         <td className="px-4 py-3">{item.ukuran}</td>
@@ -1360,7 +1549,12 @@ export function LinenModule({ userName }: LinenModuleProps) {
                             {item.kondisi}
                           </span>
                         </td>
-                        <td className="px-4 py-3">{item.jumlah ?? '-'}</td>
+                        <td className="px-4 py-3">
+                          {item.jumlah ?? '-'}
+                          {linenDebtPcs(item) > 0 && (
+                            <div className="text-[11px] font-semibold text-amber-600">Hutang tersisa {linenDebtPcs(item)} pcs</div>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           {item.lantai} — {item.lokasi}
                         </td>
@@ -1587,12 +1781,12 @@ export function LinenModule({ userName }: LinenModuleProps) {
 <div><label className="block text-xs font-semibold mb-1">Spesifikasi</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.spesifikasi ?? ''} placeholder="Otomatis dari Nama Linen dan Ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
 </div>
 {mutCandidates.length > 1 && (
-<div><label className="block text-xs font-semibold mb-1">Pilihan Linen Terdaftar (Nama dan Ukuran sama, {mutCandidates.length} record)</label><select required value={mutLinenId} onChange={(e)=>{setMutLinenId(e.target.value); setError(null);}} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">Pilih salah satu linen terdaftar...</option>{mutCandidates.map((item)=>(<option key={item.id} value={item.id}>{linenSelectorLabel(item)}</option>))}</select></div>
+<div><label className="block text-xs font-semibold mb-1">Pilihan Linen Terdaftar (Nama dan Ukuran sama, {mutCandidates.length} record)</label><select required value={mutLinenId} onChange={(e)=>{setMutLinenId(e.target.value); setError(null);}} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">Pilih salah satu linen terdaftar...</option>{mutCandidates.map((item,idx)=>(<option key={item.id} value={item.id}>{linenSelectorLabel(item, idx, mutCandidates.length)}</option>))}</select></div>
 )}
 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
 <div><label className="block text-xs font-semibold mb-1">Kepemilikan</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.kepemilikan ?? ''} placeholder="Otomatis dari Nama Linen dan Ukuran" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
 <div><label className="block text-xs font-semibold mb-1">Kondisi</label><input type="text" readOnly tabIndex={-1} value={matchedMutLinen?.kondisi ?? ''} placeholder="Otomatis dari linen terdaftar" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div>
-<div><label className="block text-xs font-semibold mb-1">Jumlah Mutasi (pcs)</label><input type="number" required min={1} step={1} inputMode="numeric" value={mutJumlah} onChange={(e)=>setMutJumlah(e.target.value.replace(/[^0-9]/g,''))} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
+<div><label className="block text-xs font-semibold mb-1">Jumlah Mutasi (pcs)</label><input type="number" required min={1} step={1} inputMode="numeric" max={matchedMutLinen ? (isReturJenis(mutJenis) ? linenDebtPcs(matchedMutLinen) : isHutangJenis(mutJenis) ? matchedMutLinen.jumlah : undefined) : undefined} value={mutJumlah} onChange={(e)=>setMutJumlah(e.target.value.replace(/[^0-9]/g,''))} placeholder="Masukkan jumlah" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />{matchedMutLinen && (<div className="text-[11px] text-slate-500 mt-1">Stok tersedia {matchedMutLinen.jumlah ?? '-'} pcs · Hutang tersisa {linenDebtPcs(matchedMutLinen)} pcs{isReturJenis(mutJenis) ? ` · Retur maksimal ${linenDebtPcs(matchedMutLinen)} pcs` : ''}</div>)}</div>
 <div><label className="block text-xs font-semibold mb-1">Keterangan</label><input type="text" required value={mutKeterangan} onChange={(e)=>setMutKeterangan(e.target.value)} placeholder="Masukkan keterangan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div>
 </div></div>
 <div className="space-y-3"><h3 className="text-xs font-bold">B. Pihak Serah - Terima</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menyerahkan</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutSenderName} onChange={(e)=>setMutSenderName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutSenderNik} onChange={(e)=>setMutSenderNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutSenderJabatan} onChange={(e)=>setMutSenderJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><input type="text" readOnly value="Basement" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><input type="text" readOnly value="Central Linen" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs cursor-not-allowed" /></div></div><div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><div className="text-xs font-bold text-center">Pihak Yang Menerima</div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Nama</label><input type="text" required value={mutReceiverName} onChange={(e)=>setMutReceiverName(e.target.value)} placeholder="Masukkan nama" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">NIK/NIP</label><input type="text" value={mutReceiverNik} onChange={(e)=>setMutReceiverNik(e.target.value)} placeholder="Masukkan NIK/NIP" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Jabatan</label><input type="text" value={mutReceiverJabatan} onChange={(e)=>setMutReceiverJabatan(e.target.value)} placeholder="Masukkan jabatan" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" /></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Lantai</label><select value={mutReceiverLantai} onChange={(e)=>{const nextLantai=e.target.value;setMutReceiverLantai(nextLantai);const allowedUnits=LINEN_RECEIVER_FLOOR_UNITS[nextLantai]??[];setMutReceiverUnit(allowedUnits[0]??'');}} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{LINEN_RECEIVER_FLOORS.map((floor)=>(<option key={floor} value={floor}>{floor}</option>))}</select></div><div className="grid grid-cols-[72px_1fr] items-center gap-2"><label className="text-xs font-semibold">Unit</label><select value={mutReceiverUnit} onChange={(e)=>setMutReceiverUnit(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">{(LINEN_RECEIVER_FLOOR_UNITS[mutReceiverLantai]??[]).map((unit)=>(<option key={unit} value={unit}>{unit}</option>))}</select></div></div></div></div>
@@ -1630,7 +1824,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
       )}
 
       {/* Detail Modal */}
-      {detailTarget && (
+      {detailRecord && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
           onClick={() => setDetailTarget(null)}
@@ -1641,7 +1835,7 @@ export function LinenModule({ userName }: LinenModuleProps) {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Detail Linen — {detailTarget.namaLinen} ({detailTarget.ukuran})
+                Detail Linen — {detailRecord.namaLinen} ({detailRecord.ukuran}) · Terdaftar {fmtDateDisplay(detailRecord.tanggalPermintaan)}
               </h2>
               <button
                 type="button"
@@ -1653,59 +1847,86 @@ export function LinenModule({ userName }: LinenModuleProps) {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 p-3">
-              <div><div className="text-slate-500">Tanggal Penerimaan Linen</div><div className="font-semibold">{fmtDateDisplay(detailTarget.tanggalPermintaan)}</div></div>
-              <div><div className="text-slate-500">Spesifikasi</div><div className="font-semibold">{detailTarget.spesifikasi}</div></div>
-              <div><div className="text-slate-500">Ukuran</div><div className="font-semibold">{detailTarget.ukuran}</div></div>
-              <div><div className="text-slate-500">Kepemilikan</div><div className="font-semibold">{detailTarget.kepemilikan}</div></div>
-              <div><div className="text-slate-500">Kondisi</div><div className="font-semibold">{detailTarget.kondisi}</div></div>
-              <div><div className="text-slate-500">Jumlah</div><div className="font-semibold">{detailTarget.jumlah ?? '-'}</div></div>
-              <div><div className="text-slate-500">Lantai / Lokasi</div><div className="font-semibold">{detailTarget.lantai} — {detailTarget.lokasi}</div></div>
-              <div><div className="text-slate-500">Status</div><div className="font-semibold">{detailTarget.status}</div></div>
+              <div><div className="text-slate-500">Tanggal Penerimaan Linen</div><div className="font-semibold">{fmtDateDisplay(detailRecord.tanggalPermintaan)}</div></div>
+              <div><div className="text-slate-500">Spesifikasi</div><div className="font-semibold">{detailRecord.spesifikasi}</div></div>
+              <div><div className="text-slate-500">Ukuran</div><div className="font-semibold">{detailRecord.ukuran}</div></div>
+              <div><div className="text-slate-500">Kepemilikan</div><div className="font-semibold">{detailRecord.kepemilikan}</div></div>
+              <div><div className="text-slate-500">Kondisi</div><div className="font-semibold">{detailRecord.kondisi}</div></div>
+              <div><div className="text-slate-500">Jumlah (stok tersedia)</div><div className="font-semibold">{detailRecord.jumlah ?? '-'}</div></div>
+              <div><div className="text-slate-500">Hutang Tersisa</div><div className="font-semibold">{linenDebtPcs(detailRecord)} pcs</div></div>
+              <div><div className="text-slate-500">Jumlah Awal Registrasi</div><div className="font-semibold">{detailRecord.jumlahAwal ?? '-'}</div></div>
+              <div><div className="text-slate-500">Lantai / Lokasi</div><div className="font-semibold">{detailRecord.lantai} — {detailRecord.lokasi}</div></div>
+              <div><div className="text-slate-500">Status</div><div className="font-semibold">{detailRecord.status}</div></div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 text-center">
                 <div className="font-semibold mb-1">Yang Menyerahkan</div>
-                {detailTarget.senderSignature && (
+                {detailRecord.senderSignature && (
                   <img
-                    src={detailTarget.senderSignature}
+                    src={detailRecord.senderSignature}
                     alt="TTD Menyerahkan"
                     className="h-16 mx-auto object-contain bg-white rounded"
                   />
                 )}
-                <div className="mt-1 font-medium">{detailTarget.senderName}</div>
+                <div className="mt-1 font-medium">{detailRecord.senderName}</div>
               </div>
               <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 text-center">
                 <div className="font-semibold mb-1">Yang Menerima</div>
-                {detailTarget.receiverSignature && (
+                {detailRecord.receiverSignature && (
                   <img
-                    src={detailTarget.receiverSignature}
+                    src={detailRecord.receiverSignature}
                     alt="TTD Menerima"
                     className="h-16 mx-auto object-contain bg-white rounded"
                   />
                 )}
-                <div className="mt-1 font-medium">{detailTarget.receiverName}</div>
+                <div className="mt-1 font-medium">{detailRecord.receiverName}</div>
               </div>
             </div>
 
             {detailMutations.length > 0 && (
               <div className="space-y-2">
                 <div className="font-bold text-slate-900 dark:text-white">Riwayat Mutasi Linen</div>
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {detailMutations.map((m) => (
                     <div
                       key={m.id}
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-2"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2.5 space-y-2"
                     >
-                      <div>
-                        <span className={`font-bold ${m.jenisMutasi.includes('Hutang') ? 'text-amber-600' : m.jenisMutasi.includes('Retur') ? 'text-emerald-600' : 'text-blue-600'}`}>
-                          {m.jenisMutasi}
-                        </span>{' '}
-                        · {m.jumlah} pcs · {m.unitTujuan}
-                        <div className="text-[11px] text-slate-500">{m.keterangan}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className={`font-bold ${m.jenisMutasi.includes('Hutang') ? 'text-amber-600' : m.jenisMutasi.includes('Retur') ? 'text-emerald-600' : 'text-blue-600'}`}>
+                            {m.jenisMutasi}
+                          </span>{' '}
+                          · {m.jumlah} pcs · {m.receiverUnit || m.unitTujuan || '-'}
+                          <div className="text-[11px] text-slate-500">{m.keterangan || '-'}</div>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 shrink-0">
+                          {fmtDateDisplay(m.tanggal)}
+                        </div>
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500 shrink-0">
-                        {fmtDateDisplay(m.tanggal)}
+                      {/* Data pihak serah-terima yang tersimpan, dibaca kembali */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {([
+                          ['Pihak Yang Menyerahkan', m.senderName, m.senderNik, m.senderJabatan, m.senderLantai, m.senderUnit, m.senderSignature],
+                          ['Pihak Yang Menerima', m.receiverName, m.receiverNik, m.receiverJabatan, m.receiverLantai, m.receiverUnit || m.unitTujuan, m.receiverSignature],
+                          ['Mengetahui', m.approverName, undefined, undefined, undefined, undefined, m.approverSignature],
+                        ] as const).map(([label, nama, nik, jabatan, lantai, unit, sig]) => (
+                          <div key={label} className="rounded-lg bg-slate-50 dark:bg-slate-900 px-2.5 py-2">
+                            <div className="font-semibold text-slate-500">{label}</div>
+                            <div className="font-semibold">{nama || '-'}</div>
+                            {(nik || jabatan || lantai || unit) && (
+                              <div className="text-[11px] text-slate-500">
+                                {[nik ? `NIK/NIP ${nik}` : '', jabatan || '', lantai || '', unit || '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
+                            {sig && (
+                              <img src={sig} alt={`TTD ${label}`} className="h-12 mt-1 object-contain bg-white rounded" />
+                            )}
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))}

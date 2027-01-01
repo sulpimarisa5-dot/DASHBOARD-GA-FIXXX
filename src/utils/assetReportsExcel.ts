@@ -83,10 +83,29 @@ function fmtDdMmYyyy(iso?: string): string {
   return clean || '-';
 }
 
+// Tanggal/waktu export selalu Asia/Jakarta (WIB), bukan timezone perangkat
+// atau UTC, agar tanggal cetak & nama file tidak bergeser pada dini hari WIB.
+function jakartaParts(): Record<string, string> {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  return Object.fromEntries(parts.map((x) => [x.type, x.value]));
+}
+
+function jakartaDateStamp(): string {
+  const p = jakartaParts();
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
 function fmtNowTimestamp(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} WIB`;
+  const p = jakartaParts();
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute} WIB`;
 }
 
 function normalizeCode(raw?: string): string {
@@ -539,6 +558,7 @@ export async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions
   ws.mergeCells(signRow, 1, signRow, totalCols);
   const dateCell = dateRow.getCell(1);
   const todayLong = new Date().toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Jakarta',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -634,7 +654,7 @@ export async function buildCorporateExcelReport(opts: BuildCorporateExcelOptions
 
   // Write .xlsx & download
   const buffer = await wb.xlsx.writeBuffer();
-  const dateStamp = new Date().toISOString().slice(0, 10);
+  const dateStamp = jakartaDateStamp();
   triggerDownload(buffer, `${filenameBase}-${dateStamp}.xlsx`);
 }
 

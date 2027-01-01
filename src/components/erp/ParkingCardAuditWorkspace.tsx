@@ -15,6 +15,7 @@ import {
   loadLocalCollection,
   loadLocalErpDb,
   saveLocalCollection,
+  saveLocalErpDb,
 } from '../../utils/localErpStore';
 import {
   exportParkingCardAuditExcel,
@@ -25,6 +26,7 @@ import {
   resolveAuditPetugas,
   parkingAuditDateOf,
   resolveParkingCardAuditState,
+  benefitReturnForEntry,
   type ParkingCardAuditEntry,
 } from '../../utils/parkingCardAuditExcel';
 import { MAYAPADA_LOGO_URL } from '../../utils/pdfBrandLogo';
@@ -161,9 +163,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     [parkingCards],
   );
   const matchedBenefit = pasienNoRm.trim()
-    ? benefitRwi.find(
-        (r: any) => String(r.noRm || '').trim().toLowerCase() === pasienNoRm.trim().toLowerCase(),
-      )
+    ? benefitRwi
+        .filter((r: any) => String(r.noRm || '').trim().toLowerCase() === pasienNoRm.trim().toLowerCase())
+        .sort((a: any, b: any) => `${b.tanggal || ''}|${b.updatedAt || ''}|${b.id || ''}`.localeCompare(`${a.tanggal || ''}|${a.updatedAt || ''}|${a.id || ''}`))[0]
     : undefined;
   const matchedCards = matchedBenefit ? benefitParkingCards(matchedBenefit) : [];
   const matchedCardsLabel = matchedCards
@@ -235,21 +237,46 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   // loans (manual or Benefit Pulang) are closed and never resurrect, a
   // card out in Benefit RWI is never Ada di Regist, and only registered
   // cards count so KPI never exceeds Total Kartu Terdaftar.
+  // Tindakan/Registrasi Hilang counts in Rusak/Hilang until a newer audit.
+  const syntheticLost = useMemo<ParkingCardAuditEntry[]>(() => {
+    const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
+    const out: ParkingCardAuditEntry[] = [];
+    const seen = new Set<string>();
+    for (const c of parkingCards) {
+      if (c.status !== 'Lost') continue;
+      const jenis = (c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName;
+      if (jenis !== 'Mobil' && jenis !== 'Motor') continue;
+      const key = makeCardKey(jenis, c.cardNumber);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tindakan = sigs.find((sig) => sig.kind === 'parking' && sig.cardNumber === c.cardNumber && sig.jenisKendaraan === jenis && sig.mode === 'tindakan' && sig.action === 'lost');
+      const kehilanganSig = sigs.find((sig) => sig.kind === 'parking' && sig.cardNumber === c.cardNumber && sig.jenisKendaraan === jenis && sig.mode === 'kehilangan');
+      const tanggal = String(tindakan?.tanggal || kehilanganSig?.tanggalSerahTerima || (c.notes || '').match(/Tanggal Serah Terima: ([^|]+)/)?.[1]?.trim() || c.registrationDate || '').slice(0, 10);
+      out.push({
+        id: `synthetic-lost-${key}`, kind: 'fisik', vehicleType: jenis, cardNumber: c.cardNumber,
+        statusFisik: 'Hilang', tanggalAudit: tanggal || getTodayIso(),
+        petugas: tindakan?.namaPetugasGA || 'Tindakan Kartu', updatedAt: tindakan?.tanggal || tanggal,
+        keterangan: tindakan?.catatan || 'Registrasi kartu Hilang',
+      });
+    }
+    return out;
+  }, [parkingCards, entries]);
+  const allEntries = useMemo(() => [...entries, ...syntheticLost], [entries, syntheticLost]);
   const auditState = useMemo(
     () =>
-      resolveParkingCardAuditState(entries, {
+      resolveParkingCardAuditState(allEntries, {
         benefitRecords,
         registeredCardKeys: registeredKeys,
       }),
-    [entries, benefitRecords, registeredKeys],
+    [allEntries, benefitRecords, registeredKeys],
   );
   const { registMap, pasienMap, rusakHilangMap, categoryMap, benefitLoanKeys, activeLoans } =
     auditState;
   const periodState = useMemo(() => {
-    const periodEntries = entries.filter((e) => { const d = parkingAuditDateOf(e); return d && (!exportFrom || d >= exportFrom) && (!exportTo || d <= exportTo); });
+    const periodEntries = allEntries.filter((e) => { const d = parkingAuditDateOf(e); return d && (!exportFrom || d >= exportFrom) && (!exportTo || d <= exportTo); });
     const periodBenefit = benefitRecords.filter((r:any)=>!exportTo || String(r.tanggal||'').slice(0,10)<=exportTo).map((r:any)=> r.section==='pulang' && exportTo && String(r.tanggalPenerimaanKembali||r.tanggalKembali||'').slice(0,10)>exportTo ? {...r,section:'rwi'} : r);
-    return resolveParkingCardAuditState(periodEntries, { benefitRecords: periodBenefit, registeredCardKeys: registeredKeys });
-  }, [entries, benefitRecords, registeredKeys, exportFrom, exportTo]);
+    return resolveParkingCardAuditState(periodEntries, { benefitRecords: periodBenefit, registeredCardKeys: registeredKeys, asOf: exportTo });
+  }, [allEntries, benefitRecords, registeredKeys, exportFrom, exportTo]);
   const fisikKpi = {
     total: registeredKeys.size,
     ada: registMap.size,
@@ -261,6 +288,16 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     window.setTimeout(() => setFeedback(null), 2800);
   };
 
+  const setRegistrationLost = (vehicleType: 'Mobil' | 'Motor', cardNumber: string) => {
+    const db = loadLocalErpDb();
+    let changed = false;
+    db.parkingCards = (db.parkingCards || []).map((c: any) => {
+      const jenis = (c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName;
+      if (jenis === vehicleType && c.cardNumber === cardNumber && c.status !== 'Lost') { changed = true; return { ...c, status: 'Lost' }; }
+      return c;
+    });
+    if (changed) { saveLocalErpDb(db, 'parking-card-audit-lost'); setParkingCards(db.parkingCards); }
+  };
   const handleSaveFisik = (e: React.FormEvent) => {
     e.preventDefault();
     if (!fisikCardOptions.includes(fisikCard)) {
@@ -279,9 +316,11 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     };
     // Keep fisik history: older audits of this card must stay exportable
     // for their own date range. Current state uses the newest entry per card.
-    const next = [record, ...entries];
+    const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+    const next = [record, ...(fresh.length ? fresh : entries)];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
+    if (fisikStatus === 'Hilang') setRegistrationLost(fisikType, fisikCard);
     showNotice(`Status ${fisikType} ${fisikCard} disimpan: ${fisikStatus}`);
   };
 
@@ -303,15 +342,18 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     // Dedupe: a card already recorded (not returned) for this No. RM is not saved again.
     const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
     const base = fresh.length > 0 ? fresh : entries;
+    const freshBenefit = loadLocalCollection<any>('benefitParkirForms');
     const already = new Set(
       base
-        .filter(
-          (x) =>
-            x.kind === 'pasien' &&
-            x.returned !== 'true' &&
-            String(x.noRm || '').trim().toLowerCase() ===
-              String(matchedBenefit.noRm || '').trim().toLowerCase(),
-        )
+        .filter((x) => {
+          if (x.kind !== 'pasien') return false;
+          if (String(x.noRm || '').trim().toLowerCase() !== String(matchedBenefit.noRm || '').trim().toLowerCase()) return false;
+          // A second loan for the same patient (new Tanggal Peminjaman, old
+          // loan returned manually or via Benefit Pulang) is not a duplicate.
+          const sameLoan = (x.tanggalPeminjaman || '').slice(0, 10) === String(matchedBenefit.tanggal || pasienTanggal).slice(0, 10);
+          const closed = x.returned === 'true' || Boolean(benefitReturnForEntry(x, freshBenefit));
+          return sameLoan || !closed;
+        })
         .map((x) => makeCardKey(x.vehicleType, x.cardNumber)),
     );
     const toSave = matchedCards.filter(
@@ -364,6 +406,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const next = [...records, ...closedBase];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
+    if (pasienStatusFisik === 'Hilang') records.forEach((r) => setRegistrationLost(r.vehicleType, r.cardNumber));
     // Clear the whole form after Simpan.
     setPasienNoRm('');
     setPasienRmNama('');
@@ -383,9 +426,11 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     // entries and older loans of another patient alike), so no old loan
     // resurrects as Ada di Pasien afterwards. Benefit Pulang records close
     // loans the same way via resolveParkingCardAuditState.
-    const target = entries.find((x) => x.id === id);
+    const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+    const baseEntries = fresh.length ? fresh : entries;
+    const target = baseEntries.find((x) => x.id === id) || entries.find((x) => x.id === id);
     const targetKey = target ? makeCardKey(target.vehicleType, target.cardNumber) : '';
-    const next = entries.map((x) =>
+    const next = baseEntries.map((x) =>
       x.kind === 'pasien' &&
       x.returned !== 'true' &&
       makeCardKey(x.vehicleType, x.cardNumber) === targetKey
@@ -403,7 +448,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   };
 
   const handleDeleteLoan = (id: string) => {
-    const next = entries.filter((x) => x.id !== id);
+    const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+    const next = (fresh.length ? fresh : entries).filter((x) => x.id !== id);
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
   };
@@ -426,8 +472,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       petugas: userName || 'GA Operations',
       updatedAt: new Date().toISOString(),
     };
-    // Keep hasil history too; display uses the newest hasil entry.
-    const next = [record, ...entries];
+    const fresh = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
+    const next = [record, ...(fresh.length ? fresh : entries)];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
     showNotice(`Hasil audit disimpan: ${hasil} (Total ${totalAudit} = Regist ${adaDiRegist} + Pasien ${adaDiPasien}).`);
@@ -448,7 +494,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       const freshBenefitRecords = loadLocalCollection<any>('benefitParkirForms');
       const freshEntries = loadLocalCollection<ParkingCardAuditEntry>('parkingCardAudits');
       await exportParkingCardAuditExcel({
-        entries: freshEntries.length > 0 ? freshEntries : entries,
+        entries: [...(freshEntries.length > 0 ? freshEntries : entries), ...syntheticLost],
         userName,
         from: exportFrom,
         to: exportTo,
@@ -487,8 +533,8 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const key = makeCardKey(vehicleType, num);
     // Tile shows the card's one current category: a card Ada di Pasien or
     // Rusak/Hilang is never shown Ada di Regist from an older fisik audit.
-    const category = categoryMap.get(key);
-    const determining = auditState.determiningMap.get(key);
+    const category = periodState.categoryMap.get(key);
+    const determining = periodState.determiningMap.get(key);
     const rusakHilangStatus =
       category === 'rusakHilang' ? determining?.statusFisik : null;
     const isSelected = fisikType === vehicleType && fisikCard === num;
@@ -509,7 +555,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       styleCls =
         'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
       subLabel = 'Ada';
-    } else if (category === 'pasien' || benefitLoanKeys.has(key)) {
+    } else if (category === 'pasien' || periodState.benefitLoanKeys.has(key)) {
       styleCls =
         'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-800 dark:text-sky-200';
       subLabel = 'Pasien';
@@ -770,7 +816,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
           <div className="rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Daftar Kartu Parkir Berada di Pasien ({activeLoans.length})
+                Daftar Kartu Parkir Berada di Pasien ({periodState.activeLoans.length})
               </h2>
               {renderExportControls()}
             </div>
@@ -785,21 +831,22 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Ruang</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Lama</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Status</th>
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Petugas Regist / Kasir</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {activeLoans.length === 0 ? (
+                  {periodState.activeLoans.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={7}
+                        colSpan={8}
                         className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                       >
                         Belum ada kartu parkir yang tercatat berada di pasien.
                       </td>
                     </tr>
                   ) : (
-                    activeLoans.map((loan) => {
+                    periodState.activeLoans.map((loan) => {
                       const days = calcLoanDays(loan.tanggalPeminjaman);
                       const isOverdue =
                         loan.statusFisik !== 'Rusak' &&
@@ -840,6 +887,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
                                   : 'Aktif'}
                             </span>
                           </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">{(() => { const n = resolveAuditPetugas(loan, benefitRecords); return `Regist: ${n.regist || '-'} | Kasir: ${n.kasir || '-'}`; })()}</td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
                               <button

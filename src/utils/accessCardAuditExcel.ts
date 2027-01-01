@@ -21,6 +21,8 @@ export interface AccessCardAuditEntry {
   petugas?: string;
   keterangan?: string;
   updatedAt?: string;
+  /** 'visitor' entries belong to Audit Kartu Visitor; absent = Akses. */
+  variant?: string;
 }
 
 export const FLOOR_5_CARDS = [
@@ -114,44 +116,92 @@ const NAVY_FILL: ExcelJS.Fill = {
   fgColor: { argb: 'FF0A366C' },
 };
 
+
+export type AccessCardAuditCategory = 'regist' | 'pasien' | 'rusakHilang';
+export interface AccessCardAuditState {
+  categoryMap: Map<string, AccessCardAuditCategory>;
+  determiningMap: Map<string, AccessCardAuditEntry>;
+  activeLoans: AccessCardAuditEntry[];
+  adaDiPos: number;
+  diPasien: number;
+  rusakHilang: number;
+}
+function accessAuditSortKey(e: AccessCardAuditEntry): string {
+  return `${(e.tanggalAudit || e.updatedAt || '').slice(0, 10)}|${e.updatedAt || ''}|${e.id}`;
+}
+/**
+ * One card = exactly one category, decided by its newest determining entry
+ * (same rule as parking audit): pasien Rusak/Hilang or fisik Rusak/Hilang
+ * -> Rusak/Hilang; active pasien Ada -> Di Pasien; returned pasien Ada or
+ * fisik Ada -> Ada di Pos. Screen KPI/tiles/list and Excel share this.
+ */
+export function resolveAccessCardAuditState(entries: AccessCardAuditEntry[]): AccessCardAuditState {
+  const byCard = new Map<string, AccessCardAuditEntry[]>();
+  for (const e of entries) {
+    if (!e?.cardNumber || (e.kind !== 'fisik' && e.kind !== 'pasien')) continue;
+    const key = e.cardNumber.trim();
+    byCard.set(key, [...(byCard.get(key) || []), e]);
+  }
+  const state: AccessCardAuditState = { categoryMap: new Map(), determiningMap: new Map(), activeLoans: [], adaDiPos: 0, diPasien: 0, rusakHilang: 0 };
+  for (const [key, list] of byCard) {
+    const sorted = [...list].sort((a, b) => accessAuditSortKey(b).localeCompare(accessAuditSortKey(a)));
+    let determining = sorted[0];
+    const eventDate = determining.kind === 'pasien' && determining.returned === 'true'
+      ? (determining.tanggalKembali || '').slice(0, 10) || (determining.tanggalAudit || '').slice(0, 10)
+      : (determining.tanggalAudit || determining.updatedAt || '').slice(0, 10);
+    const laterLoan = sorted.filter((e) => e.kind === 'pasien' && e.id !== determining.id && e.returned !== 'true' && (e.tanggalPeminjaman || '').slice(0, 10) > eventDate)
+      .sort((a, b) => `${(b.tanggalPeminjaman || '').slice(0, 10)}|${accessAuditSortKey(b)}`.localeCompare(`${(a.tanggalPeminjaman || '').slice(0, 10)}|${accessAuditSortKey(a)}`))[0];
+    if (laterLoan) determining = laterLoan;
+    let category: AccessCardAuditCategory;
+    if (determining.statusFisik === 'Rusak' || determining.statusFisik === 'Hilang') category = 'rusakHilang';
+    else if (determining.kind === 'pasien' && determining.returned !== 'true') category = 'pasien';
+    else category = 'regist';
+    state.categoryMap.set(key, category);
+    state.determiningMap.set(key, determining);
+    if (category === 'regist') state.adaDiPos += 1;
+    else if (category === 'pasien') { state.diPasien += 1; state.activeLoans.push(determining); }
+    else { state.rusakHilang += 1; if (determining.kind === 'pasien' && determining.returned !== 'true') state.activeLoans.push(determining); }
+  }
+  state.activeLoans.sort((a, b) => accessAuditSortKey(b).localeCompare(accessAuditSortKey(a)));
+  return state;
+}
+
 export async function exportAccessCardAuditExcel(opts: {
   entries: AccessCardAuditEntry[];
   userName?: string;
+  variant?: 'akses' | 'visitor';
 }): Promise<void> {
   const { entries, userName } = opts;
-
-  const fisikMap = new Map<string, AccessCardAuditEntry>();
-  const pasienMap = new Map<string, AccessCardAuditEntry>();
-
-  for (const e of entries) {
-    if (!e || !e.cardNumber) continue;
-    const key = e.cardNumber.trim();
-    if (e.kind === 'fisik') {
-      if (!fisikMap.has(key)) fisikMap.set(key, e);
-    } else if (e.kind === 'pasien' && e.returned !== 'true') {
-      if (!pasienMap.has(key)) pasienMap.set(key, e);
-    }
-  }
-
-  const allCards = ALL_ACCESS_CARDS.map((item, idx) => ({
-    no: idx + 1,
-    floor: item.floor,
-    cardNumber: item.cardNumber,
-    fisik: fisikMap.get(item.cardNumber),
-    pasien: pasienMap.get(item.cardNumber),
-  }));
-
-  const adaDiPosCount = allCards.filter((c) => c.fisik?.statusFisik === 'Ada').length;
-  const diPasienCount = allCards.filter((c) => Boolean(c.pasien)).length;
-  const rusakHilangCount = allCards.filter(
-    (c) => c.fisik?.statusFisik === 'Rusak' || c.fisik?.statusFisik === 'Hilang',
-  ).length;
+  const isVisitor = opts.variant === 'visitor';
+  const cardLabel = isVisitor ? 'Visitor' : 'Akses';
+  // One category per card, shared with the screen.
+  const auditState = resolveAccessCardAuditState(entries);
+  const extraCards = [...auditState.determiningMap.keys()]
+    .filter((num) => !ALL_ACCESS_CARDS.some((c) => c.cardNumber === num))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((cardNumber) => ({ floor: inferFloorFromCard(cardNumber), cardNumber }));
+  const allCards = [...ALL_ACCESS_CARDS, ...extraCards].map((item, idx) => {
+    const category = auditState.categoryMap.get(item.cardNumber);
+    const determining = auditState.determiningMap.get(item.cardNumber);
+    return {
+      no: idx + 1,
+      floor: item.floor,
+      cardNumber: item.cardNumber,
+      category,
+      fisik: category === 'regist' || category === 'rusakHilang' ? determining : undefined,
+      pasien: category === 'pasien' || (category === 'rusakHilang' && determining?.kind === 'pasien') ? determining : undefined,
+      determining,
+    };
+  });
+  const adaDiPosCount = auditState.adaDiPos;
+  const diPasienCount = auditState.diPasien;
+  const rusakHilangCount = auditState.rusakHilang;
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mayapada Hospital Kuningan - General Affairs Operations';
   wb.created = new Date();
 
-  const ws = wb.addWorksheet('Rekap Audit Kartu Akses', {
+  const ws = wb.addWorksheet(`Rekap Audit Kartu ${cardLabel}`, {
     views: [{ showGridLines: true }],
     pageSetup: {
       paperSize: 9, // A4
@@ -201,7 +251,7 @@ export async function exportAccessCardAuditExcel(opts: {
   // Row 2: Banner Title 2 (#0A366C + thick bottom green line #00A859)
   ws.mergeCells('A2:M2');
   const r2 = ws.getCell('A2');
-  r2.value = `REKAPITULASI AUDIT KARTU AKSES (${TOTAL_ACCESS_CARDS} KARTU)`;
+  r2.value = `REKAPITULASI AUDIT KARTU ${cardLabel.toUpperCase()} (${allCards.length} KARTU)`;
   r2.fill = NAVY_FILL;
   r2.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   r2.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -237,7 +287,7 @@ export async function exportAccessCardAuditExcel(opts: {
       range: 'A5:C5',
       valRange: 'A6:C6',
       label: 'TOTAL KARTU TERDAFTAR',
-      value: TOTAL_ACCESS_CARDS,
+      value: allCards.length,
       bg: 'FFEFF6FF',
       accent: 'FF0A366C',
       valColor: 'FF0A366C',
@@ -351,38 +401,38 @@ export async function exportAccessCardAuditExcel(opts: {
     const loanDays = p ? calcLoanDays(p.tanggalPeminjaman) : 0;
     const isOverdue = Boolean(p && loanDays > 7);
 
-    const statusFisikLabel = f?.statusFisik
-      ? f.statusFisik === 'Ada'
+    const statusFisikLabel =
+      item.category === 'regist'
         ? 'Ada di Pos'
-        : f.statusFisik
-      : p
-        ? 'Di Pasien'
-        : 'Belum Diaudit';
+        : item.category === 'rusakHilang'
+          ? item.determining?.statusFisik || 'Rusak/Hilang'
+          : item.category === 'pasien'
+            ? 'Di Pasien'
+            : 'Belum Diaudit';
+    const kondisiLabel =
+      item.category === 'rusakHilang'
+        ? item.determining?.statusFisik || '-'
+        : item.category
+          ? 'Baik'
+          : '-';
 
-    const kondisiLabel = f?.statusFisik
-      ? f.statusFisik === 'Ada'
-        ? 'Baik'
-        : f.statusFisik
-      : '-';
-
-    const statusPasienLabel = p
-      ? isOverdue
-        ? `Overdue (${loanDays} hr)`
-        : `Sesuai (${loanDays} hr)`
-      : '-';
+    const statusPasienLabel =
+      item.category === 'pasien' && p
+        ? isOverdue
+          ? `Overdue (${loanDays} hr)`
+          : `Sesuai (${loanDays} hr)`
+        : '-';
 
     const namaRuangLabel = p
       ? [p.namaPasien || '-', p.ruang ? `Ruang ${p.ruang}` : ''].filter(Boolean).join(' / ')
       : '-';
 
     const lokasiRuang = p?.ruang ? p.ruang : f ? 'Pos / Unit GA' : `Lantai ${item.floor}`;
-    const tanggalAudit = f?.tanggalAudit
-      ? fmtDdMmYyyy(f.tanggalAudit)
-      : p?.tanggalPeminjaman
-        ? fmtDdMmYyyy(p.tanggalPeminjaman)
-        : '-';
-    const petugas = f?.petugas || p?.petugas || userName || '-';
-    const keterangan = [f?.keterangan, p?.keterangan].filter(Boolean).join(' | ') || '-';
+    const tanggalAudit = item.determining?.tanggalAudit
+      ? fmtDdMmYyyy(item.determining.tanggalAudit)
+      : '-';
+    const petugas = item.determining?.petugas || userName || '-';
+    const keterangan = item.determining?.keterangan || '-';
 
     const row = ws.getRow(rowIdx);
     row.height = 18;
@@ -422,18 +472,18 @@ export async function exportAccessCardAuditExcel(opts: {
     });
 
     const statusFisikCell = row.getCell(7);
-    if (f?.statusFisik === 'Ada') {
+    if (item.category === 'regist') {
       statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
       statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF166534' } };
-    } else if (f?.statusFisik === 'Rusak') {
+    } else if (item.category === 'rusakHilang' && item.determining?.statusFisik === 'Rusak') {
       statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
       statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
-    } else if (f?.statusFisik === 'Hilang') {
+    } else if (item.category === 'rusakHilang' && item.determining?.statusFisik === 'Hilang') {
       statusFisikCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
       statusFisikCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF991B1B' } };
     }
 
-    if (p) {
+    if (item.category === 'pasien' && p) {
       const statusPasienCell = row.getCell(9);
       statusPasienCell.fill = {
         type: 'pattern',
@@ -538,7 +588,7 @@ export async function exportAccessCardAuditExcel(opts: {
   const a = document.createElement('a');
   const todayStr = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `Rekapitulasi-Audit-Kartu-Akses-${todayStr}.xlsx`;
+  a.download = `Rekapitulasi-Audit-Kartu-${cardLabel}-${todayStr}.xlsx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

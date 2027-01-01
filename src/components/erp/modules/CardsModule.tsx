@@ -1,6 +1,6 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { Eye, Wrench, Download, History, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AccessCardRecord,
   CardHistoryRecord,
@@ -143,6 +143,21 @@ function collectKehilanganFromSignature(
   collectKehilanganEntries(sig.notes, into);
 }
 
+const VISITOR_CUTOFF = '2026-12-30';
+function isVisitorCard(c: { notes?: string; cardType?: string }): boolean {
+  return /visitor/i.test(c.notes || '') || /visitor/i.test(c.cardType || '');
+}
+function sigVariant(sig: Record<string, string>): 'visitor' | 'akses' {
+  if (sig.variant === 'visitor' || /visitor/i.test(sig.notes || '')) return 'visitor';
+  return 'akses';
+}
+function sigJenisKendaraan(sig: Record<string, string>): string {
+  return sig.jenisKendaraan || parseNoteValue(sig.notes, 'Jenis Kendaraan');
+}
+function cardEventTime(c: { notes?: string; registrationDate?: string }): string {
+  return parseNoteValue(c.notes, 'Tanggal Serah Terima') || (c.registrationDate || '').slice(0, 10);
+}
+
 interface CardsModuleProps {
   kind: 'parking' | 'access';
   section?: 'registrasi' | 'realisasi' | 'audit';
@@ -206,13 +221,16 @@ export function CardsModule({
     if (!num || sig.cardNumber !== num) return false;
     if (sig.kind && sig.kind !== kind) return false;
     if (kind === 'parking') {
-      if (sig.jenisKendaraan) return !jenis || sig.jenisKendaraan === jenis;
-      // Data lama tanpa Jenis Kendaraan: hanya dipakai bila tidak ambigu.
+      const sigJenis = sigJenisKendaraan(sig);
+      if (sigJenis) return !jenis || sigJenis === jenis;
+      // Data lama tanpa Jenis Kendaraan: hanya dipakai bila tidak ambigu
+      // (Motor RWI 1 dan Mobil RWI 1 tidak boleh tercampur).
       const sameNumber = parkingCards.filter((c) => c.cardNumber === num);
-      if (sameNumber.length === 0) return true;
+      if (sameNumber.length === 0) return false;
       return Boolean(jenis) && sameNumber.every((c) => cardJenisKendaraan(c) === jenis);
     }
-    return !sig.variant || sig.variant === variant;
+    // Visitor dan Akses terpisah; sig lama tanpa variant = Akses.
+    return sigVariant(sig) === variant;
   };
   const applyKehilanganHistory = (num: string, jenisOverride?: string) => {
     const jenis = jenisOverride ?? jenisKendaraan;
@@ -227,20 +245,19 @@ export function CardsModule({
         c.cardNumber === num &&
         (kind === 'parking'
           ? cardJenisKendaraan(c) === jenis
-          : variant === 'visitor'
-            ? (c.notes || '').includes('[Kartu Visitor]')
-            : !(c.notes || '').includes('[Kartu Visitor]')),
+          : isVisitorCard(c) === (variant === 'visitor')),
     );
     const entries = new Map<number, string>();
-    [...matching].reverse().forEach((c) => collectKehilanganEntries(c.notes, entries));
+    // Deterministic: oldest first, newest overwrites per index.
+    [...matching].sort((a, b) => `${cardEventTime(a)}|${a.id}`.localeCompare(`${cardEventTime(b)}|${b.id}`)).forEach((c) => collectKehilanganEntries(c.notes, entries));
     const matchingIds = new Set(matching.map((c) => c.id));
     [...history]
-      .reverse()
       .filter((h) => matchingIds.has(h.cardId))
+      .sort((a, b) => `${a.createdAt || ''}|${a.id}`.localeCompare(`${b.createdAt || ''}|${b.id}`))
       .forEach((h) => collectKehilanganEntries(h.notes, entries));
     [...cardSignatures]
-      .reverse()
       .filter((sig) => sigMatchesCardNumber(sig, num, jenis))
+      .sort((a, b) => `${a.tanggalSerahTerima || a.tanggal || ''}|${a.id || ''}`.localeCompare(`${b.tanggalSerahTerima || b.tanggal || ''}|${b.id || ''}`))
       .forEach((sig) => collectKehilanganFromSignature(sig, entries));
     const maxIndex = entries.size ? Math.max(...entries.keys()) : 0;
     const locked = Array.from({ length: maxIndex }, (_, i) => entries.get(i + 1) || '');
@@ -259,6 +276,7 @@ export function CardsModule({
   const [newAccessLevel, setNewAccessLevel] = useState('');
   const [newAccessLoc, setNewAccessLoc] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   // Create form
   const [cardNumber, setCardNumber] = useState('');
@@ -337,40 +355,72 @@ export function CardsModule({
     if (!departmentId && departments[0]) setDepartmentId(departments[0].id);
   }, [departments, departmentId]);
 
-  const rows = kind === 'parking' ? parkingCards : accessCards.filter((c) => variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]'));
+  const rows = kind === 'parking' ? parkingCards : accessCards.filter((c) => isVisitorCard(c) === (variant === 'visitor') && (variant !== 'visitor' || !cardEventTime(c) || cardEventTime(c) >= VISITOR_CUTOFF));
 
+  const cardGroupKey = (c: ParkingCardRecord | AccessCardRecord) =>
+    kind === 'parking' ? `${cardJenisKendaraan(c)}|${c.cardNumber}` : `${variant}|${c.cardNumber}`;
+  const cardSortTime = (c: ParkingCardRecord | AccessCardRecord) => {
+    const sigTime = cardSignatures
+      .filter((sig) => sigMatchesCardNumber(sig, c.cardNumber, kind === 'parking' ? cardJenisKendaraan(c) : undefined))
+      .map((sig) => sig.tanggal || sig.tanggalSerahTerima || '')
+      .sort()
+      .pop() || '';
+    const histTime = history.filter((h) => h.cardId === c.id).map((h) => h.createdAt || '').sort().pop() || '';
+    return [sigTime, histTime, cardEventTime(c)].sort().pop() || '';
+  };
+  const canonicalStatus = (group: Array<ParkingCardRecord | AccessCardRecord>) => {
+    // Status conflict between duplicate rows: newest event wins.
+    const rep = group[0];
+    const tindakan = cardSignatures
+      .filter((sig) => sig.mode === 'tindakan' && sigMatchesCardNumber(sig, rep.cardNumber, kind === 'parking' ? cardJenisKendaraan(rep) : undefined))
+      .sort((a, b) => `${a.tanggal || ''}|${a.id || ''}`.localeCompare(`${b.tanggal || ''}|${b.id || ''}`))
+      .pop();
+    const latestCard = [...group].sort((a, b) => `${cardSortTime(a)}|${a.id}`.localeCompare(`${cardSortTime(b)}|${b.id}`)).pop();
+    if (tindakan && (tindakan.tanggal || '') >= cardSortTime(latestCard as any)) {
+      return tindakan.action === 'lost' ? 'Lost' : tindakan.action === 'deactivate' ? 'Inactive' : 'Active';
+    }
+    return latestCard?.status || rep.status;
+  };
   const filtered = useMemo(() => {
-    return rows.filter((c) => {
-      const q = search.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
+    const groups = new Map<string, Array<ParkingCardRecord | AccessCardRecord>>();
+    for (const c of rows as Array<ParkingCardRecord | AccessCardRecord>) {
+      if (kind === 'parking' ? !matchesVehicleFilter(c, statusFilter) : !matchesLantaiFilter(c as AccessCardRecord, statusFilter)) continue;
+      const key = cardGroupKey(c);
+      groups.set(key, [...(groups.get(key) || []), c]);
+    }
+    const out: Array<ParkingCardRecord | AccessCardRecord> = [];
+    for (const group of groups.values()) {
+      const sortedGroup = [...group].sort((a, b) => `${cardSortTime(a)}|${a.id}`.localeCompare(`${cardSortTime(b)}|${b.id}`));
+      let rep = sortedGroup[sortedGroup.length - 1];
       if (q) {
-        const haystack = [
-          c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status, c.status==='Lost'?'Hilang':c.status==='Active'?'Aktif':'Tidak Aktif',
+        const matches = (c: ParkingCardRecord | AccessCardRecord) => [
+          c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status,
+          c.status === 'Lost' ? 'Hilang' : c.status === 'Active' ? 'Aktif' : 'Tidak Aktif',
           (c as AccessCardRecord).accessLocation || '',
           parseNoteValue(c.notes, 'Unit'), parseNoteValue(c.notes, 'Pihak Serah'),
           parseNoteValue(c.notes, 'Penerima'), parseNoteValue(c.notes, 'Jenis Kendaraan'),
-          ...cardSignatures.filter((sig) => sig.cardNumber === c.cardNumber)
+          ...cardSignatures.filter((sig) => sigMatchesCardNumber(sig, c.cardNumber, kind === 'parking' ? cardJenisKendaraan(c) : undefined))
             .flatMap((sig) => [sig.namaSerah, sig.namaTerima, sig.namaPetugasGA, sig.namaPetugasRegist, sig.catatan, sig.unit, sig.jenisKendaraan, sig.mode]),
-        ].join(' ').toLowerCase();
-        if (!haystack.includes(q)) return false;
+        ].join(' ').toLowerCase().includes(q);
+        const matching = sortedGroup.filter(matches);
+        if (!matching.length) continue;
+        // Old owner search shows that owner's row; history still covers all.
+        if (!matches(rep)) rep = matching[matching.length - 1];
       }
-      if (kind === 'parking') {
-        if (!matchesVehicleFilter(c, statusFilter)) return false;
-      } else if (!matchesLantaiFilter(c as AccessCardRecord, statusFilter)) return false;
-      return true;
-    });
-  }, [rows, search, statusFilter, kind, cardSignatures]);
+      out.push({ ...rep, status: canonicalStatus(sortedGroup) } as ParkingCardRecord | AccessCardRecord);
+    }
+    return out.sort((a, b) =>
+      `${kind === 'parking' ? cardJenisKendaraan(a) : parseNoteValue(a.notes, 'Unit')}|${a.cardNumber}`.localeCompare(
+        `${kind === 'parking' ? cardJenisKendaraan(b) : parseNoteValue(b.notes, 'Unit')}|${b.cardNumber}`,
+        undefined, { numeric: true },
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, search, statusFilter, kind, cardSignatures, history, variant]);
 
-  // Kotak highlight mengikuti dropdown kendaraan (parkir) / lantai (akses).
-  const highlightRows = (() => {
-    const base = kind === 'parking' ? rows.filter((c) => matchesVehicleFilter(c, statusFilter)) : rows.filter((c) => matchesLantaiFilter(c as AccessCardRecord, statusFilter));
-    const seen = new Set<string>();
-    return base.filter((c) => {
-      const key = kind === 'parking' ? `${cardJenisKendaraan(c)}|${c.cardNumber}` : `${variant}|${c.cardNumber}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  })();
+  // Highlight = same per-card set as the list (search + dropdown filter).
+  const highlightRows = filtered;
 
   const realisasiParkirRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -435,19 +485,27 @@ export function CardsModule({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    try { await handleCreateInner(); } finally { submittingRef.current = false; }
+  };
+  const handleCreateInner = async () => {
     setError(null);
     if (!namaSerah.trim() || !ttdSerah || !namaTerima.trim() || !ttdTerima) {
       setError('Nama dan tanda tangan Pihak Serah serta Pihak Penerima wajib dilengkapi.');
       return;
     }
     // Cek ulang data terbaru saat Simpan (bukan hanya saat form dibuka).
-    const freshParking = kind === 'parking' ? (await erpApi.getParkingCards(token)).cards : parkingCards;
-    const freshAccess = kind === 'access' ? (await erpApi.getAccessCards(token)).cards : accessCards;
+    const freshParkingRes = kind === 'parking' ? await erpApi.getParkingCards(token) : null;
+    const freshAccessRes = kind === 'access' ? await erpApi.getAccessCards(token) : null;
+    const freshParking = freshParkingRes ? freshParkingRes.cards : parkingCards;
+    const freshAccess = freshAccessRes ? freshAccessRes.cards : accessCards;
+    const freshHistory = freshParkingRes?.history || freshAccessRes?.history || history;
     const freshSigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
     if (registrasiMode === 'penambahan') {
       const duplicate = kind === 'parking'
         ? freshParking.some((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan && c.status === 'Active')
-        : freshAccess.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && (variant === 'visitor' ? (c.notes || '').includes('[Kartu Visitor]') : !(c.notes || '').includes('[Kartu Visitor]')));
+        : freshAccess.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && isVisitorCard(c) === (variant === 'visitor'));
       if (duplicate) {
         setError(`Nomor kartu ${cardNumber} sudah terdaftar aktif, tidak bisa diregistrasi ulang sebagai Penambahan.`);
         await load();
@@ -456,10 +514,20 @@ export function CardsModule({
     } else {
       const entries = new Map<number, string>();
       const allFresh = kind === 'parking' ? freshParking : freshAccess;
-      [...allFresh].reverse().filter((c) => c.cardNumber === cardNumber && (kind !== 'parking' || cardJenisKendaraan(c) === jenisKendaraan)).forEach((c) => collectKehilanganEntries(c.notes, entries));
-      [...freshSigs].reverse().filter((sig) => sig.cardNumber === cardNumber && (!sig.kind || sig.kind === kind) && (kind !== 'parking' || !sig.jenisKendaraan || sig.jenisKendaraan === jenisKendaraan)).forEach((sig) => collectKehilanganFromSignature(sig, entries));
+      const matchingFresh = allFresh.filter((c) => c.cardNumber === cardNumber && (kind === 'parking' ? cardJenisKendaraan(c) === jenisKendaraan : isVisitorCard(c) === (variant === 'visitor')));
+      [...matchingFresh].sort((a, b) => `${cardEventTime(a)}|${a.id}`.localeCompare(`${cardEventTime(b)}|${b.id}`)).forEach((c) => collectKehilanganEntries(c.notes, entries));
+      // Old history counts too (kehilangan may only live in card history).
+      const matchingIds = new Set(matchingFresh.map((c) => c.id));
+      [...freshHistory].filter((h) => matchingIds.has(h.cardId))
+        .sort((a, b) => `${a.createdAt || ''}|${a.id}`.localeCompare(`${b.createdAt || ''}|${b.id}`))
+        .forEach((h) => collectKehilanganEntries(h.notes, entries));
+      [...freshSigs]
+        .filter((sig) => sig.cardNumber === cardNumber && (!sig.kind || sig.kind === kind) && (kind === 'parking' ? (!sigJenisKendaraan(sig) ? matchingFresh.length > 0 && matchingFresh.every((c) => cardJenisKendaraan(c) === jenisKendaraan) : sigJenisKendaraan(sig) === jenisKendaraan) : sigVariant(sig) === variant))
+        .sort((a, b) => `${a.tanggalSerahTerima || a.tanggal || ''}|${a.id || ''}`.localeCompare(`${b.tanggalSerahTerima || b.tanggal || ''}|${b.id || ''}`))
+        .forEach((sig) => collectKehilanganFromSignature(sig, entries));
       const maxIndex = entries.size ? Math.max(...entries.keys()) : 0;
-      if (maxIndex !== kehilanganLockedCount) {
+      const lockedMismatch = Array.from({ length: kehilanganLockedCount }, (_, i) => (entries.get(i + 1) || '') !== (kehilanganList[i] || ''));
+      if (maxIndex !== kehilanganLockedCount || lockedMismatch.some(Boolean)) {
         setCardSignatures(freshSigs);
         setKehilanganLockedCount(maxIndex);
         setKehilanganList([...Array.from({ length: maxIndex }, (_, i) => entries.get(i + 1) || ''), '']);
@@ -548,10 +616,7 @@ export function CardsModule({
           `Penerima: ${namaTerima}`,
         ].join(' | ');
         const sameCard = (c: AccessCardRecord) =>
-          c.cardNumber === cardNumber &&
-          (variant === 'visitor'
-            ? (c.notes || '').includes('[Kartu Visitor]')
-            : !(c.notes || '').includes('[Kartu Visitor]'));
+          c.cardNumber === cardNumber && isVisitorCard(c) === (variant === 'visitor');
         const existing =
           registrasiMode === 'kehilangan'
             ? freshAccess.find((c) => c.id === kehilanganTargetId && sameCard(c)) ||
@@ -636,6 +701,11 @@ export function CardsModule({
 
   const handleActionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!actionCard || submittingRef.current) return;
+    submittingRef.current = true;
+    try { await handleActionInner(); } finally { submittingRef.current = false; }
+  };
+  const handleActionInner = async () => {
     if (!actionCard) return;
     setError(null);
     let pendingSigId = '';
@@ -672,10 +742,12 @@ export function CardsModule({
         ...sigs,
       ]);
       if (kind === 'parking') {
-        const targets = parkingCards.filter((c) => c.cardNumber === actionCard.cardNumber && cardJenisKendaraan(c) === cardJenisKendaraan(actionCard));
+        const fresh = (await erpApi.getParkingCards(token)).cards;
+        const targets = fresh.filter((c) => c.cardNumber === actionCard.cardNumber && cardJenisKendaraan(c) === cardJenisKendaraan(actionCard));
         for (const t of targets.length ? targets : [actionCard as ParkingCardRecord]) await erpApi.actionParkingCard(token, t.id, payload);
       } else {
-        const targets = accessCards.filter((c) => c.cardNumber === actionCard.cardNumber && ((c.notes || '').includes('[Kartu Visitor]') === (variant === 'visitor')));
+        const fresh = (await erpApi.getAccessCards(token)).cards;
+        const targets = fresh.filter((c) => c.cardNumber === actionCard.cardNumber && isVisitorCard(c) === (variant === 'visitor'));
         for (const t of targets.length ? targets : [actionCard as AccessCardRecord]) await erpApi.actionAccessCard(token, t.id, payload);
       }
       setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
@@ -753,7 +825,7 @@ export function CardsModule({
   const openHistoryView=(c:any)=>{
     const isAccess=kind!=='parking';
     const jenis=isAccess?(parseNote(c.notes,'Unit')||c.accessLocation||'-'):cardJenisKendaraan(c);
-    const sigs=cardSignatures.filter((sig)=>sigMatchesCard(sig,c)).slice().reverse();
+    const sigs=cardSignatures.filter((sig)=>sigMatchesCard(sig,c)).slice().sort((a,b)=>`${a.tanggalSerahTerima||a.tanggal||''}|${a.id||''}`.localeCompare(`${b.tanggalSerahTerima||b.tanggal||''}|${b.id||''}`));
     const statusForSig=(sig:Record<string,string>,idx:number)=>{
       if(sig.mode==='tindakan') return sig.action==='lost'?'Lost':sig.action==='deactivate'?'Inactive':'Active';
       if(sig.mode==='kehilangan') return 'Lost';
@@ -766,7 +838,7 @@ export function CardsModule({
       const catatan=sig.mode==='tindakan' ? (sig.catatan||'-') : (kehilanganEntries.size?[...kehilanganEntries.entries()].sort((a,b)=>a[0]-b[0]).map(([i,v])=>`Kehilangan ${i}: ${v}`).join(', '):'-');
       return {
         tanggal:fmtDdMmYyyy(iso||displayTanggalSerahTerima(c)),
-        sortKey:`${iso}|${sig.id||idx}`,
+        sortKey: sig.tanggal || `${iso}|${sig.id||idx}`,
         jenis:isAccess?(sig.unit||jenis):jenis,
         unit:isAccess?(sig.unit||jenis):undefined,
         noKartu:c.cardNumber,
@@ -777,15 +849,27 @@ export function CardsModule({
         ttdSerah:sig.mode==='tindakan'?(sig.ttdPetugasGA||''):(sig.ttdSerah||''),
         ttdTerima:sig.mode==='tindakan'?(sig.ttdPetugasRegist||''):(sig.ttdTerima||''),
         mode:sig.mode==='kehilangan'?'Kehilangan':sig.mode==='tindakan'?'Tindakan':'Penambahan',
-        variant:isAccess?'akses' as const:undefined,
+        variant:isAccess?(variant==='visitor'?'visitor' as const:'akses' as const):undefined,
       };
     });
     if(!rowsH.some((r)=>r.mode==='Penambahan')){
       const hist=[...history].reverse().find((h)=>h.cardId===c.id);
       const awalIso=parseNote(c.notes,'Tanggal Serah Terima')||(c as ParkingCardRecord).registrationDate||hist?.createdAt?.slice(0,10)||displayTanggalSerahTerima(c);
-      rowsH.unshift({tanggal:fmtDdMmYyyy(awalIso),sortKey:awalIso,jenis,unit:isAccess?jenis:undefined,noKartu:c.cardNumber,serah:displayNamaSerah(c),terima:displayNamaTerima(c),status:'Active',currentStatus:c.status,currentCatatan:displayCatatan(c),catatan:'-',kehilanganEntries:[],eventOrder:0,ttdSerah:'',ttdTerima:'',mode:'Penambahan',variant:isAccess?'akses' as const:undefined} as any);
+      rowsH.unshift({tanggal:fmtDdMmYyyy(awalIso),sortKey:awalIso,jenis,unit:isAccess?jenis:undefined,noKartu:c.cardNumber,serah:displayNamaSerah(c),terima:displayNamaTerima(c),status:'Active',currentStatus:c.status,currentCatatan:displayCatatan(c),catatan:'-',kehilanganEntries:[],eventOrder:0,ttdSerah:'',ttdTerima:'',mode:'Penambahan',variant:isAccess?(variant==='visitor'?'visitor' as const:'akses' as const):undefined} as any);
     }
-    setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess});
+    // Old owners: duplicate registration rows without a signature event
+    // still appear, so their history stays accessible from the card.
+    const dupRows = (kind === 'parking' ? parkingCards : accessCards).filter((x: any) => x.cardNumber === c.cardNumber && (kind === 'parking' ? cardJenisKendaraan(x) === cardJenisKendaraan(c) : isVisitorCard(x) === (variant === 'visitor')));
+    for (const dup of dupRows) {
+      const dupDate = parseNote(dup.notes, 'Tanggal Serah Terima') || dup.registrationDate || '';
+      const dupSerah = parseNote(dup.notes, 'Pihak Serah');
+      const dupTerima = parseNote(dup.notes, 'Penerima') || dup.holderName || '';
+      const already = rowsH.some((r: any) => r.mode === 'Penambahan' && r.tanggal === fmtDdMmYyyy(dupDate) && (r.terima === dupTerima || r.serah === dupSerah));
+      if (!already && (dupSerah || dupTerima)) {
+        rowsH.push({ tanggal: fmtDdMmYyyy(dupDate), sortKey: dupDate, jenis, unit: isAccess ? jenis : undefined, noKartu: c.cardNumber, serah: dupSerah || '-', terima: dupTerima || '-', status: 'Active', currentStatus: c.status, currentCatatan: displayCatatan(c), catatan: '-', kehilanganEntries: [], eventOrder: 0, ttdSerah: '', ttdTerima: '', mode: 'Penambahan', variant: isAccess ? (variant === 'visitor' ? 'visitor' as const : 'akses' as const) : undefined } as any);
+      }
+    }
+    setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess,isVisitor:variant==='visitor'});
   };
   const handleExport = () => {
     if (kind === 'parking' && section === 'realisasi') {
@@ -1132,7 +1216,7 @@ export function CardsModule({
           </div>
         </>
       ) : kind === 'access' && section === 'audit' ? (
-        <AccessCardAuditWorkspace userName={userName} />
+        <AccessCardAuditWorkspace userName={userName} variant={variant} />
       ) : kind === 'parking' && section === 'audit' ? (
         <ParkingCardAuditWorkspace userName={userName} />
       ) : (
@@ -1160,7 +1244,7 @@ export function CardsModule({
         </div>
       )}
 
-      {historyView && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={()=>setHistoryView(null)}><div className="w-full max-w-5xl max-h-[92vh] overflow-auto rounded-xl bg-white p-5 space-y-3" onClick={e=>e.stopPropagation()}><div className="flex justify-between items-center"><h2 className="text-sm font-bold">{historyView.isAccess ? 'Riwayat Registrasi Kartu Akses' : 'Riwayat Registrasi Kartu Parkir'} — {historyView.jenis} {historyView.noKartu}</h2><div className="flex gap-2"><button type="button" onClick={()=>downloadParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows)} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Download PDF</button><button type="button" onClick={()=>setHistoryView(null)} className="px-3 py-2 rounded-lg border text-xs font-bold">Tutup</button></div></div><iframe title="Preview PDF A4" className="w-full h-[70vh] border" src={buildParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows).output('datauristring')} /></div></div>)}
+      {historyView && (<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={()=>setHistoryView(null)}><div className="w-full max-w-5xl max-h-[92vh] overflow-auto rounded-xl bg-white p-5 space-y-3" onClick={e=>e.stopPropagation()}><div className="flex justify-between items-center"><h2 className="text-sm font-bold">{historyView.isVisitor ? 'Riwayat Registrasi Kartu Visitor' : historyView.isAccess ? 'Riwayat Registrasi Kartu Akses' : 'Riwayat Registrasi Kartu Parkir'} — {historyView.jenis} {historyView.noKartu}</h2><div className="flex gap-2"><button type="button" onClick={()=>downloadParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows)} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Download PDF</button><button type="button" onClick={()=>setHistoryView(null)} className="px-3 py-2 rounded-lg border text-xs font-bold">Tutup</button></div></div><iframe title="Preview PDF A4" className="w-full h-[70vh] border" src={buildParkingCardHistoryPdf(historyView.jenis,historyView.noKartu,historyView.rows).output('datauristring')} /></div></div>)}
       {/* Create Card Modal */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
@@ -1219,11 +1303,11 @@ export function CardsModule({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Unit</label>
-                    <select required value={unitName} onChange={(e) => { setUnitName(e.target.value); setCardNumber(''); setKehilanganList(['']); setKehilanganLockedCount(0); setKehilanganTargetId(''); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih Unit --</option><option value="IPD 5">IPD 5</option><option value="IPD 7">IPD 7</option><option value="IPD 8">IPD 8</option></select>
+                    <select required value={unitName} onChange={(e) => { setUnitName(e.target.value); setCardNumber(''); setKehilanganList(['']); setKehilanganLockedCount(0); setKehilanganTargetId(''); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih Unit --</option><option value="IPD 5">IPD 5</option><option value="IPD 7">IPD 7</option><option value="IPD 8">IPD 8</option>{unitName && !['IPD 5','IPD 7','IPD 8'].includes(unitName) && <option value={unitName}>{unitName}</option>}</select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1">No. Kartu</label>
-                    <select required value={cardNumber} onChange={(e) => { setCardNumber(e.target.value); if (registrasiMode === 'kehilangan') applyKehilanganHistory(e.target.value); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{['5001','5002','5003','5005','5006','5007','5008','5009','5010','5011-1','5011-2','5011-3','5011-5','5011-6','5012-1','5012-2','5012-3','5012-5','5012-6','5015','5016','5017','5018','5019','5020','5021','7001','7002','7003','7005','7006-1','7006-2','7007','7008-1','7008-2','7009-1','7009-2','7009-3','7010-1','7010-2','7010-3','7011-1','7011-2','7011-3','7011-5','7011-6','7012-1','7012-2','7015-1','7015-2','7015-3','7015-5','7015-6','7016-1','7016-2','7016-3','7016-5','7016-6','7017','8001','8002','8003','8004','8005','8006','8007','8008','8009','8010','8011-1','8011-2','8012-1','8012-2','8015-1','8015-2','8016-1','8016-2','8017-1','8017-2','8017-3','8018-1','8018-2','8019'].filter((r) => !unitName || r.startsWith(unitName.replace('IPD ',''))).map((r) => <option key={r} value={r}>{r}</option>)}</select>
+                    <select required value={cardNumber} onChange={(e) => { setCardNumber(e.target.value); if (registrasiMode === 'kehilangan') applyKehilanganHistory(e.target.value); }} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="">-- Pilih No. Kartu --</option>{['5001','5002','5003','5005','5006','5007','5008','5009','5010','5011-1','5011-2','5011-3','5011-5','5011-6','5012-1','5012-2','5012-3','5012-5','5012-6','5015','5016','5017','5018','5019','5020','5021','7001','7002','7003','7005','7006-1','7006-2','7007','7008-1','7008-2','7009-1','7009-2','7009-3','7010-1','7010-2','7010-3','7011-1','7011-2','7011-3','7011-5','7011-6','7012-1','7012-2','7015-1','7015-2','7015-3','7015-5','7015-6','7016-1','7016-2','7016-3','7016-5','7016-6','7017','8001','8002','8003','8004','8005','8006','8007','8008','8009','8010','8011-1','8011-2','8012-1','8012-2','8015-1','8015-2','8016-1','8016-2','8017-1','8017-2','8017-3','8018-1','8018-2','8019'].filter((r) => !unitName || r.startsWith(unitName.replace('IPD ',''))).map((r) => <option key={r} value={r}>{r}</option>)}{cardNumber && !['5001','5002','5003','5005','5006','5007','5008','5009','5010','5011-1','5011-2','5011-3','5011-5','5011-6','5012-1','5012-2','5012-3','5012-5','5012-6','5015','5016','5017','5018','5019','5020','5021','7001','7002','7003','7005','7006-1','7006-2','7007','7008-1','7008-2','7009-1','7009-2','7009-3','7010-1','7010-2','7010-3','7011-1','7011-2','7011-3','7011-5','7011-6','7012-1','7012-2','7015-1','7015-2','7015-3','7015-5','7015-6','7016-1','7016-2','7016-3','7016-5','7016-6','7017','8001','8002','8003','8004','8005','8006','8007','8008','8009','8010','8011-1','8011-2','8012-1','8012-2','8015-1','8015-2','8016-1','8016-2','8017-1','8017-2','8017-3','8018-1','8018-2','8019'].includes(cardNumber) && <option value={cardNumber}>{cardNumber}</option>}</select>
                   </div>
                 </div>
                 {registrasiMode === 'kehilangan' && (
