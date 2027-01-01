@@ -95,7 +95,28 @@ import { notifyLocalDbSaved, registerLocalDbAdapter } from './realtimeSync';
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 const LOCAL_ERP_DB_BACKUP_KEY = 'mhkn_ga_standalone_db_backup_v1';
-function persistLocalDb(db: LocalErpDatabase): void { try { const raw=JSON.stringify(db); window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, raw); try{window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, raw);}catch{} } catch { const slim=JSON.parse(JSON.stringify(db)); slim.attachments={}; const strip=(v:any):any=>{ if(typeof v==='string'&&v.length>200000&&v.startsWith('data:')) return ''; if(Array.isArray(v)) return v.map(strip); if(v&&typeof v==='object'){for(const k of Object.keys(v)) v[k]=strip(v[k]);} return v; }; try{ const raw=JSON.stringify(strip(slim)); window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, raw); try{window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, raw);}catch{} }catch{} } }
+function persistLocalDb(db: LocalErpDatabase): boolean {
+  // Jangan simpan salinan backup penuh: DB + backup identik menggandakan
+  // pemakaian localStorage sehingga kuota cepat penuh dan setItem gagal
+  // diam-diam -> input hanya di memori dan hilang saat refresh.
+  try { window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY); } catch {}
+  const stripDataUrls = (value: any, maxLen: number): any => {
+    if (typeof value === 'string' && value.startsWith('data:') && value.length > maxLen) return '';
+    if (Array.isArray(value)) return value.map((v) => stripDataUrls(v, maxLen));
+    if (value && typeof value === 'object') { for (const k of Object.keys(value)) value[k] = stripDataUrls(value[k], maxLen); }
+    return value;
+  };
+  const attempts: Array<() => string> = [
+    () => JSON.stringify(db),
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 200000)); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 30000)); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return JSON.stringify(stripDataUrls(slim, 0)); },
+  ];
+  for (const makeRaw of attempts) {
+    try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, makeRaw()); return true; } catch {}
+  }
+  return false;
+}
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
 export const OFFICER_NAME_STORAGE_PREFIX = 'mhkn_ga_officer_name_';
 export const DATA_MUTATED_EVENT = 'mhkn-ga-data-mutated';
@@ -802,7 +823,7 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
   ];
 
   return {
-    version: 6,
+    version: 10, // harus = versi migrasi terakhir; seed lama (6) memicu migrasi pengosongan v9 saat refresh
     updatedAt: nowIso,
     settings: {
       companyName: 'Mayapada Hospital Kuningan',
@@ -886,7 +907,9 @@ export function loadLocalErpDb(): LocalErpDatabase {
     return inMemoryDbCache;
   }
   try {
-    const raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY) || window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
+    let raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+    if (raw) { try { JSON.parse(raw); } catch { raw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY); } }
+    if (!raw) raw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
     if (!raw) {
       const seeded = createSeedLocalErpDatabase();
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded));
@@ -1072,7 +1095,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
     }
 
     // Kosongkan jadwal & realisasi Monitoring Pembersihan (29 Des 2026)
-    merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> Number(w.createdAtMs||w.updatedAtMs||0) > 1798534025290);
+    merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> { const ts=Number(w.createdAtMs||w.updatedAtMs||Date.parse(w.createdAt||'')||0); return !ts || ts > 1798534025290; });
     if (!merged.version || merged.version < 8) { merged.version = 8; merged.updatedAt = new Date().toISOString(); persistLocalDb(merged); }
 
     // Kosongkan semua isian data dashboard (30 Des 2026)

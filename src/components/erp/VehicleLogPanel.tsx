@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exportRowsToExcel } from '../../utils/exportUtils';
+import { KV_UPDATED_EVENT, syncKvValueToCloud } from '../../utils/realtimeSync';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { SignaturePad } from './SignaturePad';
@@ -192,8 +193,19 @@ function persistLogs(logs: VehicleInOutLogRecord[]): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
   } catch {
-    // Handle storage quota silently
+    // Kuota penuh: bebaskan backup DB lama, lalu simpan tanpa foto besar
+    // agar record log tetap bertahan setelah refresh.
+    try { window.localStorage.removeItem('mhkn_ga_standalone_db_backup_v1'); } catch {}
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
+    } catch {
+      try {
+        const slim = logs.map((l) => ({ ...l, photos: [], signatureData: '' }));
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      } catch {}
+    }
   }
+  try { syncKvValueToCloud(STORAGE_KEY, logs, 'vehicle-log'); } catch {}
 }
 
 export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
@@ -265,7 +277,12 @@ export function VehicleLogPanel({ vehicles, userName }: VehicleLogPanelProps) {
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    const onKv = (e: Event) => {
+      const keys = (e as CustomEvent).detail?.keys as string[] | undefined;
+      if (!keys || keys.includes(STORAGE_KEY)) setLogs(loadLogs());
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKv);
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener(KV_UPDATED_EVENT, onKv); };
   }, []);
 
   // Sinkronkan form secara otomatis saat berpindah kendaraan atau saat status Berangkat aktif berubah

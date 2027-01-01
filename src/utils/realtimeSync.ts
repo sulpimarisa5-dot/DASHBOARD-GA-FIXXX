@@ -817,6 +817,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
  */
 export function syncKvValueToCloud(key: string, value: unknown, source = 'kv-panel'): void {
   const nowMs = Date.now();
+  try { window.localStorage.setItem(`${key}__updatedAtMs`, String(nowMs)); } catch {}
   const docId = makeKvDocId(key);
   const blobOps: QueuedSyncOp[] = [];
   const sanitized = stripUndefined(value);
@@ -999,9 +1000,14 @@ async function handleIncomingKvDocs(
     const hydratedVal = await hydrateLargeBlobs(rawWrapped?.val);
     if (hydratedVal === undefined) continue;
 
+    // Snapshot KV lama/kosong tidak boleh menimpa isian lokal yang lebih baru
+    // (mis. Log Kendaraan yang baru disimpan tapi belum ter-upload).
+    const localMs = Number(window.localStorage.getItem(`${key}__updatedAtMs`) || 0);
+    if (localMs && incomingMs && incomingMs < localMs) continue;
     appliedDocTimestamps.set(opKey, incomingMs);
     try {
       window.localStorage.setItem(key, JSON.stringify(hydratedVal));
+      if (incomingMs) window.localStorage.setItem(`${key}__updatedAtMs`, String(incomingMs));
       updatedKeys.push(key);
     } catch {
       // ignore storage quota errors

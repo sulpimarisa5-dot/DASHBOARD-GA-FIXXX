@@ -18,7 +18,7 @@ import {
   OperationType,
 } from '../firebase';
 import type { VehicleCardUsageRecord, VehicleWashScheduleRecord } from '../types/erp';
-import { applyRemoteDbPatch } from './localErpStore';
+import { applyRemoteDbPatch, loadLocalErpDb } from './localErpStore';
 
 const RECORDS_COLLECTION = 'ga_sync_records';
 const BLOBS_COLLECTION = 'ga_sync_blobs';
@@ -440,6 +440,19 @@ function subscribeSlice<T extends { id: string }>(
         );
 
         if (!active || myVersion !== version) return;
+        // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
+        // yang belum sampai ke Firestore (write gagal/offline): gabungkan
+        // record lokal yang tidak ada di server, kecuali tombstone.
+        try {
+          const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[sliceKey] as Array<Record<string, unknown>>) || [];
+          for (const rec of localArr) {
+            const id = String(rec?.id || '');
+            if (!id || serverMap.has(id)) continue;
+            const ts = Number((rec as any).createdAtMs || (rec as any).updatedAtMs || Date.parse(String((rec as any).createdAt || '')) || 0);
+            if (ts && ts <= 1798605949781) continue; // data lama sebelum pengosongan 30 Des
+            serverMap.set(id, { data: rec as unknown as T, updatedAtMs: Number((rec as any).updatedAtMs || ts || 0), deleted: false });
+          }
+        } catch {}
         const merged = mergeWithOverlays(serverMap, overlays, sortFn);
         // Mirror silently to local cache for global Dashboard KPI summaries (no echo write)
         applyRemoteDbPatch((draft) => {
