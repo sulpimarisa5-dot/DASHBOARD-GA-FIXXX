@@ -1327,7 +1327,7 @@ export function FleetManagementModule({
                     exportRowsToPdf(
                       'Rekap_Pemakaian_Kartu_Elektronik',
                       'Rekap Pemakaian Kartu Elektronik',
-                      ['Tanggal', 'Kendaraan', 'Nomor Kartu', 'Keperluan', 'Gerbang Tol/Parkir', 'Saldo Awal', 'Pemakaian (Rp)', 'Saldo Akhir', 'Driver', 'User', 'Portal'],
+                      ['Tanggal', 'Kendaraan', 'Nomor Kartu', 'Keperluan', 'Gerbang Tol/Parkir', 'Pemakaian (Rp)', 'Saldo Awal', 'Saldo Akhir', 'Driver', 'User', 'Portal'],
                       rows,
                       { generatedBy: userName, signatureFooter: true },
                     );

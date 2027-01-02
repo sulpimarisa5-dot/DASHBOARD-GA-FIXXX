@@ -723,7 +723,7 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'D6',
       label: 'TOTAL PEMAKAIAN (Rp)',
       color: COLORS.ocean,
-      formula: `=SUM(G${elecDataStart}:G${elecDataEnd})`,
+      formula: `=SUM(F${elecDataStart}:F${elecDataEnd})`,
       result: elecTotalNominal,
       numFmt: '"Rp "#,##0',
     },
@@ -771,8 +771,8 @@ export async function exportVehicleCardUsageExcel({
     'Nomor Kartu',
     'Keperluan/Tujuan',
     'Gerbang Tol/Parkir',
-    'Saldo Awal',
     'Pemakaian (Rp)',
+    'Saldo Awal',
     'Saldo Akhir',
     'Driver',
     'User',
@@ -833,8 +833,8 @@ export async function exportVehicleCardUsageExcel({
       row.getCell(3).value = isFirstEntry ? r.cardNumber || '-' : '';
       row.getCell(4).value = isFirstEntry ? formatPurposeAndNotes(r, false) : '';
       row.getCell(5).value = display.location;
-      row.getCell(6).value = saldoAwal;
-      row.getCell(7).value = nominal;
+      row.getCell(6).value = nominal;
+      row.getCell(7).value = saldoAwal;
       row.getCell(8).value = balAfter;
       row.getCell(9).value = isFirstEntry ? r.driver || '-' : '';
       row.getCell(10).value = r.user || '-';
@@ -869,9 +869,9 @@ export async function exportVehicleCardUsageExcel({
   elecTotalRow.height = 24;
   wsElec.mergeCells(`A${elecTotalRowNum}:E${elecTotalRowNum}`);
   elecTotalRow.getCell(1).value = 'TOTAL';
-  elecTotalRow.getCell(6).value = '';
-  elecTotalRow.getCell(7).value = {
-    formula: `=SUM(G${elecDataStart}:G${elecDataEnd})`,
+  elecTotalRow.getCell(7).value = '';
+  elecTotalRow.getCell(6).value = {
+    formula: `=SUM(F${elecDataStart}:F${elecDataEnd})`,
     result: elecTotalNominal,
   };
   for (let c = 8; c <= 11; c++) elecTotalRow.getCell(c).value = '';
@@ -882,7 +882,7 @@ export async function exportVehicleCardUsageExcel({
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.accentBlueText } };
     cell.alignment = { vertical: 'middle', horizontal: 'right' };
   }
-  elecTotalRow.getCell(7).numFmt = '"Rp "#,##0';
+  elecTotalRow.getCell(6).numFmt = '"Rp "#,##0';
 
   wsElec.autoFilter = `A8:K${elecDataEnd}`;
   setupPrintA4Landscape(wsElec, '1:8');
