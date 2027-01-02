@@ -782,26 +782,31 @@ function populateUnitWorksheet(
 
   signStartRow = curRow;
   const isAmbulanceUnit = unit.category === 'Ambulance';
-  // Area tanda tangan seperti contoh tarikan Excel: tanpa border,
-  // Jakarta di kiri, Menyetujui di tengah, ruang tanda tangan kosong,
-  // lalu nama bergaris bawah dan jabatan. Mobil/Motor 2 blok sama lebar;
-  // Ambulance 4 blok (KANIT GA, KANIT IGD, KADEPT FMSGA,
-  // KADEPT EMERGENCY AND CRITICAL) dengan Menyetujui/Mengetahui.
+  // Area tanda tangan seperti contoh tarikan Excel terlampir: tanpa border
+  // dan tanpa garis tanda tangan, Jakarta di kiri, ruang tanda tangan kosong,
+  // lalu jabatan. Mobil/Motor: Membuat (STAFF GA), Menyetujui (KANIT GA,
+  // KADEPT FMSGA). Ambulance: Membuat (Staff GA), Menyetujui (KANIT GA,
+  // KANIT IGD), Mengetahui. (KADEPT FMSGA, KADEPT EMERGENCY AND CRITICAL).
   const signAreaEnd = Math.max(12, Math.floor(lastColIdx * 0.58));
   const signHalf = Math.floor(signAreaEnd / 2);
-  const signQuarter = Math.floor(signAreaEnd / 4);
   const signThird = Math.floor(signAreaEnd / 3);
+  // Ambulance: blok Staff GA lebih lebar; blok KADEPT EMERGENCY AND CRITICAL
+  // cukup lebar agar teksnya turun dua baris seperti contoh.
+  const ambBounds = [0, 0.3, 0.46, 0.6, 0.76, 1].map((f) =>
+    Math.floor(signAreaEnd * f),
+  );
+  const ambStaffEnd = ambBounds[1];
+  const ambBlock = (i: number) => ({
+    startCol: ambBounds[i + 1] + 1,
+    endCol: ambBounds[i + 2],
+  });
   const wetSignBlocks = isAmbulanceUnit
     ? [
-        { startCol: 1, endCol: signQuarter, name: '', role: 'KANIT GA' },
-        { startCol: signQuarter + 1, endCol: signQuarter * 2, name: '', role: 'KANIT IGD' },
-        { startCol: signQuarter * 2 + 1, endCol: signQuarter * 3, name: '', role: 'KADEPT FMSGA' },
-        {
-          startCol: signQuarter * 3 + 1,
-          endCol: signAreaEnd,
-          name: '',
-          role: 'KADEPT EMERGENCY AND CRITICAL',
-        },
+        { startCol: 1, endCol: ambStaffEnd, name: '', role: 'Staff GA' },
+        { ...ambBlock(0), name: '', role: 'KANIT GA' },
+        { ...ambBlock(1), name: '', role: 'KANIT IGD' },
+        { ...ambBlock(2), name: '', role: 'KADEPT FMSGA' },
+        { ...ambBlock(3), name: '', role: 'KADEPT EMERGENCY AND CRITICAL' },
       ]
     : [
         { startCol: 1, endCol: signThird, name: '', role: 'STAFF GA' },
@@ -812,8 +817,8 @@ function populateUnitWorksheet(
   ws.getRow(signStartRow).height = 16;
   ws.getRow(signStartRow + 1).height = 16;
   ws.getRow(signStartRow + 2).height = 42;
-  ws.getRow(signStartRow + 3).height = 16;
-  ws.getRow(signStartRow + 4).height = 16;
+  ws.getRow(signStartRow + 3).height = 10;
+  ws.getRow(signStartRow + 4).height = 30;
 
   // Baris tanggal: Jakarta di blok kiri, blok kanan kosong.
   safeMergeCells(ws, signStartRow, 1, signStartRow, signHalf);
@@ -823,38 +828,44 @@ function populateUnitWorksheet(
   jakartaCell.font = { name: 'Calibri', size: 9 };
   jakartaCell.alignment = { vertical: 'middle', horizontal: 'left' };
 
-  // Baris Menyetujui (Mobil/Motor di tengah penuh; Ambulance separuh kiri)
-  // dan Mengetahui. (Ambulance separuh kanan).
-  if (isAmbulanceUnit) {
-    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signHalf);
-    safeMergeCells(ws, signStartRow + 1, signHalf + 1, signStartRow + 1, signAreaEnd);
-    const mengetahuiCell = ws.getCell(signStartRow + 1, signHalf + 1);
-    mengetahuiCell.value = 'Mengetahui.';
-    mengetahuiCell.font = { name: 'Calibri', size: 9, bold: true };
-    mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  } else {
-    safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, signThird);
-    const membuatCell = ws.getCell(signStartRow + 1, 1);
-    membuatCell.value = 'Membuat,';
-    membuatCell.font = { name: 'Calibri', size: 9, bold: true };
-    membuatCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    safeMergeCells(ws, signStartRow + 1, signThird + 1, signStartRow + 1, signAreaEnd);
-  }
-  const menyetujuiCell = ws.getCell(signStartRow + 1, isAmbulanceUnit ? 1 : signThird + 1);
+  // Baris label: Membuat di atas blok Staff GA (Mobil/Motor di tengah blok,
+  // Ambulance rata kiri seperti contoh), Menyetujui di tengah blok-bloknya,
+  // dan Mengetahui. di tengah blok KADEPT (Ambulance).
+  const membuatEnd = isAmbulanceUnit ? ambStaffEnd : signThird;
+  safeMergeCells(ws, signStartRow + 1, 1, signStartRow + 1, membuatEnd);
+  const membuatCell = ws.getCell(signStartRow + 1, 1);
+  membuatCell.value = 'Membuat,';
+  membuatCell.font = { name: 'Calibri', size: 9, bold: true };
+  membuatCell.alignment = {
+    vertical: 'middle',
+    horizontal: isAmbulanceUnit ? 'left' : 'center',
+  };
+  const menyetujuiStart = membuatEnd + 1;
+  const menyetujuiEnd = isAmbulanceUnit ? ambBlock(1).endCol : signAreaEnd;
+  safeMergeCells(ws, signStartRow + 1, menyetujuiStart, signStartRow + 1, menyetujuiEnd);
+  const menyetujuiCell = ws.getCell(signStartRow + 1, menyetujuiStart);
   menyetujuiCell.value = 'Menyetujui,';
   menyetujuiCell.font = { name: 'Calibri', size: 9, bold: true };
   menyetujuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  if (isAmbulanceUnit) {
+    const mengetahuiStart = ambBlock(2).startCol;
+    safeMergeCells(ws, signStartRow + 1, mengetahuiStart, signStartRow + 1, signAreaEnd);
+    const mengetahuiCell = ws.getCell(signStartRow + 1, mengetahuiStart);
+    mengetahuiCell.value = 'Mengetahui.';
+    mengetahuiCell.font = { name: 'Calibri', size: 9, bold: true };
+    mengetahuiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  }
 
   for (const block of wetSignBlocks) {
     // Ruang tanda tangan kosong di atas nama.
     safeMergeCells(ws, signStartRow + 2, block.startCol, signStartRow + 2, block.endCol);
 
+    // Baris kosong di atas jabatan, tanpa garis tanda tangan (contoh terlampir).
     safeMergeCells(ws, signStartRow + 3, block.startCol, signStartRow + 3, block.endCol);
     const nameCell = ws.getCell(signStartRow + 3, block.startCol);
     nameCell.value = block.name;
-    nameCell.font = { name: 'Calibri', size: 9, bold: true, underline: true };
+    nameCell.font = { name: 'Calibri', size: 9, bold: true };
     nameCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    { const lineStart = block.startCol + Math.floor((block.endCol-block.startCol+1)*0.25); const lineEnd = block.startCol + Math.ceil((block.endCol-block.startCol+1)*0.75); for (let c=lineStart;c<=lineEnd;c++) ws.getCell(signStartRow+3,c).border={bottom:{style:'thin'}}; }
 
     safeMergeCells(ws, signStartRow + 4, block.startCol, signStartRow + 4, block.endCol);
     const roleCell = ws.getCell(signStartRow + 4, block.startCol);
