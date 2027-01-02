@@ -40,6 +40,7 @@ import type {
   VehicleRecord,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   deleteVehicleCardUsageRecord,
   saveVehicleCardUsageRecord,
@@ -327,6 +328,12 @@ export function FleetManagementModule({
   useEffect(() => {
     void loadVehicles();
   }, [loadVehicles]);
+
+  // Daftar kendaraan (odometer/driver/status) dari perangkat lain;
+  // ditunda selama modal pemakaian/top-up/kamera terbuka.
+  useRemoteRefresh(loadVehicles, {
+    canRefresh: () => !cardModalOpen && !topUpModalOpen && !cameraOpen,
+  });
 
   // Firestore onSnapshot sebagai satu-satunya sumber data Rekap Pemakaian Kendaraan
   // (RFID & Elektronik) — setiap input pemakaian / top up / hapus langsung tersinkron
@@ -2465,8 +2472,23 @@ function FleetFindingsSection({
         return merged.size === prev.size ? prev : merged;
       });
     };
+    const reloadDismissed = () => {
+      setDismissedIds((prev) => {
+        const merged = new Set<string>([...prev, ...loadDismissedFindingIds()]);
+        return merged.size === prev.size ? prev : merged;
+      });
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === DISMISSED_FINDINGS_STORAGE_KEY) reloadDismissed();
+    };
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', reloadDismissed);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', reloadDismissed);
+    };
   }, []);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const nowForFindings = new Date();

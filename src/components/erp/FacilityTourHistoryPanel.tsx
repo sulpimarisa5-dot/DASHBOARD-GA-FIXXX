@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FacilityTourPhotoAttachment, FacilityTourRecord } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import { exportRowsToExcel, exportRowsToPdf } from '../../utils/exportUtils';
 
 interface FacilityTourHistoryPanelProps {
@@ -45,13 +46,13 @@ export function FacilityTourHistoryPanel({
     photos: Array<{ fileName: string; dataUrl: string }>;
   } | null>(null);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (silent = false) => {
     if (itemsOverride) {
       setItems(itemsOverride);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const res = await erpApi.getFacilityTourHistory(token, {
@@ -60,15 +61,19 @@ export function FacilityTourHistoryPanel({
       });
       setItems(res.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat riwayat penyelesaian Facility Tour.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat riwayat penyelesaian Facility Tour.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token, divisionFilter, statusFilter, itemsOverride]);
 
   useEffect(() => {
     loadHistory();
   }, [loadHistory, refreshSignal]);
+
+  useRemoteRefresh(() => loadHistory(true), {
+    canRefresh: () => !viewingPhoto && !busyPhotoId,
+  });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

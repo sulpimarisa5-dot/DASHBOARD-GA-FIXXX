@@ -22,6 +22,7 @@ import type {
   VehicleRecord,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import {
   formatIsoToDdMmYyyy,
   getCurrentTransportationShift,
@@ -256,9 +257,9 @@ export function FleetOperationalChecklistPanel({
     [selectedUnit, selectedPlate],
   );
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (silent = false) => {
     if (!selectedPlate) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getFleetOperationalLogs(token, {
         logDate,
@@ -267,9 +268,9 @@ export function FleetOperationalChecklistPanel({
       });
       setLogs(res.logs);
     } catch {
-      setLogs([]);
+      if (!silent) setLogs([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token, logDate, category, selectedPlate]);
 
@@ -410,6 +411,35 @@ export function FleetOperationalChecklistPanel({
   // Ambulance ditambah Kanit/PJ IGD (Pagi/Siang/Malam).
   // Minggu/tanggal merah: tanpa HK/Staff GA.
   const staffGaRequired = !isSundayOrTanggalMerah(logDate) && selectedShift === 'P';
+
+  // Log shift dari perangkat/tab lain langsung tampil. Refresh ditunda
+  // selama editor berisi editan belum tersimpan (item/TTD/nama/catatan/
+  // odometer berbeda dari log tersimpan) karena hydrate editor menimpa
+  // isian dari log aktif.
+  const editorDirty =
+    dirtyAfterSave ||
+    items.some((it) => it.status || it.findingNote || it.findingPhotoId) !==
+      Boolean(savedActiveLog?.items?.some((it) => it.status || it.checked || it.findingNote || it.findingPhotoId)) ||
+    driverSignature !== (savedActiveLog?.signatureData || '') ||
+    staffGaSignature !== (savedActiveLog?.staffGaSignatureData || '') ||
+    igdSignature !== (savedActiveLog?.igdSignatureData || '') ||
+    driverName !== (savedActiveLog?.driverParaf || savedActiveLog?.picName || '') ||
+    staffGaName !== (savedActiveLog?.staffGaParaf || '') ||
+    igdName !== (savedActiveLog?.igdParaf || '') ||
+    generalNotes !== (savedActiveLog?.generalNotes ?? '') ||
+    odometerTerbaru !==
+      (savedActiveLog?.odometer && savedActiveLog.odometer > 0
+        ? String(savedActiveLog.odometer)
+        : matchedFleetVehicle?.currentOdometer
+          ? String(matchedFleetVehicle.currentOdometer)
+          : '');
+  useRemoteRefresh(
+    async () => {
+      await loadLogs(true);
+      await loadFleetVehicles();
+    },
+    { canRefresh: () => !saving && !cameraTargetKey && !editorDirty },
+  );
 
   const validation = useMemo(
     () =>

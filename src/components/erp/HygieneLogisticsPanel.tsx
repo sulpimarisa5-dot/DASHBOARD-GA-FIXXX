@@ -3,6 +3,7 @@ import { CheckCircle2, Download, Package, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { HygieneLogisticsRecord, HygieneLogisticsSource } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import { getLocalIsoDate } from '../../utils/erpLogic';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 
@@ -51,21 +52,23 @@ export function HygieneLogisticsPanel({
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getHygieneLogistics(token);
       setRecords(res.records);
     } catch {
-      setRecords([]);
+      if (!silent) setRecords([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useRemoteRefresh(() => loadData(true), { canRefresh: () => !saving });
 
   const handleSourceChange = (nextSource: HygieneLogisticsSource) => {
     setSourceGroup(nextSource);

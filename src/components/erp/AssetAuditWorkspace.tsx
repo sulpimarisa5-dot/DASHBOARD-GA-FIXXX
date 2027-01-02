@@ -125,6 +125,7 @@ export function AssetAuditWorkspace({
       if (
         source === 'firestore-remote' ||
         source === 'broadcast-remote' ||
+        source === 'storage-remote' ||
         source === 'assetAudits' ||
         source === 'assets' ||
         source === ''
@@ -132,7 +133,8 @@ export function AssetAuditWorkspace({
         setAudits(loadLocalCollection<AuditEntry>('assetAudits'));
         if (
           onSyncAssets &&
-          (source === 'firestore-remote' || source === 'broadcast-remote' || source === 'assets')
+          (source === 'firestore-remote' || source === 'broadcast-remote' ||
+        source === 'storage-remote' || source === 'assets')
         ) {
           void onSyncAssets();
         }
@@ -140,7 +142,7 @@ export function AssetAuditWorkspace({
     };
 
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('mhkn-ga')) {
+      if (!e.key || e.key.startsWith('mhkn_')) {
         setAudits(loadLocalCollection<AuditEntry>('assetAudits'));
       }
     };

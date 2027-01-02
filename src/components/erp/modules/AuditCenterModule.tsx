@@ -3,6 +3,7 @@ import { CheckCircle2, ClipboardList, Download, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuditRecord, AuditType, ErpRoleCode, RolePermissionEntry } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import { calculateAuditSummary, hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import { OperationalChecklistPanel } from '../OperationalChecklistPanel';
@@ -79,8 +80,8 @@ export function AuditCenterModule({
   const canCreate = hasModulePermission(roleCode, permissions, 'audits', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'audits', 'edit');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getAudits(token);
       setAudits(res.audits);
@@ -91,21 +92,17 @@ export function AuditCenterModule({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data audit.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token, selected?.id]);
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        void load();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
+
+  // Perubahan audit dari perangkat/tab lain langsung tampil tanpa refresh
+  // manual; ditunda selama form buat audit terbuka.
+  useRemoteRefresh(() => load(true), { canRefresh: () => !createOpen });
 
   const allFindings = useMemo(() => audits.flatMap((a) => a.findings), [audits]);
   const summary = useMemo(() => calculateAuditSummary(audits, allFindings), [audits, allFindings]);

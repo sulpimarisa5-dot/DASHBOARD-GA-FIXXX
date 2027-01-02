@@ -310,13 +310,32 @@ export function DashboardModule({
       }
     };
     const onMutasiSync = () => setMutasiAlertTick((n) => n + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'mhkn_dismissed_mortuary_apd_findings_v1') {
+        onKvUpdated(
+          new CustomEvent(KV_UPDATED_EVENT, {
+            detail: { keys: ['mhkn_dismissed_mortuary_apd_findings_v1'] },
+          }),
+        );
+      }
+    };
+    const onFocus = () =>
+      onKvUpdated(
+        new CustomEvent(KV_UPDATED_EVENT, {
+          detail: { keys: ['mhkn_dismissed_mortuary_apd_findings_v1'] },
+        }),
+      );
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
     window.addEventListener(DATA_MUTATED_EVENT, onMutasiSync);
     window.addEventListener(REMOTE_SYNC_EVENT, onMutasiSync);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
       window.removeEventListener(DATA_MUTATED_EVENT, onMutasiSync);
       window.removeEventListener(REMOTE_SYNC_EVENT, onMutasiSync);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
 

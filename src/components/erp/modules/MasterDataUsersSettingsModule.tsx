@@ -25,6 +25,7 @@ import {
   ROLE_MATRIX_TREE,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   ROLE_MATRIX_LOGIC_RULES,
   applyPermissionToggle,
@@ -80,6 +81,11 @@ export function MasterDataModule({
   const [name, setName] = useState('');
   const [extra, setExtra] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  // Daftar master dari perangkat/tab lain; ditunda selama form tambah terisi.
+  useRemoteRefresh(() => onRefreshMasterData(), {
+    canRefresh: () => !code && !name && !extra,
+  });
 
   const canCreate = hasModulePermission(roleCode, permissions, 'master-data', 'create');
   const canDelete = hasModulePermission(roleCode, permissions, 'master-data', 'delete');
@@ -386,11 +392,13 @@ export function UserManagementModule({
     }
   }, [token]);
 
+  const rolePermsBaselineRef = useRef<string>('');
   const loadPerms = useCallback(
     async (rid: string) => {
       try {
         const res = await erpApi.getRolePermissions(token, rid);
         setRolePerms(res.permissions);
+        rolePermsBaselineRef.current = JSON.stringify(res.permissions);
       } catch {
         // ignore
       }
@@ -405,6 +413,21 @@ export function UserManagementModule({
   useEffect(() => {
     loadPerms(selectedRoleId);
   }, [selectedRoleId, loadPerms]);
+
+  // User/role/permintaan Google/hak akses dari perangkat lain; ditunda
+  // selama form buat user terbuka atau editan hak akses belum disimpan.
+  useRemoteRefresh(
+    async () => {
+      await load();
+      await loadPerms(selectedRoleId);
+    },
+    {
+      canRefresh: () =>
+        !createOpen &&
+        !savingPerms &&
+        JSON.stringify(rolePerms) === rolePermsBaselineRef.current,
+    },
+  );
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -591,6 +614,7 @@ export function UserManagementModule({
       const res = await erpApi.saveRolePermissions(token, selectedRoleId, normalizedPayload);
       if (res.permissions) {
         setRolePerms(res.permissions);
+        rolePermsBaselineRef.current = JSON.stringify(res.permissions);
       }
       setSavedMsg(`Matriks hak akses role ${activeRoleRule.label} berhasil disimpan.`);
     } catch (err) {
@@ -1486,12 +1510,13 @@ export function SettingsModule({ token, roleCode, permissions }: SettingsModuleP
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
   const [saved, setSaved] = useState(false);
   const canEdit = hasModulePermission(roleCode, permissions, 'settings', 'edit');
+  const settingsBaselineRef = useRef<string>('');
 
-  useEffect(() => {
-    erpApi
-      .getSettings(token)
-      .then((r) =>
-        setSettings((prev) => ({
+  const loadSettings = useCallback(async () => {
+    try {
+      const r = await erpApi.getSettings(token);
+      setSettings((prev) => {
+        const next = {
           ...prev,
           ...(r.settings ?? {}),
           companyName: r.settings?.companyName ?? prev.companyName ?? '',
@@ -1500,16 +1525,33 @@ export function SettingsModule({ token, roleCode, permissions }: SettingsModuleP
           city: r.settings?.city ?? prev.city ?? '',
           approvalTitle: r.settings?.approvalTitle ?? prev.approvalTitle ?? '',
           approverName: r.settings?.approverName ?? prev.approverName ?? '',
-        })),
-      )
-      .catch(() => {});
+        };
+        settingsBaselineRef.current = JSON.stringify(next);
+        return next;
+      });
+    } catch {
+      // ignore
+    }
     erpApi.getActivityLogs(token, 60).then((r) => setLogs(r.logs ?? [])).catch(() => {});
   }, [token]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  // Pengaturan/log dari perangkat lain; ditunda selama form pengaturan
+  // berisi editan yang belum disimpan.
+  useRemoteRefresh(loadSettings, {
+    canRefresh: () =>
+      !settingsBaselineRef.current ||
+      JSON.stringify(settings) === settingsBaselineRef.current,
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaved(false);
     await erpApi.updateSettings(token, settings);
+    settingsBaselineRef.current = JSON.stringify(settings);
     setSaved(true);
     const refreshed = await erpApi.getActivityLogs(token, 60);
     setLogs(refreshed.logs);
@@ -1617,8 +1659,9 @@ export function DashboardAccessSettingsModule({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const rulesBaselineRef = useRef<string>('');
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const [rulesRes, usersRes] = await Promise.all([
@@ -1626,11 +1669,12 @@ export function DashboardAccessSettingsModule({
         erpApi.getUsersAndRoles(token),
       ]);
       setRules(rulesRes.rules);
+      rulesBaselineRef.current = JSON.stringify(rulesRes.rules);
       setUsers(usersRes.users);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat pengaturan hak akses dashboard.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token]);
 
@@ -1639,6 +1683,20 @@ export function DashboardAccessSettingsModule({
       loadData();
     }
   }, [roleCode, loadData]);
+
+  // Aturan hak akses/user dari perangkat lain; ditunda selama ada editan
+  // aturan yang belum disimpan.
+  useRemoteRefresh(
+    async () => {
+      if (roleCode === 'SUPER_ADMIN') await loadData(true);
+    },
+    {
+      canRefresh: () =>
+        !saving &&
+        (!rulesBaselineRef.current ||
+          JSON.stringify(rules) === rulesBaselineRef.current),
+    },
+  );
 
   if (roleCode !== 'SUPER_ADMIN') {
     return (
@@ -1721,6 +1779,7 @@ export function DashboardAccessSettingsModule({
     try {
       const res = await erpApi.updateDashboardAccessRules(token, rules);
       setRules(res.rules);
+      rulesBaselineRef.current = JSON.stringify(res.rules);
       onRulesUpdated(res.rules);
       setNotice('Aturan hak akses sub-menu Dashboard berhasil disimpan & langsung diterapkan.');
     } catch (err) {

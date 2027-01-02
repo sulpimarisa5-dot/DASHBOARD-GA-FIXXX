@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { MeetingRoomUtilizationRoom } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import {
   getLocalIsoDate,
   isMeetingBookingActiveNow,
@@ -94,6 +95,11 @@ export function PublicMeetingBookingView({
   useEffect(() => {
     loadSchedule(selectedDate);
   }, [loadSchedule, selectedDate]);
+
+  // Jadwal ruang dari pemesan/perangkat lain; field form tidak disentuh.
+  useRemoteRefresh(() => loadSchedule(selectedDate), {
+    canRefresh: () => !submitting,
+  });
 
   useEffect(() => {
     const t = window.setInterval(() => setNowTick(new Date()), 30_000);

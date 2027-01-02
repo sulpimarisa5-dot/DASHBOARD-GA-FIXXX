@@ -11,6 +11,7 @@ import type {
   RolePermissionEntry,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import { hasModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel, exportRowsToPdf } from '../../../utils/exportUtils';
 import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
@@ -320,8 +321,8 @@ export function CardsModule({
 
   const accessLevelOptions = masterItems.filter((m) => m.categoryType === 'access_level');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
       setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
@@ -335,43 +336,24 @@ export function CardsModule({
         setHistory(res.history);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat data kartu.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat data kartu.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [kind, token]);
 
   useEffect(() => {
     load();
-    const syncBenefitRecords = () => {
-      setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
-      setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
-    };
-    const onMutated = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'benefitParkirForms' || source === 'parkingCardSignatures') {
-        syncBenefitRecords();
-        return;
-      }
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        syncBenefitRecords();
-        void load();
-      }
-    };
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        syncBenefitRecords();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onMutated);
-    window.addEventListener('focus', syncBenefitRecords);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('mhkn-ga-data-mutated', onMutated);
-      window.removeEventListener('focus', syncBenefitRecords);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
   }, [load]);
+
+  // Kartu/history/benefit/TTD dari perangkat lain, termasuk saat kembali
+  // fokus (sebelumnya focus hanya menyegarkan benefit/TTD, bukan kartu).
+  // Ditunda selama form registrasi/aksi/audit terbuka.
+  useRemoteRefresh(() => load(true), {
+    canRefresh: () =>
+      !createOpen && !choiceOpen && !actionCard && !historyView && !auditHistoryOpen,
+    extraSources: ['benefitParkirForms', 'parkingCardSignatures'],
+  });
 
   useEffect(() => {
     if (!departmentId && departments[0]) setDepartmentId(departments[0].id);

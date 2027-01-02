@@ -21,6 +21,7 @@ import type {
   HygieneMonthlyFormType,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import { getLocalIsoDate } from '../../utils/erpLogic';
 import { exportRowsToExcel } from '../../utils/exportUtils';
 import { compressImageFileToJpeg, type CompressedCameraPhoto } from '../../utils/imageCompress';
@@ -244,21 +245,25 @@ function MonthlyHygieneFormPanelInner({
     setSelectedMonthIdx(currentSystemMonthIdx);
   }, [formType, currentSystemYear, currentSystemMonthIdx]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getHygieneMonthlyLogs(token, formType);
       setLogs(res.logs);
     } catch {
-      setLogs([]);
+      if (!silent) setLogs([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token, formType]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Riwayat bulanan dari perangkat lain; refresh hanya mengganti daftar
+  // log, field form inline tidak disentuh.
+  useRemoteRefresh(() => loadData(true), { canRefresh: () => !submitting });
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();

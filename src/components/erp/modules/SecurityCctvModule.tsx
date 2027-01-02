@@ -175,7 +175,7 @@ export function SecurityCctvModule({
     load();
     const onRemote = (e: Event) => {
       const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+      if (source === 'firestore-remote' || source === 'broadcast-remote' || source === 'storage-remote') {
         void load();
       }
     };

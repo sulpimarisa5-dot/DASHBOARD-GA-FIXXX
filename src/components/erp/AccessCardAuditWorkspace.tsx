@@ -119,6 +119,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
       if (
         source === 'firestore-remote' ||
         source === 'broadcast-remote' ||
+        source === 'storage-remote' ||
         source === 'accessCardAudits' ||
         source === ''
       ) {
@@ -127,7 +128,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
       }
     };
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('mhkn-ga')) {
+      if (!e.key || e.key.startsWith('mhkn_')) {
         setRawAll(loadLocalCollection<Record<string, string>>('accessCardAudits'));
         setRegistrationCards(loadLocalErpDb().accessCards || []);
       }

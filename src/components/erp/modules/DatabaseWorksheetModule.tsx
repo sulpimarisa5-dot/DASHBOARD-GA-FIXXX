@@ -17,6 +17,7 @@ import type {
   ErpRoleCode,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   isValidAppsScriptUrl,
   loadGoogleSheetsConfig,
@@ -93,15 +94,6 @@ export function DatabaseWorksheetModule({
     setSyncLogs(loadGoogleSheetsLogs());
   }, []);
 
-  useEffect(() => {
-    refreshSyncStatus();
-    window.addEventListener('focus', refreshSyncStatus);
-    window.addEventListener('storage', refreshSyncStatus);
-    return () => {
-      window.removeEventListener('focus', refreshSyncStatus);
-      window.removeEventListener('storage', refreshSyncStatus);
-    };
-  }, [refreshSyncStatus]);
 
   // External Excel / Google Sheets / SharePoint Worksheet URL
   const [worksheetName, setWorksheetName] = useState('');
@@ -115,8 +107,8 @@ export function DatabaseWorksheetModule({
   const [newPin, setNewPin] = useState('');
   const [resettingPin, setResettingPin] = useState(false);
 
-  const loadOverview = useCallback(async () => {
-    setLoadingOverview(true);
+  const loadOverview = useCallback(async (silent = false) => {
+    if (!silent) setLoadingOverview(true);
     setError(null);
     try {
       const data = await erpApi.getDatabaseWorksheetOverview(token);
@@ -126,13 +118,13 @@ export function DatabaseWorksheetModule({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat daftar tabel database.');
     } finally {
-      setLoadingOverview(false);
+      if (!silent) setLoadingOverview(false);
     }
   }, [token]);
 
   const loadTable = useCallback(
-    async (tableName: string) => {
-      setLoadingTable(true);
+    async (tableName: string, silent = false) => {
+      if (!silent) setLoadingTable(true);
       setError(null);
       try {
         const data = await erpApi.getDatabaseWorksheetTable(token, tableName);
@@ -140,7 +132,7 @@ export function DatabaseWorksheetModule({
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal memuat isi worksheet tabel.');
       } finally {
-        setLoadingTable(false);
+        if (!silent) setLoadingTable(false);
       }
     },
     [token],
@@ -157,6 +149,28 @@ export function DatabaseWorksheetModule({
       loadTable(selectedTable);
     }
   }, [roleCode, selectedTable, loadTable]);
+
+  // Tabel/overview/status sinkronisasi mengikuti perubahan perangkat/tab
+  // lain. Ditunda selama form tautan worksheet diubah, reset PIN terbuka,
+  // atau proses simpan/ekspor berjalan (loadOverview menimpa field tautan).
+  useRemoteRefresh(
+    async () => {
+      refreshSyncStatus();
+      if (roleCode !== 'SUPER_ADMIN') return;
+      await loadOverview(true);
+      if (selectedTable) await loadTable(selectedTable, true);
+    },
+    {
+      canRefresh: () =>
+        !resetTarget &&
+        !savingLink &&
+        !resettingPin &&
+        !exportingAll &&
+        worksheetUrl === (overview?.externalWorksheetUrl ?? '') &&
+        worksheetName === (overview?.externalWorksheetName ?? ''),
+      kvKeys: ['mhkn_ga_gsheets_config_v1', 'mhkn_ga_gsheets_logs_v1'],
+    },
+  );
 
   const filteredRows = useMemo(() => {
     if (!tableData) return [];
@@ -195,6 +209,8 @@ export function DatabaseWorksheetModule({
             }
           : prev,
       );
+      setWorksheetUrl(res.externalWorksheetUrl ?? '');
+      setWorksheetName(res.externalWorksheetName ?? '');
       setNotice(
         res.externalWorksheetUrl
           ? 'Tautan Excel / Worksheet eksternal berhasil disimpan ke database.'

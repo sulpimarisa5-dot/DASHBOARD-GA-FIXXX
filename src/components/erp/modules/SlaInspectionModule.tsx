@@ -18,6 +18,7 @@ import type {
   SlaRecord,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import { calculateSlaCompliance, hasModulePermission, SLA_SIX_UNITS } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import {
@@ -214,15 +215,9 @@ export function SlaInspectionModule({
 
   useEffect(() => {
     load();
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
-        void load();
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
   }, [load]);
+
+  useRemoteRefresh(load, { canRefresh: () => !openSla && !openInsp });
 
   useEffect(() => {
     if (!slaDeptId && departments[0]) setSlaDeptId(departments[0].id);

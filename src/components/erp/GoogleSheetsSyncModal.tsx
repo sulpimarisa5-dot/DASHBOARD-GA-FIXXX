@@ -17,8 +17,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  GSHEETS_CONFIG_STORAGE_KEY,
   clearGoogleSheetsLogs,
   copyCodeGsToClipboard,
   downloadCodeGsFile,
@@ -34,6 +35,7 @@ import {
   type GoogleSheetsSyncConfig,
   type GoogleSheetsSyncLogEntry,
 } from '../../utils/googleSheetsSync';
+import { KV_UPDATED_EVENT } from '../../utils/realtimeSync';
 
 interface GoogleSheetsSyncModalProps {
   open: boolean;
@@ -64,6 +66,39 @@ export function GoogleSheetsSyncModal({
     }
   }, [open]);
 
+  const urlInputRef = useRef(urlInput);
+  urlInputRef.current = urlInput;
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  // Config dari perangkat/tab lain (KV/storage) menyegarkan modal yang
+  // terbuka; input URL yang sedang diketik tidak ditimpa.
+  useEffect(() => {
+    if (!open) return;
+    const reload = () => {
+      const latest = loadGoogleSheetsConfig();
+      const editingUrl = urlInputRef.current !== configRef.current.scriptUrl;
+      setConfig(latest);
+      if (!editingUrl) setUrlInput(latest.scriptUrl);
+      setLogs(loadGoogleSheetsLogs());
+    };
+    const onKv = (e: Event) => {
+      const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (keys.includes(GSHEETS_CONFIG_STORAGE_KEY)) reload();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === GSHEETS_CONFIG_STORAGE_KEY) reload();
+    };
+    window.addEventListener(KV_UPDATED_EVENT, onKv);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', reload);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKv);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', reload);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -91,7 +126,9 @@ export function GoogleSheetsSyncModal({
         lastMessage: 'URL Web App dikosongkan. Koneksi Google Sheets dinonaktifkan.',
         lastOk: null,
       };
-      saveGoogleSheetsConfig(nextCfg);
+      // Pengosongan URL disengaja: ikut tersinkron agar perangkat lain
+      // juga menonaktifkan koneksi.
+      saveGoogleSheetsConfig(nextCfg, { syncToCloud: true });
       setConfig(nextCfg);
       setStatusBanner(null);
       showToast('URL Web App dihapus.');

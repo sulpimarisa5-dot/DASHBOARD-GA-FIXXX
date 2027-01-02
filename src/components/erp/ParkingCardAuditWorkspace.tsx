@@ -204,7 +204,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     };
     const syncEntries = () => reload();
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('mhkn-ga')) reload();
+      if (!e.key || e.key.startsWith('mhkn_')) reload();
     };
     window.addEventListener(DATA_MUTATED_EVENT, syncEntries);
     window.addEventListener('storage', onStorage);

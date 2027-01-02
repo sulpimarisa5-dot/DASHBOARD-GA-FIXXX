@@ -28,6 +28,7 @@ import type {
   OperationalChecklistMonitorRecord,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import { diffDaysFromDate, formatIdr, formatShortIdr } from '../../utils/erpLogic';
 import { compressImageFileToJpeg } from '../../utils/imageCompress';
 import { FleetOperationalChecklistPanel } from './FleetOperationalChecklistPanel';
@@ -269,8 +270,8 @@ export function OperationalChecklistPanel({
   const [bookingNotes, setBookingNotes] = useState('');
 
   const load = useCallback(
-    async (targetMeetingDate?: string) => {
-      setLoading(true);
+    async (targetMeetingDate?: string, silent = false) => {
+      if (!silent) setLoading(true);
       setError(null);
       try {
         const [chkRes, dashRes] = await Promise.all([
@@ -288,9 +289,9 @@ export function OperationalChecklistPanel({
           return init;
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal memuat monitoring & checklist operasional.');
+        if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat monitoring & checklist operasional.');
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [token, divisionScope, meetingDate],
@@ -299,6 +300,19 @@ export function OperationalChecklistPanel({
   useEffect(() => {
     load();
   }, [load]);
+
+  // Monitoring/checklist/tour/program/risk/booking dari perangkat lain;
+  // ditunda selama modal form terbuka atau aksi sedang berjalan.
+  useRemoteRefresh(() => load(undefined, true), {
+    canRefresh: () =>
+      !formOpen &&
+      !tourModalOpen &&
+      !progModalOpen &&
+      !riskModalOpen &&
+      !bookingSlot &&
+      !busyId &&
+      !savingNew,
+  });
 
   const divisionMatches = useCallback(
     (targetDiv: string | null | undefined) => {

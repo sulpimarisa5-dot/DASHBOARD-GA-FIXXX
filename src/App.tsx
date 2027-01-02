@@ -75,7 +75,13 @@ import {
   loadActiveSession,
   saveActiveSession,
 } from './utils/localErpStore';
-import { startRealtimeSync, stopRealtimeSync } from './utils/realtimeSync';
+import {
+  KV_UPDATED_EVENT,
+  REMOTE_SYNC_EVENT,
+  startRealtimeSync,
+  stopRealtimeSync,
+} from './utils/realtimeSync';
+import { isRemoteStorageKey } from './utils/useRemoteRefresh';
 
 const BREADCRUMBS: Record<ErpMenuId, string> = {
   dashboard: 'Dashboard',
@@ -317,6 +323,7 @@ export default function App() {
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
   const [gaAiOpen, setGaAiOpen] = useState(false);
   const [syncRefreshKey, setSyncRefreshKey] = useState(0);
+  const [newVersionAvailable, setNewVersionAvailable] = useState(false);
   const autoPullAttemptedRef = useRef(false);
 
   useEffect(() => {
@@ -372,9 +379,52 @@ export default function App() {
   useEffect(() => {
     if (!token || !user) return;
     let debounce: ReturnType<typeof setTimeout> | null = null;
+    // User/permissions/aturan akses dashboard mengikuti perubahan admin di
+    // perangkat lain tanpa login ulang. Profil PIN memakai permissions
+    // scoped hasil builder login (bukan rolePermissions), jadi hanya user
+    // non-PIN yang permissions-nya dibaca ulang dari role-nya; nama
+    // petugas profil PIN dipertahankan dari sesi lokal.
+    const refreshSession = async () => {
+      try {
+        const [usersRes, rulesRes] = await Promise.all([
+          erpApi.getUsersAndRoles(token),
+          erpApi.getDashboardAccessRules(token).catch(() => null),
+        ]);
+        if (rulesRes?.rules) {
+          setDashboardAccessRules((prev) =>
+            JSON.stringify(prev) === JSON.stringify(rulesRes.rules) ? prev : rulesRes.rules,
+          );
+        }
+        const fresh = usersRes.users.find((u) => u.id === user.id);
+        if (!fresh) return;
+        const nextUser: ErpUser = {
+          ...fresh,
+          pinProfileKey: user.pinProfileKey ?? fresh.pinProfileKey,
+          name: user.pinProfileKey ? user.name : fresh.name,
+        };
+        setUser((prev) =>
+          prev && JSON.stringify(prev) === JSON.stringify(nextUser) ? prev : nextUser,
+        );
+        if (!user.pinProfileKey) {
+          const permRes = await erpApi
+            .getRolePermissions(token, fresh.roleId)
+            .catch(() => null);
+          if (permRes?.permissions) {
+            setPermissions((prev) =>
+              JSON.stringify(prev) === JSON.stringify(permRes.permissions)
+                ? prev
+                : permRes.permissions,
+            );
+          }
+        }
+      } catch {
+        // sesi lokal tetap dipakai bila baca ulang gagal
+      }
+    };
     const refreshSilent = () => {
       void loadDashboard(token, dateFrom, dateTo, meetingDate, true);
       loadMasterData(token);
+      void refreshSession();
     };
     const onMutated = () => {
       if (debounce) clearTimeout(debounce);
@@ -384,7 +434,7 @@ export default function App() {
       // Perubahan database dari tab/jendela lain. Key antrean/marker/
       // baseline tidak me-remount modul (form/TTD yang sedang diisi
       // tidak hilang); hanya perubahan DB utama yang me-refresh modul.
-      if (e.key && !e.key.includes('erp') && !e.key.includes('mhkn')) return;
+      if (!isRemoteStorageKey(e.key)) return;
       invalidateLocalErpDbCache();
       refreshSilent();
       if (e.key === 'mhkn_ga_standalone_db_v1') setSyncRefreshKey((k) => k + 1);
@@ -394,6 +444,8 @@ export default function App() {
     };
     const timer = window.setInterval(refreshSilent, 15_000);
     window.addEventListener(DATA_MUTATED_EVENT, onMutated);
+    window.addEventListener(REMOTE_SYNC_EVENT, onMutated);
+    window.addEventListener(KV_UPDATED_EVENT, onMutated);
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', refreshSilent);
     document.addEventListener('visibilitychange', onVisible);
@@ -401,6 +453,8 @@ export default function App() {
       if (debounce) clearTimeout(debounce);
       window.clearInterval(timer);
       window.removeEventListener(DATA_MUTATED_EVENT, onMutated);
+      window.removeEventListener(REMOTE_SYNC_EVENT, onMutated);
+      window.removeEventListener(KV_UPDATED_EVENT, onMutated);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', refreshSilent);
       document.removeEventListener('visibilitychange', onVisible);
@@ -420,6 +474,46 @@ export default function App() {
     startRealtimeSync();
     return () => {
       stopRealtimeSync();
+    };
+  }, []);
+
+  // Perangkat dengan index.html/bundle lama di cache menjalankan kode sync
+  // lama dan tampak tidak tersinkron. Bandingkan asset JS yang sedang
+  // berjalan dengan index terbaru (no-store); bila beda, tawarkan muat
+  // ulang lewat banner (tidak reload paksa agar form tidak hilang).
+  useEffect(() => {
+    let cancelled = false;
+    const checkVersion = async () => {
+      try {
+        const current = Array.from(document.querySelectorAll('script[src]'))
+          .map((el) => el.getAttribute('src') || '')
+          .filter((src) => src.includes('/assets/'));
+        if (current.length === 0) return;
+        const res = await fetch(`${window.location.pathname}?__version_check=${Date.now()}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        if (!res.ok) return;
+        const html = await res.text();
+        const next = Array.from(html.matchAll(/src="([^"]*\/assets\/[^"]+\.js)"/g)).map((m) => m[1]);
+        if (!cancelled && next.length > 0 && next.some((src) => !current.includes(src))) {
+          setNewVersionAvailable(true);
+        }
+      } catch {
+        // offline/gagal cek versi: abaikan, cek lagi berkala
+      }
+    };
+    const firstTimer = setTimeout(() => void checkVersion(), 15_000);
+    const interval = setInterval(() => void checkVersion(), 5 * 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkVersion();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearTimeout(firstTimer);
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
@@ -1287,6 +1381,32 @@ export default function App() {
           id="erp-main-scroll"
           className="flex-1 w-full max-w-full p-2.5 sm:p-4 lg:p-6 overflow-x-clip space-y-3.5 sm:space-y-4"
         >
+          {newVersionAvailable && (
+            <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-blue-950 dark:text-blue-100 space-y-0.5">
+                <p className="font-bold">Versi baru dashboard tersedia</p>
+                <p className="text-[11px] text-blue-800 dark:text-blue-300">
+                  Perangkat ini masih menjalankan versi lama sehingga data bisa tampak tidak tersinkron. Simpan pekerjaan Anda, lalu muat ulang.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-[11px] font-bold text-white hover:bg-blue-700"
+                >
+                  Muat Ulang Sekarang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewVersionAvailable(false)}
+                  className="px-2.5 py-1.5 rounded-lg border border-blue-300 text-[11px] font-semibold text-blue-900 dark:text-blue-100 hover:bg-blue-100 dark:hover:bg-blue-900"
+                >
+                  Nanti
+                </button>
+              </div>
+            </div>
+          )}
           {recoveryKeyBanner && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5">

@@ -29,6 +29,8 @@ import {
   isPreClearRecord,
   loadStrippedRecordKeys,
   markUploadedBlob,
+  noteExternallyDeletedRecord,
+  noteExternallySyncedRecords,
   nextSyncStampMs,
   recordOwnTimestampMs,
   registerExternalSyncStatusProvider,
@@ -643,15 +645,17 @@ function subscribeSlice<T extends { id: string }>(
   }
 
   let active = true;
-  let version = 0;
+  // Snapshot tiga query diproses berurutan: hidrasi blob query live yang
+  // lambat tidak boleh kalah dari query tombstone yang cepat lalu hasil
+  // merge-nya dibuang (record hilang sampai snapshot berikutnya).
   // State server gabungan dari beberapa query: terbaru (orderBy), live
   // saja, dan tombstone saja. Tombstone tidak menghabiskan jendela live,
   // dan record terbaru tidak terpotong urutan docId.
   const serverState = new Map<string, { data: T; updatedAtMs: number; deleted: boolean }>();
 
+  let snapshotChain: Promise<void> = Promise.resolve();
   const processSnapshot = (docs: Array<{ data: () => Record<string, unknown> }>): void => {
-    const myVersion = ++version;
-    void (async () => {
+    const work = async (): Promise<void> => {
       await Promise.all(
         docs.map(async (snapDoc) => {
           const raw = snapDoc.data();
@@ -688,7 +692,7 @@ function subscribeSlice<T extends { id: string }>(
           });
         }),
       );
-      if (!active || myVersion !== version) return;
+      if (!active) return;
       const serverMap = new Map(serverState);
       // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
       // yang belum sampai ke Firestore (write gagal/offline): gabungkan
@@ -730,8 +734,11 @@ function subscribeSlice<T extends { id: string }>(
         (draft as unknown as Record<string, unknown>)[sliceKey] = merged;
         return true;
       }, 'firestore-remote');
+      // Samakan baseline realtimeSync: merge fleet bukan edit lokal baru.
+      noteExternallySyncedRecords(sliceKey, merged as unknown as Array<Record<string, unknown>>, true);
       onRecords(merged);
-    })();
+    };
+    snapshotChain = snapshotChain.then(work, work);
   };
 
   const unsubs: Unsubscribe[] = [];
@@ -746,7 +753,13 @@ function subscribeSlice<T extends { id: string }>(
           fleetIncompleteSources.delete(`${source}:error`);
           registerFleetStatusProvider();
         }
-        processSnapshot(snapshot.docs as unknown as Array<{ data: () => Record<string, unknown> }>);
+        // Hanya dokumen berubah: memproses seluruh snapshot (hidrasi +
+        // hash + persist DB utuh) setiap perubahan membakar kuota/CPU HP.
+        // Dokumen 'removed' diabaikan: penghapusan tiba lewat query
+        // tombstone, record di luar jendela tidak dihapus lokal.
+        processSnapshot(snapshot.docChanges()
+          .filter((ch) => ch.type !== 'removed')
+          .map((ch) => ch.doc) as unknown as Array<{ data: () => Record<string, unknown> }>);
       },
       (error) => {
         if (isOfflineOrTransientFirestoreError(error)) return;
@@ -833,6 +846,7 @@ export async function saveVehicleWashRecord(
     return true;
   }, 'firestore-optimistic');
 
+  noteExternallySyncedRecords('vehicleWash', [stamped as unknown as Record<string, unknown>]);
   enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   try {
     await writeRecordToFirestore('vehicleWash', stamped, updatedAtMs, source, baseHash);
@@ -874,6 +888,7 @@ export async function deleteVehicleWashRecord(
     return draft.vehicleWash.length !== prevLen;
   }, 'firestore-optimistic');
 
+  noteExternallyDeletedRecord('vehicleWash', id);
   enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
   try {
     await deleteRecordFromFirestore('vehicleWash', id, updatedAtMs, source, baseHash);
@@ -960,6 +975,7 @@ export async function saveVehicleCardUsageRecord(
     return true;
   }, 'firestore-optimistic');
 
+  noteExternallySyncedRecords('vehicleCardUsage', [stamped as unknown as Record<string, unknown>]);
   enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   try {
     await writeRecordToFirestore('vehicleCardUsage', stamped, updatedAtMs, source, baseHash);
@@ -1001,6 +1017,7 @@ export async function deleteVehicleCardUsageRecord(
     return draft.vehicleCardUsage.length !== prevLen;
   }, 'firestore-optimistic');
 
+  noteExternallyDeletedRecord('vehicleCardUsage', id);
   enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
   try {
     await deleteRecordFromFirestore('vehicleCardUsage', id, updatedAtMs, source, baseHash);

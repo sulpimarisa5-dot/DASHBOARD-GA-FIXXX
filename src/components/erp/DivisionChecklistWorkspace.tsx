@@ -115,16 +115,35 @@ export function DivisionChecklistWorkspace({
     setState(loaded);
   }, [divisionId, dateIso, userName]);
 
+  const customDraftsRef = useRef(customDrafts);
+  customDraftsRef.current = customDrafts;
+  const addingGroupIdRef = useRef(addingGroupId);
+  addingGroupIdRef.current = addingGroupId;
+
   useEffect(() => {
     const targetKey = getDivisionChecklistStorageKey(divisionId, dateIso);
+    const reload = () => {
+      // Draft item kustom yang sedang diketik tidak ditimpa reload remote;
+      // jawaban ceklist sendiri tersimpan per perubahan sehingga aman.
+      if (addingGroupIdRef.current) return;
+      if (Object.values(customDraftsRef.current).some((v) => v.trim())) return;
+      setState(loadDivisionChecklistState(divisionId, dateIso, userName));
+    };
     const onKvUpdated = (e: Event) => {
       const keys = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
-      if (keys.includes(targetKey)) {
-        setState(loadDivisionChecklistState(divisionId, dateIso, userName));
-      }
+      if (keys.includes(targetKey)) reload();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === targetKey) reload();
     };
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', reload);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', reload);
+    };
   }, [divisionId, dateIso, userName]);
 
   const showToast = (msg: string) => {

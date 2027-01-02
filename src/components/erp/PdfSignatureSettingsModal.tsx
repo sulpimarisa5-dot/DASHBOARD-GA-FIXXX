@@ -564,8 +564,25 @@ export function PdfSignatureSettingsModal({
         setRemoteNotice(true);
       }
     };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === PDF_SIGNATURE_STORAGE_KEY) {
+        onKvUpdated(
+          new CustomEvent(KV_UPDATED_EVENT, { detail: { keys: [PDF_SIGNATURE_STORAGE_KEY] } }),
+        );
+      }
+    };
+    const onFocus = () =>
+      onKvUpdated(
+        new CustomEvent(KV_UPDATED_EVENT, { detail: { keys: [PDF_SIGNATURE_STORAGE_KEY] } }),
+      );
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [open, activeDivisionTitle, activeOfficerName]);
 
   useEffect(() => {

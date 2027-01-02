@@ -379,7 +379,13 @@ export function AssetManagementModule({
     </div>
   );
 
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  // Data menyusut (hapus/filter/remote) tidak meninggalkan halaman kosong:
+  // halaman efektif di-clamp ke totalPages dan state diselaraskan.
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  useEffect(() => {
+    if (page !== safePage) setPage(safePage);
+  }, [page, safePage]);
+  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
 
 
@@ -1590,17 +1596,17 @@ export function AssetManagementModule({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
                   className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40"
                 >
                   Prev
                 </button>
-                <span className="font-mono">{page} / {totalPages}</span>
+                <span className="font-mono">{safePage} / {totalPages}</span>
                 <button
                   type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40"
                 >
                   Next

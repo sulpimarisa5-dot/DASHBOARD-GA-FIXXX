@@ -265,7 +265,7 @@ export function MortuaryModule({
     load();
     const onRemote = (e: Event) => {
       const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (source === 'firestore-remote' || source === 'broadcast-remote') {
+      if (source === 'firestore-remote' || source === 'broadcast-remote' || source === 'storage-remote') {
         void load();
       }
     };
@@ -696,7 +696,11 @@ export function MortuaryModule({
 
   const pageSize = 8;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  useEffect(() => {
+    if (page !== safePage) setPage(safePage);
+  }, [page, safePage]);
+  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const openEdit = (rec: MortuaryRecord) => {
     setEditing(rec);
@@ -2148,19 +2152,19 @@ export function MortuaryModule({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={page <= 1}
-                      onClick={() => setPage((p) => p - 1)}
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
                       className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-[#0E5A8A]/25 dark:border-slate-700 text-[#0B2C5F] dark:text-sky-200 disabled:opacity-40"
                     >
                       Prev
                     </button>
                     <span className="font-mono font-semibold">
-                      {page} / {totalPages}
+                      {safePage} / {totalPages}
                     </span>
                     <button
                       type="button"
-                      disabled={page >= totalPages}
-                      onClick={() => setPage((p) => p + 1)}
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                       className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-[#0E5A8A]/25 dark:border-slate-700 text-[#0B2C5F] dark:text-sky-200 disabled:opacity-40"
                     >
                       Next

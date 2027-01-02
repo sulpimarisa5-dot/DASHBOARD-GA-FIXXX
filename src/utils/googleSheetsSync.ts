@@ -19,6 +19,7 @@ import {
   savePdfSignatureConfig,
   type PdfSignatureConfig,
 } from './pdfSignatureSettings';
+import { syncKvValueToCloud } from './realtimeSync';
 
 export const GSHEETS_CONFIG_STORAGE_KEY = 'mhkn_ga_gsheets_config_v1';
 export const GSHEETS_LOGS_STORAGE_KEY = 'mhkn_ga_gsheets_logs_v1';
@@ -109,9 +110,24 @@ export function loadGoogleSheetsConfig(): GoogleSheetsSyncConfig {
   }
 }
 
-export function saveGoogleSheetsConfig(cfg: GoogleSheetsSyncConfig): void {
+export function saveGoogleSheetsConfig(
+  cfg: GoogleSheetsSyncConfig,
+  options: { syncToCloud?: boolean } = {},
+): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(GSHEETS_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+  try {
+    window.localStorage.setItem(GSHEETS_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // kuota lokal penuh: tetap sinkronkan ke cloud di bawah
+  }
+  // Config tersinkron antarperangkat via KV agar URL/autoSync yang diatur
+  // admin di satu perangkat berlaku di perangkat lain. Guard: config tanpa
+  // URL valid (mis. toggle autoSync di perangkat yang belum diatur) tidak
+  // boleh menimpa URL perangkat lain; pengosongan URL yang disengaja
+  // memakai syncToCloud eksplisit dari modal.
+  if (options.syncToCloud ?? isValidAppsScriptUrl(cfg.scriptUrl)) {
+    syncKvValueToCloud(GSHEETS_CONFIG_STORAGE_KEY, cfg, 'gsheets-config');
+  }
 }
 
 export function loadGoogleSheetsLogs(): GoogleSheetsSyncLogEntry[] {

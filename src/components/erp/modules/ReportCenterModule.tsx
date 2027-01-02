@@ -9,6 +9,7 @@ import type {
   RolePermissionEntry,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import { hasModulePermission } from '../../../utils/erpLogic';
 import { exportReportHtmlFile, exportRowsToExcel } from '../../../utils/exportUtils';
 import { RevenueBarChart } from '../ErpCharts';
@@ -87,7 +88,18 @@ export function ReportCenterModule({ token, roleCode, permissions }: ReportCente
     if (canCreate) {
       handleGenerate(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Data sumber laporan berubah dari perangkat/tab lain: riwayat dan
+  // pratinjau (filter yang sama) disusun ulang tanpa refresh manual.
+  useRemoteRefresh(
+    async () => {
+      await loadHistory();
+      if (canCreate) await handleGenerate(false);
+    },
+    { canRefresh: () => !generating },
+  );
 
   return (
     <div className="space-y-5">

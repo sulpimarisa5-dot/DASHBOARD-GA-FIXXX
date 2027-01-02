@@ -10,6 +10,7 @@ import type {
   RolePermissionEntry,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   calculateNetRevenue,
   formatIdr,
@@ -17,7 +18,7 @@ import {
   hasModulePermission,
 } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
-import { DATA_MUTATED_EVENT, loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
+import { loadLocalCollection, saveLocalCollection } from '../../../utils/localErpStore';
 import {
   normalizePlateInput,
   validateEvenPlate,
@@ -72,46 +73,21 @@ export function ParkingRevenueModule({
   const canEdit = hasModulePermission(roleCode, permissions, 'parking-revenue', 'edit');
   const parkingTypeOptions = (masterItems||[]).filter((m) => m.categoryType === 'parking_type');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getParkingRevenue(token);
       setTransactions(Array.isArray(res?.transactions)?res.transactions:[]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat pendapatan parkir.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat pendapatan parkir.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token]);
 
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    const syncMembers = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (
-        source === 'firestore-remote' ||
-        source === 'broadcast-remote' ||
-        source === 'parkingMembers' ||
-        source === ''
-      ) {
-        setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
-      }
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('mhkn-ga')) {
-        setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
-      }
-    };
-    window.addEventListener(DATA_MUTATED_EVENT, syncMembers);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(DATA_MUTATED_EVENT, syncMembers);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, []);
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
@@ -212,6 +188,26 @@ export function ParkingRevenueModule({
   const localToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const memberStatusLabel=(st:string)=>st==='Lost'?'Hilang':st==='Active'?'Aktif':'Tidak Aktif';
   const memberSubmittingRef = useRef(false);
+
+  // Transaksi DAN member parkir karyawan dari perangkat/tab lain (sebelumnya
+  // hanya member yang tersinkron, transaksi load-once). Ditunda selama
+  // form transaksi/member/status/riwayat terbuka.
+  useRemoteRefresh(
+    async () => {
+      setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
+      await load(true);
+    },
+    {
+      canRefresh: () =>
+        !open &&
+        !memberChoiceOpen &&
+        !memberFormOpen &&
+        !memberCameraOpen &&
+        !memberHistory &&
+        !memberStatusTarget,
+      extraSources: ['parkingMembers'],
+    },
+  );
   const memberEventTime=(m:any)=>String(m.updatedAt||m.tanggalTindakan||m.tanggal||'');
   const parseKehilanganList=(m:any):string[]=>{const out=new Map<number,string>();let hasJson=false;try{const k=m.kehilangan?JSON.parse(m.kehilangan):null;if(Array.isArray(k)){hasJson=true;k.forEach((v:any,j:number)=>{if(String(v||'').trim())out.set(j+1,String(v).trim());});}}catch{} if(!hasJson){for(const seg of String(m.catatan||'').split(' | ')){const x=seg.trim().match(/^Kehilangan\s*(\d+)\s*:\s*(.+)$/i);if(x&&x[2].trim()&&!out.has(Number(x[1])))out.set(Number(x[1]),x[2].trim());}} const max=out.size?Math.max(...out.keys()):0;return Array.from({length:max},(_,i)=>out.get(i+1)||'');};
   const memberTindakanHistory=(m:any)=>{try{const h=m.tindakanHistory?JSON.parse(m.tindakanHistory):[];if(Array.isArray(h)&&h.length)return h;}catch{} return m.tanggalTindakan?[{tanggal:m.tanggalTindakan,status:m.status,catatan:m.catatan,namaUnitGA:m.tindakanNamaUnitGA,ttdUnitGA:m.tindakanTtdUnitGA,namaKaryawan:m.tindakanNamaKaryawan,ttdKaryawan:m.tindakanTtdKaryawan}]:[];};

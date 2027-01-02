@@ -20,6 +20,7 @@ import type {
   VehicleHygieneShift,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import {
   formatIsoToDdMmYyyy,
   getCurrentTransportationShift,
@@ -240,9 +241,9 @@ export function VehicleHygieneChecklistPanel({
     [selectedUnit, selectedPlate],
   );
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (silent = false) => {
     if (!selectedPlate) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await erpApi.getVehicleHygieneLogs(token, {
         logDate,
@@ -251,9 +252,9 @@ export function VehicleHygieneChecklistPanel({
       });
       setLogs(res.logs);
     } catch {
-      setLogs([]);
+      if (!silent) setLogs([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token, logDate, category, selectedPlate]);
 
@@ -324,6 +325,22 @@ export function VehicleHygieneChecklistPanel({
   const isIgdEditOnly = Boolean(isAmbulance && savedActiveLog && !savedActiveLog.igdSignatureData);
   const isLocked = activeShiftStatus.locked || readOnlyMode || isIgdEditOnly || Boolean(savedActiveLog);
   const isIgdLocked = activeShiftStatus.locked || readOnlyMode;
+
+  // Log kebersihan dari perangkat/tab lain langsung tampil; ditunda selama
+  // editor berisi editan belum tersimpan agar hydrate tidak menimpanya.
+  const editorDirty =
+    dirtyAfterSave ||
+    items.some((it) => it.status || it.findingNote || it.findingPhotoId) !==
+      Boolean(savedActiveLog?.items?.some((it) => it.status || it.checked || it.findingNote || it.findingPhotoId)) ||
+    driverSignature !== (savedActiveLog?.signatureData || '') ||
+    staffGaSignature !== (savedActiveLog?.staffGaSignatureData || '') ||
+    igdSignature !== (savedActiveLog?.igdSignatureData || '') ||
+    driverName !== (savedActiveLog?.driverParaf || savedActiveLog?.picName || '') ||
+    staffGaName !== (savedActiveLog?.staffGaName || (savedActiveLog ? '' : userName)) ||
+    igdName !== (savedActiveLog?.igdParaf || '');
+  useRemoteRefresh(() => loadLogs(true), {
+    canRefresh: () => !saving && !cameraTargetKey && !editorDirty,
+  });
 
   const validation = useMemo(
     () =>

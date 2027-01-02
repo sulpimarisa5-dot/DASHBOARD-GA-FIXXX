@@ -23,6 +23,7 @@ import type {
   VehicleHygieneShift,
 } from '../../types/erp';
 import { erpApi } from '../../utils/erpApi';
+import { useRemoteRefresh } from '../../utils/useRemoteRefresh';
 import {
   formatIsoToDdMmYyyy,
   getCurrentTransportationShift,
@@ -83,8 +84,8 @@ export function PublicVehicleChecklistView({
   const [lightboxImage, setLightboxImage] = useState<{ src: string; caption: string } | null>(null);
 
   const loadData = useCallback(
-    async (plateArg: string, barcodeArg: string, catArg: string, dateArg: string) => {
-      setLoading(true);
+    async (plateArg: string, barcodeArg: string, catArg: string, dateArg: string, silent = false) => {
+      if (!silent) setLoading(true);
       setError(null);
       try {
         const res = await erpApi.getPublicVehicleChecklist({
@@ -106,13 +107,15 @@ export function PublicVehicleChecklistView({
           setSelectedCategory(res.selectedUnit.category);
         }
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Gagal memuat data ceklist kendaraan. Silakan coba lagi.',
-        );
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal memuat data ceklist kendaraan. Silakan coba lagi.',
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [],
@@ -121,6 +124,12 @@ export function PublicVehicleChecklistView({
   useEffect(() => {
     loadData(selectedPlate, activeBarcode, selectedCategory, logDate);
   }, [loadData, selectedPlate, activeBarcode, selectedCategory, logDate]);
+
+  // Tampilan publik QR mengikuti ceklist terbaru dari perangkat petugas.
+  useRemoteRefresh(
+    () => loadData(selectedPlate, activeBarcode, selectedCategory, logDate, true),
+    { canRefresh: () => !lightboxImage },
+  );
 
   // Auto-select a shift that has data if the current shift is empty on the chosen date
   useEffect(() => {

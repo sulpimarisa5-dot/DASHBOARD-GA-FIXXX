@@ -129,7 +129,8 @@ function saveYearEntries(
   const records = slots
     .filter((slot) => entries[slot])
     .map((slot) => ({ ...entries[slot], id: slot }) as unknown as Record<string, unknown>);
-  if (records.length > 0) syncKvRecordsToCloud(key, records, [], 'kulkas-cleaning-card');
+  // Partial: hanya slot berubah yang dikirim, slot lain bukan penghapusan.
+  if (records.length > 0) syncKvRecordsToCloud(key, records, [], 'kulkas-cleaning-card', { partial: true });
 }
 
 export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelProps) {
@@ -235,8 +236,23 @@ export function KulkasCleaningCardPanel({ userName }: KulkasCleaningCardPanelPro
         }
       }
     };
+    // Fallback antar-tab: KV ditulis tab lain ke localStorage memicu event
+    // storage (bukan KV_UPDATED) di tab ini; fokus juga menyegarkan.
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === targetKey) {
+        onKvUpdated(new CustomEvent(KV_UPDATED_EVENT, { detail: { keys: [targetKey] } }));
+      }
+    };
+    const onFocus = () =>
+      onKvUpdated(new CustomEvent(KV_UPDATED_EVENT, { detail: { keys: [targetKey] } }));
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
-    return () => window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [selectedYear]);
 
   // Close location dropdown on outside click

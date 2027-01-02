@@ -3007,6 +3007,7 @@ if (typeof window !== 'undefined') {
     getDb: loadLocalErpDb,
     applyRemoteDbPatch,
     notifyLocalMutated: notifyLocalDataMutated,
+    invalidateCache: invalidateLocalErpDbCache,
   });
 }
 
