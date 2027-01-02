@@ -76,6 +76,7 @@ function loadRememberedCredential(): { fullName: string; remember: boolean } {
 }
 
 export function ErpLoginView({
+  authStatus,
   onAuthenticated,
   onOpenPortalFmsga,
   onOpenPublicVehicleChecklist,
@@ -488,6 +489,12 @@ export function ErpLoginView({
                 Daftar Akun Baru
               </button>
             </div>
+
+            {authStatus && authStatus.totalUsers === 0 && authStatus.superAdminClaimed && (
+              <div role="alert" className="rounded-[14px] px-4 py-2.5 text-xs font-semibold text-amber-700 bg-amber-50/90 border border-amber-200/90">
+                Data pengguna kosong setelah sebelumnya terisi. PIN bawaan tidak berlaku lagi; hubungi Admin General Affair.
+              </div>
+            )}
 
             {/* Inline Error Message */}
             {error && (

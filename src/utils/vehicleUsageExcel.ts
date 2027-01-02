@@ -653,7 +653,12 @@ export async function exportVehicleCardUsageExcel({
     { key: 'driver', width: 16 },
     { key: 'user', width: 16 },
     { key: 'portal', width: 12 },
+    // Kolom bantu tersembunyi: nomor kartu di SETIAP baris gerbang
+    // (kolom C hanya terisi baris pertama) agar SUMIF rekonsiliasi
+    // menghitung semua gerbang, bukan hanya gerbang pertama.
+    { key: 'cardKey', width: 2, hidden: true },
   ];
+  wsElec.getColumn(12).hidden = true;
 
   applyLetterhead(wsElec, 'K', periodLabel, 'Kartu Elektronik / E-Toll & Parkir');
 
@@ -692,7 +697,42 @@ export async function exportVehicleCardUsageExcel({
     (s, r) => s + (typeof r.initialBalance === 'number' ? r.initialBalance : r.amount),
     0,
   );
-  const elecTotalBalanceAfter = sortedElec.reduce((s, r) => s + (Number(r.balanceAfter) || 0), 0);
+  // Rekap per kartu dihitung di awal: KPI Saldo Akhir menunjuk total
+  // Rekonsiliasi (saldo akhir TERBARU per kartu), bukan SUM kolom H
+  // yang menjumlah saldo berjalan tiap baris gerbang/record.
+  const elecCardMap = new Map<
+    string,
+    { vehicle: string; count: number; initialBalance: number; nominal: number; topUp: number; lastBalance: number }
+  >();
+  for (const r of sortedElec) {
+    const key = r.cardNumber || '-';
+    const vehicleLabel = [r.plateNumber, r.vehicleName].filter(Boolean).join(' - ') || '-';
+    const nominal = getSpendAmount(r);
+    const topUp = Number(r.topUp) || 0;
+    const initBal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
+    const balAfter = Number(r.balanceAfter) || 0;
+    const prev = elecCardMap.get(key);
+    if (prev) {
+      prev.count += 1;
+      prev.nominal += nominal;
+      prev.topUp += topUp;
+      prev.lastBalance = balAfter;
+    } else {
+      elecCardMap.set(key, {
+        vehicle: vehicleLabel,
+        count: 1,
+        initialBalance: initBal,
+        nominal,
+        topUp,
+        lastBalance: balAfter,
+      });
+    }
+  }
+  const elecCardEntries = Array.from(elecCardMap.entries());
+  const elecTotalBalanceAfter = elecCardEntries.reduce((s, [, v]) => s + v.lastBalance, 0);
+  // Baris total Rekonsiliasi: TOTAL(1) + kosong/judul/header + baris kartu.
+  const elecSumTotalRowNumPre =
+    elecDataEnd + 1 + 4 + Math.max(elecCardEntries.length, 1);
 
   // Baris 5-6: 4 Kartu KPI Dinamis (Total Transaksi, Total Pemakaian, Total Saldo Awal, Total Saldo Akhir)
   wsElec.mergeCells('A5:C5');
@@ -732,7 +772,9 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'G6',
       label: 'TOTAL SALDO AWAL (Rp)',
       color: COLORS.emerald,
-      formula: null,
+      // Hanya baris pertama tiap record (kolom C terisi): kolom G baris
+      // gerbang lanjutan adalah saldo berjalan, bukan saldo awal baru.
+      formula: `=SUMPRODUCT(--($C$${elecDataStart}:$C$${elecDataEnd}<>""),$G$${elecDataStart}:$G$${elecDataEnd})`,
       result: elecTotalInitial,
       numFmt: '"Rp "#,##0',
     },
@@ -741,7 +783,10 @@ export async function exportVehicleCardUsageExcel({
       valueCell: 'I6',
       label: 'TOTAL SALDO AKHIR GABUNGAN (Rp)',
       color: COLORS.emerald,
-      formula: `=SUM(H${elecDataStart}:H${elecDataEnd})`,
+      // Total Rekonsiliasi = saldo akhir terbaru per kartu. SUM(H data)
+      // menjumlah saldo berjalan setiap baris gerbang (multi-gerbang
+      // terhitung berulang) sehingga berubah salah saat recalculate.
+      formula: `=H${elecSumTotalRowNumPre}`,
       result: elecTotalBalanceAfter,
       numFmt: '"Rp "#,##0',
     },
@@ -839,6 +884,7 @@ export async function exportVehicleCardUsageExcel({
       row.getCell(9).value = isFirstEntry ? r.driver || '-' : '';
       row.getCell(10).value = r.user || '-';
       row.getCell(11).value = isFirstEntry ? r.portal || '-' : '';
+      row.getCell(12).value = r.cardNumber || '-';
 
       for (let c = 1; c <= 11; c++) {
         const cell = row.getCell(c);
@@ -918,36 +964,6 @@ export async function exportVehicleCardUsageExcel({
     cell.border = THIN_BORDER;
   });
 
-  const elecCardMap = new Map<
-    string,
-    { vehicle: string; count: number; initialBalance: number; nominal: number; topUp: number; lastBalance: number }
-  >();
-  for (const r of sortedElec) {
-    const key = r.cardNumber || '-';
-    const vehicleLabel = [r.plateNumber, r.vehicleName].filter(Boolean).join(' - ') || '-';
-    const nominal = getSpendAmount(r);
-    const topUp = Number(r.topUp) || 0;
-    const initBal = typeof r.initialBalance === 'number' ? r.initialBalance : r.amount;
-    const balAfter = Number(r.balanceAfter) || 0;
-    const prev = elecCardMap.get(key);
-    if (prev) {
-      prev.count += 1;
-      prev.nominal += nominal;
-      prev.topUp += topUp;
-      prev.lastBalance = balAfter;
-    } else {
-      elecCardMap.set(key, {
-        vehicle: vehicleLabel,
-        count: 1,
-        initialBalance: initBal,
-        nominal,
-        topUp,
-        lastBalance: balAfter,
-      });
-    }
-  }
-
-  const elecCardEntries = Array.from(elecCardMap.entries());
   const elecSumStart = elecSumHeaderRowNum + 1;
   const elecSumEnd = elecCardEntries.length > 0 ? elecSumStart + elecCardEntries.length - 1 : elecSumStart;
 
@@ -982,7 +998,9 @@ export async function exportVehicleCardUsageExcel({
       };
       row.getCell(5).value = stats.initialBalance;
       row.getCell(6).value = {
-        formula: `=SUMIF($C$${elecDataStart}:$C$${elecDataEnd},B${rowNum},$G$${elecDataStart}:$G$${elecDataEnd})`,
+        // Pemakaian (F) semua baris gerbang kartu ini via kolom bantu L;
+        // SUMIF kolom C/G lama menjumlah Saldo Awal gerbang pertama saja.
+        formula: `=SUMIF($L$${elecDataStart}:$L$${elecDataEnd},B${rowNum},$F$${elecDataStart}:$F$${elecDataEnd})`,
         result: stats.nominal,
       };
       row.getCell(7).value = stats.topUp;

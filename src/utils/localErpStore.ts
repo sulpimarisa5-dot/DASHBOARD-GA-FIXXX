@@ -94,12 +94,16 @@ import {
 } from './erpLogic';
 import {
   ASSET_CLEAR_CUTOFF_MS,
+  collectRichByPath,
   DATA_CLEAR_CUTOFF_MS,
   getRemoteRecordArrivalMs,
+  hasEverHadUsersFlag,
   isPreClearRecord,
   loadStrippedRecordKeys,
+  markEverHadUsers,
   notifyLocalDbSaved,
   recordOwnTimestampMs,
+  recordSyncFailure,
   registerLocalDbAdapter,
   saveStrippedRecordKeys,
 } from './realtimeSync';
@@ -112,6 +116,38 @@ const CONFIG_SLICE_KEYS = new Set([
 ]);
 const MASTER_SLICE_KEYS = new Set([...CONFIG_SLICE_KEYS, 'vehicles']);
 const ASSET_SLICE_KEYS = new Set(['assets', 'assetTransfers', 'assetMaintenance', 'assetAudits']);
+const SEED_USER_IDS = new Set(['usr-admin-ga', 'usr-security', 'usr-linen', 'usr-cleaning', 'usr-all-input']);
+const SEED_USER_NAMES: Record<string, string> = {
+  'usr-admin-ga': 'Admin General Affair',
+  'usr-security': 'Petugas Bagian Security',
+  'usr-linen': 'Petugas Bagian Linen',
+  'usr-cleaning': 'Petugas Cleaning Service',
+  'usr-all-input': 'User Semua Bagian',
+};
+/** Pengguna di luar seed persis = master pernah dikelola/diisi nyata. */
+export function usersLookManaged(users: ErpUser[] | undefined): boolean {
+  if (!Array.isArray(users)) return false;
+  return users.some((u) => {
+    if (!u || typeof u !== 'object') return false;
+    if (!SEED_USER_IDS.has(u.id)) return true;
+    if (u.status === 'Nonaktif') return true;
+    if (SEED_USER_NAMES[u.id] && u.name !== SEED_USER_NAMES[u.id]) return true;
+    const secret = String((u as unknown as Record<string, unknown>).password
+      ?? (u as unknown as Record<string, unknown>).pin ?? '');
+    const defaults: Record<string, string> = {
+      'usr-admin-ga': '6666', 'usr-security': '1111', 'usr-linen': '2222',
+      'usr-cleaning': '3333', 'usr-all-input': '0000',
+    };
+    return Boolean(secret && defaults[u.id] && secret !== defaults[u.id]);
+  });
+}
+export function hasEverHadUsers(db?: LocalErpDatabase | null): boolean {
+  return Boolean(
+    db?.everHadUsers === true
+    || hasEverHadUsersFlag()
+    || usersLookManaged(db?.users),
+  );
+}
 
 function cutoffForSlice(key: string): number {
   return ASSET_SLICE_KEYS.has(key) ? ASSET_CLEAR_CUTOFF_MS : DATA_CLEAR_CUTOFF_MS;
@@ -246,17 +282,58 @@ function richHash(value: string): string {
   for (let i = 0; i < value.length; i += 1) { h ^= value.charCodeAt(i); h = Math.imul(h, 16777619); }
   return `${value.length}:${(h >>> 0).toString(36)}`;
 }
-function loadStrippedRichMeta(): Record<string, string[]> {
+interface StrippedRichMetaEntry { hashes: string[]; paths: Record<string, string> }
+function loadStrippedRichMeta(): Record<string, StrippedRichMetaEntry> {
+  const out: Record<string, StrippedRichMetaEntry> = {};
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STRIPPED_RICH_META_KEY) || '{}') as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string[]>) : {};
-  } catch { return {}; }
+    if (!parsed || typeof parsed !== 'object') return out;
+    for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(entry)) {
+        out[key] = { hashes: entry.filter((x): x is string => typeof x === 'string'), paths: {} };
+      } else if (entry && typeof entry === 'object') {
+        const e = entry as { hashes?: unknown; paths?: unknown };
+        out[key] = {
+          hashes: Array.isArray(e.hashes) ? e.hashes.filter((x): x is string => typeof x === 'string') : [],
+          paths: e.paths && typeof e.paths === 'object' ? (e.paths as Record<string, string>) : {},
+        };
+      }
+    }
+  } catch { /* abaikan */ }
+  return out;
 }
-function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fromRemotePatch = false): boolean {
+// Marker yang foto/TTD lengkapnya pernah terlihat di sesi ini: penghapusan
+// atau penggantian di sesi yang sama adalah niat pengguna, bukan versi
+// slim hasil refresh. Dibersihkan tiap load segar dari storage.
+const richSeenThisSession = new Set<string>();
+let lastClearedStrippedMarkers = new Set<string>();
+function targetForMarkerKey(key: string, candidate: LocalErpDatabase): { found: boolean; target: unknown } {
+  const dbObj = candidate as unknown as Record<string, unknown>;
+  if (key.startsWith('slice:')) {
+    const sliceKey = key.slice('slice:'.length);
+    return sliceKey in dbObj ? { found: true, target: dbObj[sliceKey] } : { found: false, target: undefined };
+  }
+  const sep = key.indexOf(':');
+  if (sep <= 0) return { found: false, target: undefined };
+  const sliceKey = key.slice(0, sep);
+  const recId = key.slice(sep + 1);
+  if (sliceKey === 'attachments') {
+    const target = (candidate.attachments ?? {})[recId];
+    return { found: Boolean(target), target };
+  }
+  const arr = dbObj[sliceKey];
+  if (!Array.isArray(arr)) return { found: false, target: undefined };
+  const target = arr.find((r: any) => String(r?.id || '') === recId);
+  return { found: Boolean(target), target };
+}
+function persistLocalDb(
+  db: LocalErpDatabase,
+  allowOverwriteCorrupt = false,
+  fromRemotePatch = false,
+  localIntent = false,
+): boolean {
+  lastClearedStrippedMarkers = new Set();
   if (localDbLoadError && !allowOverwriteCorrupt) {
-    // Raw DB lama tidak terbaca: mempertahankan raw untuk pemulihan lebih
-    // penting daripada menulis seed/snapshot lokal di atasnya. Edit tetap
-    // di memori + antrean sync (baseHash guard menjaga cloud).
     try {
       if (window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY)) {
         console.error('DB lokal tidak terbaca; penulisan lokal ditahan agar data lama tidak tertimpa.');
@@ -265,17 +342,12 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
     } catch { /* lanjut */ }
     localDbLoadError = false;
   }
-  // Backup TIDAK dihapus: simpan raw sebelumnya sebagai backup bila muat,
-  // agar DB korup bisa dipulihkan (bukan kembali kosong/seed).
   try {
     const prevRaw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
     if (prevRaw && prevRaw.length < 2_000_000) {
       try { JSON.parse(prevRaw); window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, prevRaw); } catch { quarantineRawDb(prevRaw); }
     }
   } catch { /* abaikan */ }
-  // Foto/TTD tersimpan sebagai data: URL maupun base64 polos di dataBase64;
-  // keduanya harus bisa di-strip, kalau tidak semua attempt gagal kuota dan
-  // tidak ada yang ter-persist sama sekali (refresh kembali 0).
   const stripRichStrings = (value: any, maxLen: number, key = ''): any => {
     if (typeof value === 'string') {
       if (value.length > maxLen && (value.startsWith('data:') || key === 'dataBase64')) return '';
@@ -294,76 +366,53 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
     () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripRichStrings(slim, 30000); },
     () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripRichStrings(slim, 0); },
   ];
-  // Marker lama dipertahankan selama record-nya masih ada dan belum
-  // terbukti lengkap kembali (ada isi rich dan persist penuh berhasil).
-  // Versi slim yang muat disimpan TIDAK menghapus marker: setelah refresh
-  // versi slim itu adalah "full" di memori, dan edit berikutnya tidak
-  // boleh meng-upload-nya menimpa foto lengkap di cloud.
   const richMeta = loadStrippedRichMeta();
+  const previousMarkers = loadStrippedRecordKeys();
   const markerStillNeeded = (key: string, candidate: LocalErpDatabase, fullPersist: boolean): boolean => {
     if (key.startsWith('kv:')) return true;
-    const dbObj = candidate as unknown as Record<string, unknown>;
-    let target: unknown;
-    if (key.startsWith('slice:')) {
-      const sliceKey = key.slice('slice:'.length);
-      if (!(sliceKey in dbObj)) return false;
-      target = dbObj[sliceKey];
-    } else {
-      const sep = key.indexOf(':');
-      if (sep <= 0) return false;
-      const sliceKey = key.slice(0, sep);
-      const recId = key.slice(sep + 1);
-      if (sliceKey === 'attachments') {
-        target = (candidate.attachments ?? {})[recId];
-        if (!target) return false;
-      } else {
-        const arr = dbObj[sliceKey];
-        if (!Array.isArray(arr)) return false;
-        target = arr.find((r: any) => String(r?.id || '') === recId);
-        if (!target) return false; // record terhapus: marker tidak bocor
-      }
-    }
+    const { found, target } = targetForMarkerKey(key, candidate);
+    if (!found) return false; // record terhapus: marker tidak bocor
     if (!fullPersist) return true;
     const expected = richMeta[key];
-    const currentHashes = new Set(collectRichStrings(target).map(richHash));
-    if (Array.isArray(expected) && expected.length > 0) {
-      // Pulih hanya bila semua foto/TTD yang dulu ter-strip benar-benar
-      // kembali (rehidrasi cloud), bukan sekadar ada foto lain.
-      return !expected.every((h) => currentHashes.has(h));
+    const currentHashes = collectRichStrings(target).map(richHash);
+    const currentHashSet = new Set(currentHashes);
+    const currentPaths = collectRichByPath(target);
+    if (expected && expected.hashes.length > 0) {
+      // Semua foto/TTD lama kembali (rehidrasi): bersih.
+      if (expected.hashes.every((h) => currentHashSet.has(h))) return false;
+      // Setiap slot foto terisi lagi (diganti baru): bersih.
+      const expectedPaths = Object.keys(expected.paths);
+      if (expectedPaths.length > 0 && expectedPaths.every((path) => Boolean(currentPaths[path]))) {
+        return false;
+      }
+      // Sesi ini pernah melihat versi lengkap lalu pengguna mengganti/
+      // menghapusnya dan persist penuh berhasil (storage bebas): bersih,
+      // versi baru di-upload ulang oleh pemanggil.
+      if (localIntent && richSeenThisSession.has(key)) return false;
+      return true;
     }
-    // Marker lama tanpa meta: hanya patch remote yang boleh membersihkan.
-    return !(fromRemotePatch && currentHashes.size > 0);
+    // Marker lama tanpa meta: patch remote berfoto atau penggantian
+    // lokal berfoto membersihkan; versi slim kosong tidak.
+    if (currentHashes.length > 0 && (fromRemotePatch || localIntent)) return false;
+    return true;
   };
   for (const makeDb of attempts) {
     const candidate = makeDb();
     const fullPersist = candidate === db;
     const stripped = fullPersist ? new Set<string>() : collectStrippedKeys(db, candidate);
     const markers = new Set<string>();
-    for (const k of loadStrippedRecordKeys()) {
+    for (const k of previousMarkers) {
       if (markerStillNeeded(k, candidate, fullPersist)) markers.add(k);
     }
     for (const k of stripped) {
       markers.add(k);
-      // Catat hash foto/TTD lengkapnya agar pemulihan bisa dibuktikan.
-      const dbObj = db as unknown as Record<string, unknown>;
-      let target: unknown;
-      if (k.startsWith('slice:')) target = dbObj[k.slice('slice:'.length)];
-      else {
-        const sep = k.indexOf(':');
-        const sliceKey = k.slice(0, sep);
-        const recId = k.slice(sep + 1);
-        target = sliceKey === 'attachments'
-          ? (db.attachments ?? {})[recId]
-          : (Array.isArray(dbObj[sliceKey]) ? (dbObj[sliceKey] as any[]).find((r: any) => String(r?.id || '') === recId) : undefined);
-      }
+      richSeenThisSession.add(k);
+      const { target } = targetForMarkerKey(k, db);
       const hashes = collectRichStrings(target).map(richHash);
-      if (hashes.length > 0) richMeta[k] = hashes;
+      if (hashes.length > 0) richMeta[k] = { hashes, paths: collectRichByPath(target) };
     }
     for (const k of Object.keys(richMeta)) if (!markers.has(k)) delete richMeta[k];
     try { window.localStorage.setItem(STRIPPED_RICH_META_KEY, JSON.stringify(richMeta)); } catch { /* marker tetap pengaman utama */ }
-    // Marker ditulis SEBELUM DB: DB slim yang memenuhi kuota tidak boleh
-    // membuat marker gagal tersimpan. Bila marker tidak muat, coba versi
-    // lebih ramping; versi slim tanpa marker tidak pernah ditulis.
     if (!saveStrippedRecordKeys(markers)) {
       try { window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY); } catch { /* abaikan */ }
       if (!saveStrippedRecordKeys(markers)) continue;
@@ -372,13 +421,15 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
       try {
         window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
         try { window.localStorage.removeItem('mhkn_ga_local_persist_error_v1'); } catch {}
+        try { window.dispatchEvent(new CustomEvent('mhkn-ga-local-persist-ok')); } catch {}
         if (allowOverwriteCorrupt) localDbLoadError = false;
+        lastClearedStrippedMarkers = new Set(
+          Array.from(previousMarkers).filter((k) => !markers.has(k)),
+        );
         return true;
       } catch { return false; }
     };
     if (writeCandidate()) return true;
-    // Backup tidak boleh membuat DB utama gagal ter-persist: korbankan
-    // backup lalu coba kandidat yang sama sekali lagi sebelum merampingkan.
     try {
       if (window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY)) {
         window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY);
@@ -423,6 +474,8 @@ export interface LocalErpDatabase {
   externalWorksheetUrl: string;
   externalWorksheetName: string;
   dashboardAccessRules: DashboardAccessRules;
+  /** Master pengguna pernah terisi (monotonik, tersinkron). */
+  everHadUsers: boolean;
   roles: ErpRole[];
   rolePermissions: Record<string, RolePermissionEntry[]>;
   users: ErpUser[];
@@ -1123,6 +1176,7 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
     externalWorksheetUrl: '',
     externalWorksheetName: 'MASTER_DASHBOARD_GA_MHKN',
     dashboardAccessRules: getDefaultDashboardAccessRules(),
+    everHadUsers: false,
     roles,
     rolePermissions,
     users,
@@ -1190,8 +1244,10 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
 
 export function loadLocalErpDb(): LocalErpDatabase {
   if (inMemoryDbCache) return inMemoryDbCache;
+  richSeenThisSession.clear();
   if (typeof window === 'undefined') {
     inMemoryDbCache = createSeedLocalErpDatabase();
+    captureDbBaseline(inMemoryDbCache);
     return inMemoryDbCache;
   }
   try {
@@ -1229,13 +1285,23 @@ export function loadLocalErpDb(): LocalErpDatabase {
         try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded)); } catch {}
       }
       inMemoryDbCache = seeded;
+      captureDbBaseline(seeded);
       return seeded;
     }
     const defaults = createSeedLocalErpDatabase();
     const merged: LocalErpDatabase = {
       ...defaults,
       ...parsed,
-      settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
+      // Settings yang sengaja dikosongkan setelah master terisi tidak
+      // dihidupkan lagi oleh default seed.
+      settings: parsed.settings && typeof parsed.settings === 'object'
+        && Object.keys(parsed.settings).length === 0
+        && (parsed.everHadUsers === true || hasEverHadUsersFlag())
+        ? ({} as LocalErpDatabase['settings'])
+        : { ...defaults.settings, ...(parsed.settings ?? {}) },
+      everHadUsers: parsed.everHadUsers === true
+        || hasEverHadUsersFlag()
+        || usersLookManaged(Array.isArray(parsed.users) ? parsed.users : undefined),
       dashboardAccessRules: parsed.dashboardAccessRules ?? defaults.dashboardAccessRules,
       roles: Array.isArray(parsed.roles) ? parsed.roles : defaults.roles,
       rolePermissions: parsed.rolePermissions && typeof parsed.rolePermissions==='object' ? parsed.rolePermissions : defaults.rolePermissions,
@@ -1542,7 +1608,21 @@ export function loadLocalErpDb(): LocalErpDatabase {
       };
     });
 
+    // Versi lengkap yang terbukti ada saat load boleh dihapus/diganti
+    // di sesi ini; versi slim hasil kuota tidak.
+    try {
+      const meta = loadStrippedRichMeta();
+      for (const markerKey of loadStrippedRecordKeys()) {
+        const expected = meta[markerKey];
+        if (!expected || expected.hashes.length === 0) continue;
+        const { found, target } = targetForMarkerKey(markerKey, merged);
+        if (!found) continue;
+        const current = new Set(collectRichStrings(target).map(richHash));
+        if (expected.hashes.every((h) => current.has(h))) richSeenThisSession.add(markerKey);
+      }
+    } catch { /* abaikan */ }
     inMemoryDbCache = merged;
+    captureDbBaseline(merged);
     return merged;
   } catch (error) {
     console.error('Gagal memuat DB lokal, mencoba backup:', error);
@@ -1553,15 +1633,17 @@ export function loadLocalErpDb(): LocalErpDatabase {
       const backup = backupRaw ? (JSON.parse(backupRaw) as Partial<LocalErpDatabase>) : null;
       if (backup && typeof backup === 'object' && !Array.isArray(backup)) {
         const defaults = createSeedLocalErpDatabase();
-        const restored = { ...defaults, ...backup } as LocalErpDatabase;
+        const restored = { ...defaults, ...backup, everHadUsers: backup.everHadUsers === true || hasEverHadUsersFlag() || usersLookManaged(backup.users) } as LocalErpDatabase;
         sanitizeDbRecords(restored);
         inMemoryDbCache = restored;
+        captureDbBaseline(restored);
         return restored;
       }
       if (rawMain) localDbLoadError = true;
     } catch { localDbLoadError = true; }
     const seeded = createSeedLocalErpDatabase();
     inMemoryDbCache = seeded;
+    captureDbBaseline(seeded);
     return seeded;
   }
 }
@@ -1605,8 +1687,204 @@ function stampChangedBenefitAndSignatureRecords(db: LocalErpDatabase): void {
   }
 }
 
+
+// --- Baseline tiga-arah untuk save tab basi ---------------------------------
+// Hash isi DB saat load/save terakhir menjadi basis: perubahan yang hanya
+// ada di storage (tab/device lain) menang atas salinan basi, perubahan
+// yang hanya ada di save ini adalah niat pengguna, dan perubahan dua sisi
+// pada config/user/settings/permissions dimenangkan versi tersimpan
+// (yang dulu masuk) dengan kegagalan terlihat, bukan revert diam-diam.
+const CONFIG_VALUE_KEYS = new Set([
+  'settings', 'externalWorksheetUrl', 'externalWorksheetName',
+  'dashboardAccessRules', 'everHadUsers', 'roles', 'rolePermissions',
+  'users', 'departments', 'locations', 'assetCategories', 'masterItems',
+  'meetingRooms', 'vehicles',
+]);
+function canonicalForBaseline(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalForBaseline).join(',')}]`;
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalForBaseline(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+function baselineHash(value: unknown): string {
+  const text = canonicalForBaseline(value);
+  let h = 2166136261;
+  let h2 = 5381;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h ^= c; h = Math.imul(h, 16777619);
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+  }
+  return `${text.length}:${(h >>> 0).toString(36)}:${h2.toString(36)}`;
+}
+const dbBaselines = new WeakMap<LocalErpDatabase, Map<string, string>>();
+function captureDbBaseline(db: LocalErpDatabase): void {
+  const map = new Map<string, string>();
+  map.set('__updatedAtMs', String(Date.parse(String(db.updatedAt || '')) || 0));
+  for (const [key, value] of Object.entries(db as unknown as Record<string, unknown>)) {
+    if (key === 'updatedAt') continue;
+    map.set(key, baselineHash(value ?? null));
+    if (Array.isArray(value)) {
+      for (const rec of value as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (id) map.set(`${key}:${id}`, baselineHash(rec));
+      }
+    } else if (key === 'attachments' && value && typeof value === 'object') {
+      for (const [id, att] of Object.entries(value as Record<string, unknown>)) {
+        map.set(`attachments:${id}`, baselineHash(att));
+      }
+    }
+  }
+  dbBaselines.set(db, map);
+}
+function mergeStaleSaveWithBaseline(
+  db: LocalErpDatabase,
+  stored: Partial<LocalErpDatabase>,
+): boolean {
+  const baseline = dbBaselines.get(db);
+  if (!baseline) return false;
+  const dbObj = db as unknown as Record<string, unknown>;
+  const storedObj = stored as Record<string, unknown>;
+  const conflicts: string[] = [];
+  const keys = new Set([...Object.keys(dbObj), ...Object.keys(storedObj)]);
+  for (const key of keys) {
+    if (key === 'updatedAt' || key === 'version') continue;
+    const current = dbObj[key];
+    const storedValue = storedObj[key];
+    if (key === 'everHadUsers') {
+      dbObj[key] = current === true || storedValue === true || hasEverHadUsersFlag();
+      continue;
+    }
+    if (Array.isArray(current) && Array.isArray(storedValue)) {
+      const isConfig = CONFIG_VALUE_KEYS.has(key);
+      const currentById = new Map<string, Record<string, unknown>>();
+      const storedById = new Map<string, Record<string, unknown>>();
+      for (const rec of current as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (id) currentById.set(id, rec);
+      }
+      for (const rec of storedValue as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (id) storedById.set(id, rec);
+      }
+      const baselineIds = new Set<string>();
+      for (const baseKey of baseline.keys()) {
+        if (baseKey.startsWith(`${key}:`)) baselineIds.add(baseKey.slice(key.length + 1));
+      }
+      const result: Array<Record<string, unknown>> = [];
+      const seen = new Set<string>();
+      const decide = (id: string): Record<string, unknown> | null => {
+        const cur = currentById.get(id);
+        const sto = storedById.get(id);
+        const baseHash = baseline.get(`${key}:${id}`);
+        if (cur && sto) {
+          const curHash = baselineHash(cur);
+          const stoHash = baselineHash(sto);
+          if (curHash === stoHash) return cur;
+          if (baseHash && curHash === baseHash) return sto;
+          if (baseHash && stoHash === baseHash) return cur;
+          if (isConfig) { conflicts.push(key); return sto; }
+          const curMs = Math.min(recordOwnTimestampMs(cur), Date.now() + 5 * 60_000);
+          const stoMs = Math.min(recordOwnTimestampMs(sto), Date.now() + 5 * 60_000);
+          return stoMs >= curMs ? sto : cur;
+        }
+        if (cur && !sto) {
+          if (!baseHash) return cur;
+          if (baselineHash(cur) === baseHash) return null; // dihapus di storage
+          if (isConfig) { conflicts.push(key); return null; }
+          return cur;
+        }
+        if (sto && !cur) {
+          if (!baseHash) return isConfig ? null : sto;
+          // Dihapus di save ini: config/master tetap terhapus,
+          // operasional dipertahankan seperti union lama.
+          return isConfig ? null : sto;
+        }
+        return null;
+      };
+      for (const rec of current as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (!id) { result.push(rec); continue; }
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const chosen = decide(id);
+        if (chosen) result.push(chosen);
+      }
+      for (const rec of storedValue as Array<Record<string, unknown>>) {
+        const id = String(rec?.id || '');
+        if (!id) {
+          if (!result.some((r) => baselineHash(r) === baselineHash(rec))) result.push(rec);
+          continue;
+        }
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const chosen = decide(id);
+        if (chosen) result.push(chosen);
+      }
+      void baselineIds;
+      dbObj[key] = result;
+      continue;
+    }
+    if (key === 'attachments'
+      && current && typeof current === 'object' && !Array.isArray(current)
+      && storedValue && typeof storedValue === 'object' && !Array.isArray(storedValue)) {
+      const result: Record<string, unknown> = {};
+      const ids = new Set([
+        ...Object.keys(current as Record<string, unknown>),
+        ...Object.keys(storedValue as Record<string, unknown>),
+      ]);
+      for (const id of ids) {
+        const cur = (current as Record<string, unknown>)[id];
+        const sto = (storedValue as Record<string, unknown>)[id];
+        const baseHash = baseline.get(`attachments:${id}`);
+        if (cur !== undefined && sto !== undefined) {
+          if (baselineHash(cur) === baselineHash(sto)) result[id] = cur;
+          else if (baseHash && baselineHash(cur) === baseHash) result[id] = sto;
+          else result[id] = cur;
+        } else if (cur !== undefined) {
+          if (!baseHash || baselineHash(cur) !== baseHash) result[id] = cur;
+        } else if (sto !== undefined && !baseHash) {
+          result[id] = sto;
+        }
+      }
+      dbObj[key] = result;
+      continue;
+    }
+    const curHash = baselineHash(current ?? null);
+    const stoHash = baselineHash(storedValue ?? null);
+    if (curHash === stoHash) continue;
+    const baseHash = baseline.get(key);
+    if (baseHash && curHash === baseHash) {
+      dbObj[key] = storedValue;
+    } else if (baseHash && stoHash === baseHash) {
+      // Hanya save ini yang berubah: niat pengguna dipertahankan.
+    } else {
+      dbObj[key] = storedValue;
+      if (CONFIG_VALUE_KEYS.has(key)) conflicts.push(key);
+    }
+  }
+  if (conflicts.length > 0) {
+    recordSyncFailure(
+      `stale:${Array.from(new Set(conflicts)).join(',')}`,
+      'Sebagian perubahan dari tab lama tidak disimpan karena pengaturan/pengguna sudah diperbarui dari perangkat lain.',
+      'stale',
+    );
+  }
+  return true;
+}
+
 export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitEvent = true): void {
   sanitizeDbRecords(db);
+  if (typeof db.everHadUsers !== 'boolean') db.everHadUsers = hasEverHadUsers(db);
+  if (db.everHadUsers || hasEverHadUsersFlag() || usersLookManaged(db.users)) {
+    db.everHadUsers = true;
+    markEverHadUsers();
+  }
   // Save basi antar-tab: bila localStorage sudah lebih baru dari snapshot
   // yang disimpan, gabungkan record yang hanya ada di versi tersimpan
   // (union per id) agar save tab lama tidak menghapus data tab/device lain.
@@ -1617,7 +1895,18 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
       // Jam tab lain yang jauh di depan tidak boleh menang selamanya.
       const storedMs = Math.min(Date.parse(String(stored?.updatedAt || '')) || 0, Date.now() + 5 * 60_000);
       const dbMs = Date.parse(String(db.updatedAt || '')) || 0;
-      if (stored && storedMs > dbMs) {
+      // Transisi master terisi -> dikosongkan/dikurangi: flag monotonik.
+      if (stored && Array.isArray(stored.users) && stored.users.length > 0
+        && db.users.length < stored.users.length
+        && (usersLookManaged(stored.users) || db.users.length === 0 || hasEverHadUsersFlag())) {
+        db.everHadUsers = true;
+        markEverHadUsers();
+      }
+      if (stored?.everHadUsers === true) { db.everHadUsers = true; markEverHadUsers(); }
+      const baselineMs = Number(dbBaselines.get(db)?.get('__updatedAtMs') || 0);
+      if (stored && storedMs > dbMs && mergeStaleSaveWithBaseline(db, stored)) {
+        // Merge tiga-arah selesai (settings/permissions/user tidak revert).
+      } else if (stored && storedMs > dbMs) {
         // Penghapusan di versi tersimpan yang lebih baru berlaku: record/
         // lampiran lama yang absen di stored tidak dihidupkan save basi.
         // Record yang lahir setelah snapshot db (ownMs>dbMs) dipertahankan.
@@ -1698,8 +1987,16 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
     }
   }
   if (typeof window !== 'undefined') {
-    persistLocalDb(db);
+    persistLocalDb(db, false, false, true);
+    if (lastClearedStrippedMarkers.size > 0
+      && source !== 'firestore-remote' && source !== 'firestore-optimistic') {
+      // Marker kuota bersih (foto diganti/dihapus/terhidrasi/storage
+      // bebas): antre ulang versi sekarang, jangan menunggu edit lain.
+      try { notifyLocalDbSaved(db, 'stripped-retry'); } catch { /* abaikan */ }
+      persistLocalDb(db, false, false, true);
+    }
   }
+  captureDbBaseline(db);
   if (emitEvent) {
     notifyLocalDataMutated(source);
   }
@@ -1720,9 +2017,15 @@ export function applyRemoteDbPatch(
     // Patch remote = cloud authoritative: boleh menulis ulang DB korup
     // dan membersihkan marker stripped yang terbukti pulih.
     const persisted = persistLocalDb(current, true, true);
+    if (lastClearedStrippedMarkers.size > 0) {
+      try { notifyLocalDbSaved(current, 'stripped-retry'); } catch { /* abaikan */ }
+      persistLocalDb(current, true, true);
+    }
+    captureDbBaseline(current);
     notifyLocalDataMutated(source);
     return persisted;
   }
+  captureDbBaseline(current);
   notifyLocalDataMutated(source);
   return true;
 }
@@ -1755,6 +2058,7 @@ export function appendActivityLog(
 
 export function saveActiveSession(payload: ActiveSessionPayload): void {
   if (typeof window === 'undefined') return;
+  if (payload.user?.status === 'Nonaktif') { clearActiveSession(); return; }
   try {
     window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -1769,6 +2073,7 @@ export function loadActiveSession(): ActiveSessionPayload | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveSessionPayload;
     if (!parsed?.token || !parsed?.user?.id) return null;
+    if (parsed.user.status === 'Nonaktif') { clearActiveSession(); return null; }
     return parsed;
   } catch {
     return null;
@@ -1810,7 +2115,11 @@ export function normalizeFullNameKey(raw: string): string {
     .toLocaleLowerCase('id-ID');
 }
 
-export function resolvePinProfile(pin: string, officerName?: string): {
+export function resolvePinProfile(
+  pin: string,
+  officerName?: string,
+  options: { allowChangedSecret?: boolean } = {},
+): {
   token: string;
   user: ErpUser;
   permissions: RolePermissionEntry[];
@@ -1820,10 +2129,32 @@ export function resolvePinProfile(pin: string, officerName?: string): {
   const db = loadLocalErpDb();
   const nowIso = new Date().toISOString();
 
-  const pinUserId: Record<string,string>={'1111':'usr-security','2222':'usr-linen','3333':'usr-cleaning','0000':'usr-all-input'};
-  const pinRec = pinUserId[cleanPin] ? db.users.find((u)=>u.id===pinUserId[cleanPin]) : undefined;
-  if (pinRec?.status==='Nonaktif') return null;
-  if (cleanPin==='6666' && db.users.find((u)=>u.roleCode==='SUPER_ADMIN')?.status==='Nonaktif') return null;
+  const pinProfileByPin: Record<string, PinRoleProfileKey> = {
+    '1111': 'security', '2222': 'linen', '3333': 'cleaning',
+    '0000': 'all_input', '6666': 'admin_ga',
+  };
+  const profileKey = pinProfileByPin[cleanPin];
+  if (!profileKey) return null;
+  const pinUserId: Record<string,string>={'1111':'usr-security','2222':'usr-linen','3333':'usr-cleaning','0000':'usr-all-input','6666':'usr-admin-ga'};
+  const pinRec = db.users.find((u) => u.pinProfileKey === profileKey)
+    ?? db.users.find((u) => u.id === pinUserId[cleanPin])
+    ?? (cleanPin === '6666' ? db.users.find((u) => u.roleCode === 'SUPER_ADMIN') : undefined);
+  if (pinRec) {
+    if (pinRec.status === 'Nonaktif') return null;
+    const secret = String(
+      (pinRec as unknown as Record<string, unknown>).password
+      ?? (pinRec as unknown as Record<string, unknown>).pin ?? '',
+    ).trim();
+    // PIN bawaan yang sudah diganti tidak hidup lagi lewat fallback.
+    if (secret && secret !== cleanPin && !options.allowChangedSecret) return null;
+    markEverHadUsers();
+    if (!db.everHadUsers) db.everHadUsers = true;
+  } else if (db.users.length > 0 || hasEverHadUsers(db)) {
+    // Profil dihapus atau master pernah terisi lalu dikosongkan:
+    // PIN bawaan (termasuk 6666) tidak hidup lagi.
+    return null;
+  }
+  // Master kosong dan belum pernah terisi: bootstrap login awal saja.
   const savedCustomName = (profileKey: PinRoleProfileKey, fallback: string) => {
     if (officerName && officerName.trim()) return officerName.trim();
     if (typeof window !== 'undefined') {
@@ -3266,6 +3597,28 @@ if (typeof window !== 'undefined') {
     notifyLocalMutated: notifyLocalDataMutated,
     invalidateCache: invalidateLocalErpDbCache,
   });
+  // Storage bebas saat tab kembali terlihat/online: marker kuota yang
+  // versi lengkapnya ada di memori dibersihkan dan di-upload ulang,
+  // tidak menunggu edit berikutnya.
+  const retryStrippedMarkers = () => {
+    try {
+      if (loadStrippedRecordKeys().size === 0) return;
+      const db = loadLocalErpDb();
+      persistLocalDb(db, false, false, true);
+      if (lastClearedStrippedMarkers.size > 0) {
+        try { notifyLocalDbSaved(db, 'stripped-retry'); } catch { /* abaikan */ }
+        persistLocalDb(db, false, false, true);
+        captureDbBaseline(db);
+        notifyLocalDataMutated('stripped-retry');
+      }
+    } catch { /* abaikan */ }
+  };
+  window.addEventListener('online', retryStrippedMarkers);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') retryStrippedMarkers();
+    });
+  }
 }
 
 export function syncOverdueWashWeeklySlaToDb(_source = 'vehicle-wash-monitor'): void {

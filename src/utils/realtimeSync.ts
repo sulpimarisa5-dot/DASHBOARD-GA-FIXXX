@@ -34,6 +34,10 @@ import type { LocalErpDatabase } from './localErpStore';
 const DEVICE_ID_STORAGE_KEY = 'mhkn_ga_device_id_v1';
 const OFFLINE_QUEUE_STORAGE_KEY = 'mhkn_ga_offline_sync_queue_v1';
 const QUEUE_PERSIST_ERROR_KEY = 'mhkn_ga_queue_persist_error_v1';
+const SYNC_INTENTS_KEY = 'mhkn_ga_sync_intents_v1';
+const SYNC_FAILURES_KEY = 'mhkn_ga_sync_failures_v1';
+export const EVER_HAD_USERS_STORAGE_KEY = 'mhkn_ga_ever_had_users_v1';
+const DB_BACKUP_STORAGE_KEY = 'mhkn_ga_standalone_db_backup_v1';
 const BROADCAST_CHANNEL_NAME = 'mhkn_ga_realtime_sync_v1';
 export const KV_UPDATED_EVENT = 'mhkn-ga-kv-updated';
 export const REMOTE_SYNC_EVENT = 'mhkn-ga-remote-sync';
@@ -132,6 +136,10 @@ export const VALUE_SLICE_KEYS = [
   'assetCategories',
   'masterItems',
   'meetingRooms',
+  // Flag monotonik: master pengguna pernah terisi. Sekali true tidak
+  // pernah kembali false, agar PIN bawaan tidak hidup lagi setelah
+  // master dikosongkan/dihapus.
+  'everHadUsers',
 ] as const;
 
 /**
@@ -215,6 +223,10 @@ export interface SyncStatusSnapshot {
   dataCompleteness: 'loading' | 'complete' | 'partial' | 'error' | 'local-only';
   /** Sumber yang terpotong batas query atau gagal, mis. records:20000. */
   incompleteSources: string[];
+  /** Record ditahan marker kuota (foto/TTD belum ter-upload). */
+  heldCount: number;
+  /** Kegagalan yang belum bersih/diakui (mis. kalah konflik). */
+  unresolvedFailureCount: number;
 }
 
 interface BroadcastMessage {
@@ -240,6 +252,270 @@ interface QueuedSyncOp {
   lastError?: string;
   permanent?: boolean;
   nextRetryAtMs?: number;
+}
+
+
+/**
+ * Jurnal intent ringkas untuk op yang tidak muat dipersist utuh ke
+ * antrean (kuota). Edit direkonstruksi dari salinan lokal DB/KV saat
+ * refresh, penghapusan direkonstruksi sebagai tombstone. Intent hanya
+ * dibersihkan setelah op ter-ack cloud, kalah konflik (kegagalan
+ * tercatat), atau antrean utuhnya terbukti tersimpan durabel.
+ */
+export interface SyncIntent {
+  opKey: string;
+  kind: QueuedOpKind;
+  docId: string;
+  updatedAtMs: number;
+  deleted: boolean;
+  baseHash: string;
+  basisUnknown: boolean;
+  sliceKey: string;
+  recordId: string;
+  kvKey: string;
+  contentHash: string;
+  source: string;
+}
+
+export interface SyncFailure {
+  opKey: string;
+  message: string;
+  atMs: number;
+  kind: 'conflict' | 'held' | 'permanent' | 'stale';
+}
+
+// --- Penyimpanan fallback durabel -------------------------------------------
+// localStorage penuh tidak boleh menghilangkan marker/intent/kegagalan:
+// korbankan cache yang bisa dibangun ulang, lalu sessionStorage (selamat
+// refresh tab yang sama), lalu IndexedDB (selamat tutup tab) sebagai
+// cermin async hanya saat jalur sinkron gagal.
+function sessionStore(): Storage | null {
+  try { return typeof window !== 'undefined' ? window.sessionStorage : null; } catch { return null; }
+}
+function sacrificeRebuildableCaches(): void {
+  if (typeof window === 'undefined') return;
+  for (const key of [UPLOADED_BLOBS_KEY, KV_BASELINES_KEY, DB_BACKUP_STORAGE_KEY]) {
+    try { window.localStorage.removeItem(key); } catch { /* abaikan */ }
+  }
+  uploadedBlobIds.clear();
+}
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+function openFallbackIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (!idbPromise) {
+    idbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('mhkn_ga_sync_fallback_v1', 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  }
+  return idbPromise;
+}
+function idbMirrorSet(key: string, value: string | null): void {
+  void openFallbackIdb().then((idb) => {
+    if (!idb) return;
+    try {
+      const store = idb.transaction('kv', 'readwrite').objectStore('kv');
+      if (value === null) store.delete(key); else store.put(value, key);
+    } catch { /* abaikan */ }
+  });
+}
+async function idbMirrorGet(key: string): Promise<string | null> {
+  const idb = await openFallbackIdb();
+  if (!idb) return null;
+  return new Promise((resolve) => {
+    try {
+      const req = idb.transaction('kv', 'readonly').objectStore('kv').get(key);
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+/** Tulis sinkron durabel: localStorage -> korbankan cache -> session -> IDB. */
+export function durableStorageSet(key: string, value: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try { window.localStorage.setItem(key, value); idbMirrorSet(key, null); return true; } catch { /* lanjut */ }
+  sacrificeRebuildableCaches();
+  try { window.localStorage.setItem(key, value); idbMirrorSet(key, null); return true; } catch { /* lanjut */ }
+  try {
+    const ss = sessionStore();
+    if (ss) { ss.setItem(key, value); idbMirrorSet(key, value); return true; }
+  } catch { /* lanjut */ }
+  idbMirrorSet(key, value);
+  return false;
+}
+export function durableStorageGet(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const local = window.localStorage.getItem(key);
+    if (local !== null) return local;
+  } catch { /* lanjut */ }
+  try { return sessionStore()?.getItem(key) ?? null; } catch { return null; }
+}
+export function durableStorageRemove(key: string): void {
+  if (typeof window === 'undefined') return;
+  try { window.localStorage.removeItem(key); } catch { /* abaikan */ }
+  try { sessionStore()?.removeItem(key); } catch { /* abaikan */ }
+  idbMirrorSet(key, null);
+}
+
+// --- Flag ever-had-users (monotonik, tersinkron sebagai slice) --------------
+export function hasEverHadUsersFlag(): boolean {
+  return durableStorageGet(EVER_HAD_USERS_STORAGE_KEY) === '1';
+}
+export function markEverHadUsers(): void {
+  if (!hasEverHadUsersFlag()) durableStorageSet(EVER_HAD_USERS_STORAGE_KEY, '1');
+}
+
+// --- Kegagalan belum bersih --------------------------------------------------
+const syncFailures = new Map<string, SyncFailure>();
+let syncFailuresLoaded = false;
+function loadSyncFailures(): void {
+  if (syncFailuresLoaded || typeof window === 'undefined') return;
+  syncFailuresLoaded = true;
+  try {
+    const parsed = JSON.parse(durableStorageGet(SYNC_FAILURES_KEY) || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      for (const f of parsed as SyncFailure[]) {
+        if (f && typeof f.opKey === 'string' && typeof f.message === 'string') {
+          syncFailures.set(f.opKey, f);
+        }
+      }
+    }
+  } catch { /* korup: status antrean/marker tetap tampil */ }
+}
+function persistSyncFailures(): void {
+  if (typeof window === 'undefined') return;
+  const value = JSON.stringify(Array.from(syncFailures.values()).slice(-200));
+  if (syncFailures.size === 0) durableStorageRemove(SYNC_FAILURES_KEY);
+  else durableStorageSet(SYNC_FAILURES_KEY, value);
+}
+export function recordSyncFailure(opKey: string, message: string, kind: SyncFailure['kind'] = 'conflict'): void {
+  loadSyncFailures();
+  syncFailures.set(opKey, { opKey, message, atMs: Date.now(), kind });
+  lastSyncError = message;
+  persistSyncFailures();
+  emitSyncStatus();
+}
+export function clearSyncFailure(opKey: string): void {
+  loadSyncFailures();
+  if (syncFailures.delete(opKey)) {
+    persistSyncFailures();
+    if (syncFailures.size === 0) lastSyncError = null;
+    emitSyncStatus();
+  }
+}
+/** Pengguna mengakui kegagalan konflik/stale; yang ditahan (held) tetap tampil. */
+export function acknowledgeSyncFailures(): void {
+  loadSyncFailures();
+  let changed = false;
+  for (const [opKey, failure] of Array.from(syncFailures.entries())) {
+    if (failure.kind === 'conflict' || failure.kind === 'stale') {
+      syncFailures.delete(opKey);
+      changed = true;
+    }
+  }
+  if (changed) {
+    persistSyncFailures();
+    if (syncFailures.size === 0) lastSyncError = null;
+    emitSyncStatus();
+  }
+}
+export function getSyncFailures(): SyncFailure[] {
+  loadSyncFailures();
+  return Array.from(syncFailures.values()).sort((a, b) => b.atMs - a.atMs);
+}
+
+// --- Jurnal intent ------------------------------------------------------------
+const syncIntents = new Map<string, SyncIntent>();
+let syncIntentsLoaded = false;
+function loadSyncIntents(): void {
+  if (syncIntentsLoaded || typeof window === 'undefined') return;
+  syncIntentsLoaded = true;
+  try {
+    const parsed = JSON.parse(durableStorageGet(SYNC_INTENTS_KEY) || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      for (const intent of parsed as SyncIntent[]) {
+        if (intent && typeof intent.opKey === 'string' && intent.docId) {
+          const existing = syncIntents.get(intent.opKey);
+          if (!existing || intent.updatedAtMs >= existing.updatedAtMs) {
+            syncIntents.set(intent.opKey, intent);
+          }
+        }
+      }
+    }
+  } catch { /* korup: marker antrean tetap memicu reconcile */ }
+}
+function persistSyncIntents(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (syncIntents.size === 0) {
+    durableStorageRemove(SYNC_INTENTS_KEY);
+    return true;
+  }
+  return durableStorageSet(SYNC_INTENTS_KEY, JSON.stringify(Array.from(syncIntents.values())));
+}
+export function getSyncIntents(): SyncIntent[] {
+  loadSyncIntents();
+  return Array.from(syncIntents.values());
+}
+export function recordSyncIntent(intent: SyncIntent): void {
+  loadSyncIntents();
+  const existing = syncIntents.get(intent.opKey);
+  if (!existing || intent.updatedAtMs >= existing.updatedAtMs) {
+    syncIntents.set(intent.opKey, intent);
+    persistSyncIntents();
+  }
+}
+export function clearSyncIntent(opKey: string, ackedAtMs = Number.MAX_SAFE_INTEGER): void {
+  loadSyncIntents();
+  const existing = syncIntents.get(opKey);
+  if (existing && existing.updatedAtMs <= ackedAtMs) {
+    syncIntents.delete(opKey);
+    persistSyncIntents();
+  }
+}
+export function buildSyncIntent(op: QueuedSyncOp): SyncIntent {
+  return {
+    opKey: op.opKey,
+    kind: op.kind,
+    docId: op.docId,
+    updatedAtMs: op.updatedAtMs,
+    deleted: op.payload.deleted === true,
+    baseHash: typeof op.payload.baseHash === 'string' ? op.payload.baseHash : '',
+    basisUnknown: op.payload.basisUnknown === true,
+    sliceKey: String(op.payload.sliceKey ?? ''),
+    recordId: String(op.payload.recordId ?? ''),
+    kvKey: String(op.payload.key ?? ''),
+    contentHash: pendingOpContentHash(op),
+    source: String(op.payload.source ?? 'sync-intent'),
+  };
+}
+
+/**
+ * Basis edit belum diketahui (snapshot awal belum lengkap dan dokumen
+ * belum pernah terlihat dari cloud): edit ini tidak boleh menimpa versi
+ * yang lebih dulu masuk cloud hanya karena stempel kliennya lebih baru.
+ */
+export function shouldMarkBasisUnknown(input: {
+  snapshotComplete: boolean;
+  cloudKnown: boolean;
+}): boolean {
+  return !input.snapshotComplete && !input.cloudKnown;
+}
+/** Yang dulu masuk cloud menang atas edit berbasis kosong/tidak dikenal. */
+export function isFirstInCloudConflict(input: {
+  basisUnknown: boolean;
+  baseHash: string;
+  remoteExists: boolean;
+  remoteHash: string;
+  payloadHash: string;
+}): boolean {
+  if (!input.remoteExists || input.remoteHash === input.payloadHash) return false;
+  if (input.baseHash) return input.remoteHash !== input.baseHash;
+  return input.basisUnknown;
 }
 
 interface LocalDbAdapter {
@@ -313,6 +589,7 @@ let flushAgainRequested = false;
 // Setelah snapshot inti lengkap, record lokal yang dokumennya tidak ada
 // di cloud diantre ulang sekali (reconcileStrandedLocalData).
 let needsQueueReconcile = false;
+let queueReconcileLegacy = false;
 let queueReconcileDone = false;
 const cloudKnownDocKeys = new Set<string>();
 // Listener yang sedang mati karena error dan menunggu resubscribe.
@@ -522,28 +799,117 @@ function persistUploadedBlobIds(): void {
 /** Record yang foto/TTD-nya dikosongkan lokal karena kuota: jangan upload versi kosong ke cloud. */
 export function loadStrippedRecordKeys(): Set<string> {
   if (typeof window === 'undefined') return new Set();
+  const out = new Set<string>();
+  // Union local + fallback session: marker yang hanya muat di fallback
+  // tetap terbaca setelah refresh, tidak hilang diam-diam.
+  for (const raw of [durableStorageGet(STRIPPED_RECORDS_KEY)]) {
+    try {
+      const parsed = JSON.parse(raw || '[]') as unknown;
+      if (Array.isArray(parsed)) {
+        for (const x of parsed) if (typeof x === 'string') out.add(x);
+      }
+    } catch { /* abaikan salinan korup */ }
+  }
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(STRIPPED_RECORDS_KEY) || '[]') as unknown;
-    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
-  } catch { return new Set(); }
+    const parsed = JSON.parse(sessionStore()?.getItem(STRIPPED_RECORDS_KEY) || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      for (const x of parsed) if (typeof x === 'string') out.add(x);
+    }
+  } catch { /* abaikan */ }
+  return out;
 }
 export function saveStrippedRecordKeys(keys: Set<string>): boolean {
   if (typeof window === 'undefined') return true;
-  const write = (): boolean => {
-    try {
-      if (keys.size === 0) window.localStorage.removeItem(STRIPPED_RECORDS_KEY);
-      else window.localStorage.setItem(STRIPPED_RECORDS_KEY, JSON.stringify(Array.from(keys)));
-      return true;
-    } catch { return false; }
-  };
-  if (write()) return true;
-  // Marker kuota adalah pengaman anti-timpa cloud: korbankan cache yang
-  // bisa dibangun ulang (dedupe blob / baseline KV) demi marker ini.
-  try { window.localStorage.removeItem(UPLOADED_BLOBS_KEY); } catch { /* abaikan */ }
-  uploadedBlobIds.clear();
-  if (write()) return true;
-  try { window.localStorage.removeItem(KV_BASELINES_KEY); } catch { /* abaikan */ }
-  return write();
+  const prevSize = loadStrippedRecordKeys().size;
+  let ok = true;
+  if (keys.size === 0) {
+    durableStorageRemove(STRIPPED_RECORDS_KEY);
+  } else {
+    // Marker kuota adalah pengaman anti-timpa cloud: durableStorageSet
+    // mengorbankan cache rebuildable lalu memakai fallback session/IDB.
+    ok = durableStorageSet(STRIPPED_RECORDS_KEY, JSON.stringify(Array.from(keys)));
+  }
+  emitSyncStatus();
+  if (keys.size < prevSize) {
+    // Storage bebas/marker bersih: intent held dicoba lagi.
+    setTimeout(() => { try { reconstructSyncIntents(); } catch { /* abaikan */ } }, 0);
+  }
+  return ok;
+}
+// Hash foto/TTD lengkap per marker (format sama dengan localErpStore):
+// membedakan foto yang diganti/dihapus dari versi slim hasil kuota.
+const STRIPPED_RICH_META_KEY = 'mhkn_ga_stripped_rich_meta_v1';
+export function collectRichHashes(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') {
+    if (value.startsWith('data:') && value.length > 100) out.push(hashString(value));
+    return out;
+  }
+  if (Array.isArray(value)) { value.forEach((v) => collectRichHashes(v, out)); return out; }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'dataBase64' && typeof v === 'string' && v.length > 100) out.push(hashString(v));
+      else collectRichHashes(v, out);
+    }
+  }
+  return out;
+}
+export function collectRichByPath(value: unknown, path = '', out: Record<string, string> = {}): Record<string, string> {
+  if (typeof value === 'string') {
+    if (value.startsWith('data:') && value.length > 100) out[path] = hashString(value);
+    return out;
+  }
+  if (Array.isArray(value)) { value.forEach((v, i) => collectRichByPath(v, `${path}[${i}]`, out)); return out; }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const childPath = path ? `${path}.${k}` : k;
+      if (k === 'dataBase64' && typeof v === 'string' && v.length > 100) out[childPath] = hashString(v);
+      else collectRichByPath(v, childPath, out);
+    }
+  }
+  return out;
+}
+export function loadStrippedRichMeta(key: string): { hashes: string[]; paths: Record<string, string> } {
+  try {
+    const parsed = JSON.parse(durableStorageGet(STRIPPED_RICH_META_KEY) || '{}') as Record<string, unknown>;
+    const entry = parsed?.[key];
+    if (Array.isArray(entry)) {
+      return { hashes: entry.filter((x): x is string => typeof x === 'string'), paths: {} };
+    }
+    if (entry && typeof entry === 'object') {
+      const e = entry as { hashes?: unknown; paths?: unknown };
+      return {
+        hashes: Array.isArray(e.hashes) ? e.hashes.filter((x): x is string => typeof x === 'string') : [],
+        paths: e.paths && typeof e.paths === 'object' ? (e.paths as Record<string, string>) : {},
+      };
+    }
+  } catch { /* abaikan */ }
+  return { hashes: [], paths: {} };
+}
+export function saveStrippedRichMeta(key: string, value: unknown): void {
+  try {
+    const parsed = JSON.parse(durableStorageGet(STRIPPED_RICH_META_KEY) || '{}') as Record<string, unknown>;
+    const paths = collectRichByPath(value);
+    const hashes = Object.values(paths);
+    if (hashes.length > 0) parsed[key] = { hashes, paths }; else delete parsed[key];
+    durableStorageSet(STRIPPED_RICH_META_KEY, JSON.stringify(parsed));
+  } catch { /* marker utama tetap pengaman */ }
+}
+/**
+ * Marker kuota boleh dibersihkan bila semua foto/TTD lama kembali, atau
+ * setiap slot foto terisi lagi (diganti foto baru). Versi slim kosong
+ * tidak pernah membersihkan marker hanya karena storage bebas.
+ */
+export function strippedMarkerResolved(
+  expected: { hashes: string[]; paths: Record<string, string> },
+  currentValue: unknown,
+): boolean {
+  const currentPaths = collectRichByPath(currentValue);
+  const expectedPaths = Object.keys(expected.paths);
+  if (expectedPaths.length > 0) {
+    return expectedPaths.every((path) => Boolean(currentPaths[path]));
+  }
+  if (expected.hashes.length === 0) return Object.keys(currentPaths).length > 0;
+  return Object.keys(currentPaths).length >= expected.hashes.length;
 }
 export function clampFutureMs(ms: number, nowMs: number = Date.now()): number {
   // Jam perangkat yang jauh di depan tidak boleh menang selamanya.
@@ -858,18 +1224,35 @@ export async function hydrateLargeBlobs(value: unknown): Promise<unknown> {
 
 function readStoredQueue(): QueuedSyncOp[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY) || '[]') as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return (parsed as QueuedSyncOp[]).map((item)=> item && (item.nextRetryAtMs??0)>=Number.MAX_SAFE_INTEGER ? {...item,nextRetryAtMs:Date.now()+60_000} : item).filter(
-      (item) => item && typeof item.opKey === 'string' && item.docId && item.payload,
-    );
-  } catch {
-    return []; // antrean korup: salinan memori tetap dipakai, tidak ditimpa kosong
+  const out = new Map<string, QueuedSyncOp>();
+  // Union local + fallback session: antrean yang hanya muat di fallback
+  // tetap terbaca setelah refresh.
+  const raws: Array<string | null> = [];
+  try { raws.push(window.localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY)); } catch { /* abaikan */ }
+  try { raws.push(sessionStore()?.getItem(OFFLINE_QUEUE_STORAGE_KEY) ?? null); } catch { /* abaikan */ }
+  for (const raw of raws) {
+    try {
+      const parsed = JSON.parse(raw || '[]') as unknown;
+      if (!Array.isArray(parsed)) continue;
+      for (const item of parsed as QueuedSyncOp[]) {
+        if (!item || typeof item.opKey !== 'string' || !item.docId || !item.payload) continue;
+        const normalized = (item.nextRetryAtMs ?? 0) >= Number.MAX_SAFE_INTEGER
+          ? { ...item, nextRetryAtMs: Date.now() + 60_000 } : item;
+        const existing = out.get(item.opKey);
+        if (!existing || normalized.updatedAtMs >= existing.updatedAtMs) out.set(item.opKey, normalized);
+      }
+    } catch { /* salinan korup diabaikan, salinan lain/memori tetap dipakai */ }
   }
+  return Array.from(out.values());
 }
 
 function loadOfflineQueue(): void {
+  loadSyncIntents();
+  loadSyncFailures();
+  if (syncIntents.size > 0) {
+    needsQueueReconcile = true;
+    queuePersistErrorFlag = true;
+  }
   // Gabung (bukan ganti) agar op dari tab lain / sesi ini tidak hilang.
   for (const item of readStoredQueue()) {
     const flushedAt = flushedOpTimestamps.get(item.opKey) ?? 0;
@@ -883,9 +1266,9 @@ function loadOfflineQueue(): void {
 
 function persistOfflineQueue(): void {
   if (typeof window === 'undefined') return;
+  loadSyncIntents();
   // Merge-on-write antar-tab: baca antrean tersimpan, union per opKey
   // (versi terbaru menang), buang yang sudah ter-flush dari tab ini.
-  // Tab lain tidak lagi menimpa antrean tab ini secara membabi buta.
   const merged = new Map<string, QueuedSyncOp>();
   for (const item of readStoredQueue()) {
     const flushedAt = flushedOpTimestamps.get(item.opKey) ?? 0;
@@ -897,16 +1280,9 @@ function persistOfflineQueue(): void {
     if (!existing || op.updatedAtMs >= existing.updatedAtMs) merged.set(op.opKey, op);
   }
   const items = Array.from(merged.values()).sort((a, b) => a.updatedAtMs - b.updatedAtMs);
-  queuePersistErrorFlag = items.length > MAX_QUEUE_ITEMS;
-  // Pemotongan tidak boleh memisahkan blob dari record yang mereferensikannya:
-  // record yang blob-nya terpotong ikut tidak disimpan (tetap di memori),
-  // bukan tersimpan sebagai referensi menggantung setelah refresh.
   let toStore = items;
-  if (queuePersistErrorFlag) {
+  if (items.length > MAX_QUEUE_ITEMS) {
     toStore = items.slice(-MAX_QUEUE_ITEMS);
-    // Blob yang chunk-nya hanya sebagian ikut tersimpan = parsial: record
-    // yang mereferensikannya ikut tidak disimpan (tetap di memori bersama
-    // chunk lengkapnya), bukan menjadi ref menggantung setelah refresh.
     const keptChunks = new Map<string, Set<number>>();
     for (const op of toStore) {
       if (op.kind !== 'blob') continue;
@@ -923,43 +1299,98 @@ function persistOfflineQueue(): void {
       });
     });
   }
-  if (queuePersistErrorFlag) {
-    lastSyncError = `Antrean offline sangat besar (${items.length} perubahan). Sebagian hanya tersimpan di memori sampai koneksi pulih.`;
-  }
-  try {
-    window.localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(toStore));
-    setQueuePersistErrorMarker(queuePersistErrorFlag);
-  } catch {
-    // Kuota penuh (chunk foto besar): coba simpan op non-blob dulu agar
-    // perubahan record tetap selamat; blob tetap di memori untuk retry.
-    queuePersistErrorFlag = true;
-    lastSyncError = 'Penyimpanan lokal penuh: sebagian antrean offline (foto) hanya di memori sampai koneksi pulih.';
+  let storedKeys = new Set<string>();
+  let storedDurably = false;
+  const tryStore = (ops: QueuedSyncOp[]): boolean => {
+    const value = JSON.stringify(ops);
     try {
-      // Hanya op tanpa referensi blob yang disimpan; record berfoto tetap
-      // di memori bersama blob-nya, tidak menjadi ref menggantung.
-      const safe = [...toStore].sort((a,b)=>(a.kind==='slice'?0:a.kind==='kv'?1:2)-(b.kind==='slice'?0:b.kind==='kv'?1:2)).filter((op) => {
+      window.localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, value);
+      try { sessionStore()?.removeItem(OFFLINE_QUEUE_STORAGE_KEY); } catch { /* abaikan */ }
+      idbMirrorSet(OFFLINE_QUEUE_STORAGE_KEY, null);
+      storedKeys = new Set(ops.map((op) => op.opKey));
+      return true;
+    } catch { /* lanjut fallback */ }
+    // Korbankan cache rebuildable + backup DB sebelum menyerah pada kuota.
+    sacrificeRebuildableCaches();
+    try {
+      window.localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, value);
+      storedKeys = new Set(ops.map((op) => op.opKey));
+      return true;
+    } catch { /* lanjut fallback */ }
+    try {
+      const ss = sessionStore();
+      if (ss) {
+        ss.setItem(OFFLINE_QUEUE_STORAGE_KEY, value);
+        idbMirrorSet(OFFLINE_QUEUE_STORAGE_KEY, value);
+        storedKeys = new Set(ops.map((op) => op.opKey));
+        return true;
+      }
+    } catch { /* lanjut */ }
+    idbMirrorSet(OFFLINE_QUEUE_STORAGE_KEY, value);
+    return false;
+  };
+  storedDurably = tryStore(toStore);
+  if (!storedDurably) {
+    // Kuota penuh: simpan subset aman (tanpa blob menggantung), sisanya
+    // menjadi intent ringkas di bawah, bukan hilang saat refresh.
+    const safe = [...toStore]
+      .sort((a, b) => (a.kind === 'slice' ? 0 : a.kind === 'kv' ? 1 : 2) - (b.kind === 'slice' ? 0 : b.kind === 'kv' ? 1 : 2))
+      .filter((op) => {
         if (op.kind === 'blob') return false;
-        const refs = Array.from(stableStringify(op.payload).matchAll(/__mhkn_blob__:([A-Za-z0-9_\-]+):\d+/g)).map((m) => m[1]);
-        return refs.every((id) => id === 'oversized' || hasUploadedBlob(id));
+        return referencedBlobs(op.payload).every(({ blobId }) => hasUploadedBlob(blobId));
       });
-      window.localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(safe));
-    } catch { /* tetap di memori */ }
-    setQueuePersistErrorMarker(true);
+    storedDurably = tryStore(safe);
+    if (storedDurably) toStore = safe;
   }
+  const omitted = items.filter((op) => !storedKeys.has(op.opKey));
+  // Op yang terpotong/dilewati menjadi intent: edit cloud yang sudah ada
+  // dan penghapusan (tombstone) tidak lagi hilang/terhidupkan refresh.
+  const omittedBlobIds = new Set(
+    omitted.filter((op) => op.kind === 'blob').map((op) => String(op.payload.blobId || '')),
+  );
+  let intentsChanged = false;
+  for (const op of items) {
+    const needsIntent = omitted.includes(op)
+      || (op.kind !== 'blob' && referencedBlobs(op.payload).some(({ blobId }) => omittedBlobIds.has(blobId)));
+    if (op.kind === 'blob') continue;
+    if (needsIntent) {
+      const intent = buildSyncIntent(op);
+      const existing = syncIntents.get(op.opKey);
+      if (!existing || intent.updatedAtMs >= existing.updatedAtMs) {
+        syncIntents.set(op.opKey, intent);
+        intentsChanged = true;
+      }
+    } else if (storedKeys.has(op.opKey) && syncIntents.delete(op.opKey)) {
+      // Antrean utuh terbukti tersimpan durabel: intent redundan.
+      intentsChanged = true;
+    }
+  }
+  // Intent op yang sudah ter-ack cloud dibersihkan; yang belum tetap.
+  for (const intent of Array.from(syncIntents.values())) {
+    const flushedAt = flushedOpTimestamps.get(intent.opKey) ?? 0;
+    if (flushedAt >= intent.updatedAtMs) {
+      syncIntents.delete(intent.opKey);
+      intentsChanged = true;
+    }
+  }
+  if (intentsChanged) persistSyncIntents();
+  const hasOmitted = omitted.length > 0 || syncIntents.size > 0;
+  queuePersistErrorFlag = hasOmitted || !storedDurably;
+  if (queuePersistErrorFlag) {
+    needsQueueReconcile = true;
+    lastSyncError = 'Penyimpanan lokal penuh: sebagian antrean offline ditahan sebagai intent dan akan dicoba lagi, tidak dibuang.';
+  }
+  // Intent sudah ter-ack semua dan antrean durabel: reconcile intent
+  // selesai. Marker legacy (tanpa intent) hanya dibersihkan reconcile
+  // stranded yang terbukti lengkap, bukan persist yang kebetulan muat.
+  if (!hasOmitted && storedDurably && !queueReconcileLegacy) needsQueueReconcile = false;
+  setQueuePersistErrorMarker(queuePersistErrorFlag || needsQueueReconcile);
 }
 
 function setQueuePersistErrorMarker(on: boolean): void {
-  try {
-    if (on) window.localStorage.setItem(QUEUE_PERSIST_ERROR_KEY, '1');
-    else window.localStorage.removeItem(QUEUE_PERSIST_ERROR_KEY);
-  } catch {
-    if (!on) return;
-    // Marker kecil ini pengaman reconcile sesi berikutnya: korbankan
-    // cache dedupe blob yang bisa dibangun ulang.
-    try { window.localStorage.removeItem(UPLOADED_BLOBS_KEY); } catch { /* abaikan */ }
-    uploadedBlobIds.clear();
-    try { window.localStorage.setItem(QUEUE_PERSIST_ERROR_KEY, '1'); } catch { /* abaikan */ }
-  }
+  if (typeof window === 'undefined') return;
+  if (on) durableStorageSet(QUEUE_PERSIST_ERROR_KEY, '1');
+  else durableStorageRemove(QUEUE_PERSIST_ERROR_KEY);
 }
 
 function emitSyncStatus(): void {
@@ -982,8 +1413,15 @@ export function getSyncStatus(): SyncStatusSnapshot {
   }
   let external: ExternalSyncStatus = { pendingCount: 0, failedCount: 0, lastError: null };
   try { external = externalSyncStatusProvider?.() ?? external; } catch { /* abaikan */ }
-  const pendingCount = pendingOfflineQueue.size + external.pendingCount;
-  const totalFailed = failedCount + external.failedCount;
+  loadSyncFailures();
+  loadSyncIntents();
+  // Foto/TTD ditahan marker kuota dan kegagalan konflik yang belum
+  // bersih adalah kegagalan nyata walau antrean kosong: badge tidak
+  // boleh menampilkan Live Sync Connected.
+  const heldCount = loadStrippedRecordKeys().size;
+  const unresolvedFailureCount = syncFailures.size;
+  const pendingCount = new Set([...pendingOfflineQueue.keys(), ...syncIntents.keys()]).size + external.pendingCount;
+  const totalFailed = failedCount + external.failedCount + heldCount + unresolvedFailureCount;
   const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
   const complete = initialSyncComplete();
   const incomplete = Array.from(new Set([...incompleteSourceList(), ...(external.incompleteSources ?? [])]));
@@ -993,7 +1431,7 @@ export function getSyncStatus(): SyncStatusSnapshot {
     : hasSnapshotError ? 'error'
     : !complete ? 'loading'
     : incomplete.length > 0 ? 'partial' : 'complete';
-  const queueErr = queuePersistErrorFlag || Boolean(external.queuePersistError);
+  const queueErr = queuePersistErrorFlag || syncIntents.size > 0 || Boolean(external.queuePersistError);
   const syncing = isFlushing || dataCompleteness === 'loading' ||
     (pendingCount > 0 && browserOnline && totalFailed === 0 && !quotaExceededFlag);
   return {
@@ -1006,11 +1444,13 @@ export function getSyncStatus(): SyncStatusSnapshot {
     lastSyncedAt: lastSyncedAtIso,
     quotaExceeded: quotaExceededFlag,
     failedCount: totalFailed,
-    lastError: lastSyncError ?? external.lastError,
+    lastError: lastSyncError ?? getSyncFailures()[0]?.message ?? external.lastError,
     queuePersistError: queueErr,
     initialSyncComplete: complete,
     dataCompleteness,
     incompleteSources: incomplete,
+    heldCount,
+    unresolvedFailureCount,
   };
 }
 
@@ -1040,7 +1480,7 @@ function alreadyAppliedDoc(opKey: string, incomingMs: number, incomingHash: stri
   return incomingMs === lastApplied && wrappedDocHashes.get(opKey) === incomingHash;
 }
 
-function enqueueOps(ops: QueuedSyncOp[]): void {
+export function enqueueOps(ops: QueuedSyncOp[]): void {
   if (ops.length === 0) return;
   for (const op of ops) {
     const existing = pendingOfflineQueue.get(op.opKey);
@@ -1050,6 +1490,9 @@ function enqueueOps(ops: QueuedSyncOp[]): void {
     // tetap basis paling awal, bukan isi op antara yang tidak pernah terkirim.
     if (existing && typeof existing.payload.baseHash === 'string' && existing.payload.baseHash) {
       op.payload = { ...op.payload, baseHash: existing.payload.baseHash };
+    }
+    if (existing?.payload.basisUnknown === true) {
+      op.payload = { ...op.payload, basisUnknown: true };
     }
     pendingOfflineQueue.set(op.opKey, op);
   }
@@ -1135,6 +1578,7 @@ async function flushOfflineQueue(): Promise<void> {
     if (op.kind !== 'blob' && stableStringify(op.payload).includes(`${BLOB_REF_PREFIX}oversized:`)) {
       lastSyncError='Lampiran terlalu besar untuk disinkronkan; record ditahan dan tidak dikirim rusak. Perkecil foto lalu simpan ulang.';
       const current=pendingOfflineQueue.get(op.opKey); if(current){current.permanent=true;current.lastError=lastSyncError;current.nextRetryAtMs=Date.now()+5*60_000;}
+      recordSyncFailure(op.opKey, lastSyncError, 'held');
       heldOpKeys.add(op.opKey); emitSyncStatus(); return;
     }
     if (op.kind !== 'blob') {
@@ -1218,6 +1662,7 @@ async function flushOfflineQueue(): Promise<void> {
             // Cek ulang berkala: device lain mungkin melengkapi chunk cloud.
             current.nextRetryAtMs = Date.now() + 5 * 60_000;
           }
+          recordSyncFailure(op.opKey, lastSyncError, 'held');
         }
         heldOpKeys.add(op.opKey);
         return;
@@ -1252,14 +1697,17 @@ async function flushOfflineQueue(): Promise<void> {
           // Save basi berbasis isi: isi cloud sudah berubah dari basis edit
           // ini (device/tab lain, termasuk penghapusan master), dan isi op
           // bukan isi cloud itu. Buang op, terapkan ulang versi cloud.
-          const staleByContent = Boolean(baseHash) && remoteHash !== baseHash && remoteHash !== payloadHash;
+          const staleByContent = isFirstInCloudConflict({
+            basisUnknown: op.payload.basisUnknown === true,
+            baseHash, remoteExists: true, remoteHash, payloadHash,
+          });
           const staleVsRemote = remoteMs > op.updatedAtMs ||
             (remote.deleted === true && op.payload.deleted !== true && ownMs > 0 && ownMs <= remoteMs);
           if (staleByContent || (staleVsRemote && !baseHash)) {
             if (!cloudKnownDocKeys.has(op.opKey) && incompleteSourceList().length>0) {
               const current=pendingOfflineQueue.get(op.opKey);
               if(current){current.permanent=true;current.lastError='Data cloud belum lengkap; edit ditahan, tidak dibuang.';current.nextRetryAtMs=Date.now()+60_000;}
-              lastSyncError='Data cloud belum lengkap; edit ditahan, tidak dibuang.'; heldOpKeys.add(op.opKey); emitSyncStatus(); return;
+              lastSyncError='Data cloud belum lengkap; edit ditahan, tidak dibuang.'; recordSyncFailure(op.opKey,lastSyncError,'held'); heldOpKeys.add(op.opKey); emitSyncStatus(); return;
             }
             flushedOpTimestamps.set(op.opKey, op.updatedAtMs);
             flushedOps.push([op.opKey, op.updatedAtMs]);
@@ -1268,6 +1716,8 @@ async function flushOfflineQueue(): Promise<void> {
             wrappedDocHashes.set(op.opKey, remoteHash);
             appliedDocTimestamps.delete(op.opKey);
             lastSyncError = 'Sebagian perubahan basi tidak disimpan karena data sudah diperbarui dari perangkat lain.';
+            recordSyncFailure(op.opKey, lastSyncError, 'conflict');
+            clearSyncIntent(op.opKey, op.updatedAtMs);
             try {
               if (colName === SLICES_COLLECTION) await handleIncomingSliceDoc(op.docId, remote);
               else if (colName === RECORDS_COLLECTION) await handleIncomingRecordBatch([{ docId: op.docId, rawData: remote }]);
@@ -1280,6 +1730,7 @@ async function flushOfflineQueue(): Promise<void> {
           if (!cloudKnownDocKeys.has(op.opKey) && incompleteSourceList().length>0) {
             const current=pendingOfflineQueue.get(op.opKey);
             if(current){current.permanent=true;current.lastError='Data cloud belum lengkap; edit ditahan, tidak dibuang.';current.nextRetryAtMs=Date.now()+60_000;}
+            recordSyncFailure(op.opKey,'Data cloud belum lengkap; edit ditahan, tidak dibuang.','held');
             heldOpKeys.add(op.opKey); return;
           }
           // Basis edit ada tetapi dokumen cloud hilang (dihapus keras):
@@ -1288,11 +1739,13 @@ async function flushOfflineQueue(): Promise<void> {
           flushedOps.push([op.opKey, op.updatedAtMs]);
           const current = pendingOfflineQueue.get(op.opKey);
           if (current && current.updatedAtMs <= op.updatedAtMs) pendingOfflineQueue.delete(op.opKey);
+          recordSyncFailure(op.opKey, 'Sebagian perubahan tidak disimpan karena data sudah dihapus dari perangkat lain.', 'conflict');
+          clearSyncIntent(op.opKey, op.updatedAtMs);
           return;
         }
       }
-      // baseHash hanya guard lokal, tidak ditulis ke dokumen cloud.
-      const { baseHash: _baseHash, ...wirePayload } = op.payload;
+      // baseHash/basisUnknown hanya guard lokal, tidak ditulis ke cloud.
+      const { baseHash: _baseHash, basisUnknown: _basisUnknown, ...wirePayload } = op.payload;
       if (op.kind === 'blob') {
         await setDoc(ref, { ...wirePayload, updatedAt: serverTimestamp() }, { merge: true });
       } else {
@@ -1307,10 +1760,13 @@ async function flushOfflineQueue(): Promise<void> {
             const payloadContent = op.payload.deleted === true ? 'deleted' : ((op.payload.data ?? (op.payload.value as { val?: unknown } | undefined)?.val) ?? null);
             const payloadHash = payloadContent === 'deleted' ? 'deleted' : canonicalHash(payloadContent);
             const baseHash = typeof op.payload.baseHash === 'string' ? op.payload.baseHash : '';
-            if (baseHash && remoteHash !== baseHash && remoteHash !== payloadHash) {
+            if (isFirstInCloudConflict({
+              basisUnknown: op.payload.basisUnknown === true,
+              baseHash, remoteExists: true, remoteHash, payloadHash,
+            })) {
               throw Object.assign(new Error('__mhkn_stale_conflict__'), { remote });
             }
-            if (!baseHash && serverDocMs(remote) > op.updatedAtMs && remoteHash !== payloadHash) {
+            if (!baseHash && op.payload.basisUnknown !== true && serverDocMs(remote) > op.updatedAtMs && remoteHash !== payloadHash) {
               throw Object.assign(new Error('__mhkn_stale_conflict__'), { remote });
             }
           } else if (typeof op.payload.baseHash === 'string' && op.payload.baseHash && op.payload.baseHash !== 'deleted' && op.payload.deleted !== true) {
@@ -1324,6 +1780,8 @@ async function flushOfflineQueue(): Promise<void> {
       // kecil) ditolak permanen. Echo snapshot mencatat waktu servernya.
       flushedOpTimestamps.set(op.opKey, op.updatedAtMs);
       flushedOps.push([op.opKey, op.updatedAtMs]);
+      clearSyncIntent(op.opKey, op.updatedAtMs);
+      clearSyncFailure(op.opKey);
       if (op.kind !== 'blob') {
         cloudKnownDocKeys.add(op.opKey);
         const content = op.payload.deleted === true ? 'deleted'
@@ -1367,6 +1825,8 @@ async function flushOfflineQueue(): Promise<void> {
         flushedOpTimestamps.set(op.opKey, op.updatedAtMs); flushedOps.push([op.opKey, op.updatedAtMs]);
         if (current && current.updatedAtMs <= op.updatedAtMs) pendingOfflineQueue.delete(op.opKey);
         lastSyncError='Sebagian perubahan tidak disimpan karena data sudah diperbarui lebih dulu dari perangkat lain.';
+        recordSyncFailure(op.opKey, lastSyncError, 'conflict');
+        clearSyncIntent(op.opKey, op.updatedAtMs);
         const remote=(error as {remote?:Record<string,unknown>|null}).remote;
         if(remote){ try{
           if(colName===SLICES_COLLECTION) await handleIncomingSliceDoc(op.docId,remote);
@@ -1395,6 +1855,7 @@ async function flushOfflineQueue(): Promise<void> {
       // lanjutkan op lain agar antrean tidak macet total.
       logFirestoreError(error, OperationType.WRITE, path);
       lastSyncError = `Gagal sinkron ${path}: ${message}`;
+      recordSyncFailure(op.opKey, lastSyncError, 'permanent');
       if (op.kind === 'blob') failedBlobIds.add(String(op.payload.blobId || op.docId));
       if (current && current.updatedAtMs <= op.updatedAtMs) {
         current.attempts += 1;
@@ -1424,7 +1885,8 @@ async function flushOfflineQueue(): Promise<void> {
         { merge: true },
       );
       lastSyncedAtIso = new Date().toISOString();
-      if (!Array.from(pendingOfflineQueue.values()).some((op) => op.permanent)) lastSyncError = null;
+      if (!Array.from(pendingOfflineQueue.values()).some((op) => op.permanent)
+        && getSyncFailures().length === 0 && loadStrippedRecordKeys().size === 0) lastSyncError = null;
     } catch (error) {
       if (!isOfflineOrTransientFirestoreError(error)) {
         logFirestoreError(error, OperationType.WRITE, `${META_COLLECTION}/workspace`);
@@ -1497,6 +1959,8 @@ function ensureBroadcastChannel(): void {
         for (const [opKey, ts] of msg.flushedOps) {
           if (typeof opKey !== 'string' || typeof ts !== 'number') continue;
           flushedOpTimestamps.set(opKey, Math.max(flushedOpTimestamps.get(opKey) ?? 0, ts));
+          clearSyncIntent(opKey, ts);
+          clearSyncFailure(opKey);
           const cur = pendingOfflineQueue.get(opKey);
           if (cur && cur.updatedAtMs <= ts) { pendingOfflineQueue.delete(opKey); changed = true; }
         }
@@ -1536,8 +2000,8 @@ function wrappedHashOf(value: unknown, sliceKey: string): string {
 function captureBaselineFromDb(dbState: LocalErpDatabase): void {
   lastValueSliceHashes.clear();
   for (const key of VALUE_SLICE_KEYS) {
-    lastValueSliceHashes.set(key, hashString(stableStringify(dbState[key])));
-    wrappedDocHashes.set(`${SLICES_COLLECTION}::${key}`, wrappedHashOf(dbState[key], key));
+    lastValueSliceHashes.set(key, hashString(stableStringify(dbState[key] ?? null)));
+    wrappedDocHashes.set(`${SLICES_COLLECTION}::${key}`, wrappedHashOf(dbState[key] ?? null, key));
   }
   lastRecordHashes.clear();
   for (const key of RECORD_SLICE_KEYS) {
@@ -1601,6 +2065,25 @@ export function noteExternallyDeletedRecord(sliceKey: string, recordId: string):
  * (Optimistic UI). Broadcasts immediately to sibling tabs and queues only the
  * changed slices / records to Firestore with partial merge + serverTimestamp.
  */
+function recordHeldIntent(intent: SyncIntent): void {
+  loadSyncIntents();
+  const existing = syncIntents.get(intent.opKey);
+  if (!existing || existing.contentHash !== intent.contentHash || existing.deleted !== intent.deleted) {
+    recordSyncIntent(intent);
+  }
+  recordSyncFailure(
+    intent.opKey,
+    'Sebagian foto/tanda tangan ditahan karena penyimpanan perangkat penuh; perubahan belum ter-upload.',
+    'held',
+  );
+}
+function basisUnknownFor(opKey: string): boolean {
+  return shouldMarkBasisUnknown({
+    snapshotComplete: initialSyncComplete(),
+    cloudKnown: cloudKnownDocKeys.has(opKey),
+  });
+}
+
 export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): void {
   if (!baselineCaptured) {
     captureBaselineFromDb(dbState);
@@ -1617,11 +2100,23 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
   // 1. Diff config/singleton slices
   for (const sliceKey of VALUE_SLICE_KEYS) {
     const rawVal = dbState[sliceKey];
-    const nextHash = hashString(stableStringify(rawVal));
+    const nextHash = hashString(stableStringify(rawVal ?? null));
     if (lastValueSliceHashes.get(sliceKey) === nextHash) continue;
     // Stripped karena kuota: baseline tidak dimajukan, agar saat kuota
     // bebas dan versi lengkap tersimpan, perubahan ini tetap terantre.
-    if (strippedKeys.has(`slice:${sliceKey}`)) continue;
+    if (sliceKey === 'users' && Array.isArray(rawVal) && rawVal.length > 0) markEverHadUsers();
+    if (sliceKey === 'everHadUsers' && rawVal === true) markEverHadUsers();
+    if (strippedKeys.has(`slice:${sliceKey}`)) {
+      recordHeldIntent({
+        opKey: `${SLICES_COLLECTION}::${sliceKey}`, kind: 'slice', docId: sliceKey,
+        updatedAtMs: nowMs, deleted: false,
+        baseHash: wrappedDocHashes.get(`${SLICES_COLLECTION}::${sliceKey}`) ?? '',
+        basisUnknown: basisUnknownFor(`${SLICES_COLLECTION}::${sliceKey}`),
+        sliceKey, recordId: '', kvKey: '',
+        contentHash: hashString(stableStringify(rawVal)), source,
+      });
+      continue;
+    }
     lastValueSliceHashes.set(sliceKey, nextHash);
     changedKeys.push(sliceKey);
 
@@ -1640,6 +2135,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
         kind: 'value',
         value: { val: wrappedVal },
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -1661,9 +2157,20 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
       if (prevMap.get(recId) === nextHash) { nextMap.set(recId, nextHash); continue; }
       if (strippedKeys.has(`${sliceKey}:${recId}`)) {
         // Jangan majukan baseline: record baru/edit saat kuota penuh harus
-        // terantre begitu kuota bebas, bukan hilang diam-diam.
+        // terantre begitu kuota bebas, bukan hilang diam-diam. Intent +
+        // kegagalan held membuatnya terlihat dan bisa direkonstruksi
+        // setelah refresh/marker bersih.
         const prevHash = prevMap.get(recId);
         if (prevHash) nextMap.set(recId, prevHash);
+        const heldDocId = makeRecordDocId(sliceKey, recId);
+        recordHeldIntent({
+          opKey: `${RECORDS_COLLECTION}::${heldDocId}`, kind: 'record', docId: heldDocId,
+          updatedAtMs: nowMs, deleted: false,
+          baseHash: wrappedDocHashes.get(`${RECORDS_COLLECTION}::${heldDocId}`) ?? '',
+          basisUnknown: basisUnknownFor(`${RECORDS_COLLECTION}::${heldDocId}`),
+          sliceKey, recordId: recId, kvKey: '',
+          contentHash: nextHash, source,
+        });
         continue;
       }
       nextMap.set(recId, nextHash);
@@ -1698,6 +2205,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
           data: dataPayload,
           deleted: false,
           baseHash: wrappedDocHashes.get(opKey) ?? '',
+          basisUnknown: basisUnknownFor(opKey),
           updatedAtMs: stampMs,
           deviceId: DEVICE_ID,
           source: source.slice(0, 128),
@@ -1730,6 +2238,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
           recordId: oldId.slice(0, 128),
           deleted: true,
           baseHash: wrappedDocHashes.get(opKey) ?? '',
+          basisUnknown: basisUnknownFor(opKey),
           updatedAtMs: stampMs,
           deviceId: DEVICE_ID,
           source: source.slice(0, 128),
@@ -1750,6 +2259,15 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
     if (strippedKeys.has(`attachments:${attId}`)) {
       const prevHash = lastAttachmentHashes.get(attId);
       if (prevHash) nextAttHashes.set(attId, prevHash);
+      const heldDocId = makeRecordDocId('attachments', attId);
+      recordHeldIntent({
+        opKey: `${RECORDS_COLLECTION}::${heldDocId}`, kind: 'record', docId: heldDocId,
+        updatedAtMs: nowMs, deleted: false,
+        baseHash: wrappedDocHashes.get(`${RECORDS_COLLECTION}::${heldDocId}`) ?? '',
+        basisUnknown: basisUnknownFor(`${RECORDS_COLLECTION}::${heldDocId}`),
+        sliceKey: 'attachments', recordId: attId, kvKey: '',
+        contentHash: nextHash, source,
+      });
       continue;
     }
     nextAttHashes.set(attId, nextHash);
@@ -1772,6 +2290,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
         data: dataPayload,
         deleted: false,
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -1797,6 +2316,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
         recordId: oldAttId.slice(0, 128),
         deleted: true,
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -1865,7 +2385,27 @@ export function syncKvRecordsToCloud(
     const recId = String(record.id || '');
     if (!recId) continue;
     seen.add(recId);
-    if (strippedKeys.has(`kv:${key}:${recId}`)) continue;
+    if (strippedKeys.has(`kv:${key}:${recId}`)) {
+      // Foto/TTD diganti atau terhidrasi kembali: marker bersih dan
+      // record di-upload lagi. Versi slim kosong tetap ditahan.
+      if (strippedMarkerResolved(loadStrippedRichMeta(`kv:${key}:${recId}`), record)) {
+        strippedKeys.delete(`kv:${key}:${recId}`);
+        saveStrippedRecordKeys(strippedKeys);
+        saveStrippedRichMeta(`kv:${key}:${recId}`, null);
+        clearSyncFailure(`${KV_COLLECTION}::${kvRecordDocId(key, recId)}`);
+      } else {
+        const heldDocId = kvRecordDocId(key, recId);
+        recordHeldIntent({
+          opKey: `${KV_COLLECTION}::${heldDocId}`, kind: 'kv', docId: heldDocId,
+          updatedAtMs: nowMs, deleted: false,
+          baseHash: wrappedDocHashes.get(`${KV_COLLECTION}::${heldDocId}`) ?? '',
+          basisUnknown: basisUnknownFor(`${KV_COLLECTION}::${heldDocId}`),
+          sliceKey: '', recordId: recId, kvKey: key,
+          contentHash: hashString(stableStringify(record)), source,
+        });
+        continue;
+      }
+    }
     if (isPreClearRecord('kv', record)) continue;
     const hash = hashString(stableStringify(record));
     const prev = baseline.get(recId);
@@ -1893,6 +2433,7 @@ export function syncKvRecordsToCloud(
         value: { val: wrapped },
         deleted: false,
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -1905,6 +2446,7 @@ export function syncKvRecordsToCloud(
     const prevDocMs = baseline.get(recId)?.docMs ?? 0;
     baseline.delete(recId);
     if (strippedKeys.delete(`kv:${key}:${recId}`)) saveStrippedRecordKeys(strippedKeys);
+    saveStrippedRichMeta(`kv:${key}:${recId}`, null);
     const docId = kvRecordDocId(key, recId);
     const opKey = `${KV_COLLECTION}::${docId}`;
     const stampMs = nextSyncStampMs(Math.max(prevDocMs, appliedDocTimestamps.get(opKey) ?? 0), nowMs);
@@ -1919,6 +2461,7 @@ export function syncKvRecordsToCloud(
         recordId: recId.slice(0, 128),
         deleted: true,
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -1989,6 +2532,7 @@ export function syncKvValueToCloud(key: string, value: unknown, source = 'kv-pan
         key: key.slice(0, 180),
         value: { val: wrappedVal },
         baseHash: wrappedDocHashes.get(opKey) ?? '',
+        basisUnknown: basisUnknownFor(opKey),
         updatedAtMs: stampMs,
         deviceId: DEVICE_ID,
         source: source.slice(0, 128),
@@ -2031,6 +2575,28 @@ function preserveLocalRichFields(incoming: unknown, local: unknown, preserveRich
   return incoming;
 }
 
+/** Isi lokal (edit saat stripped) dipertahankan, foto/TTD remote mengisi yang kosong. */
+function mergeRichIntoLocal(local: unknown, remote: unknown): unknown {
+  if (typeof remote === 'string' && remote.startsWith('data:') && remote.length > 100) {
+    return typeof local === 'string' && local.startsWith('data:') && local.length > 100 ? local : remote;
+  }
+  if (Array.isArray(remote)) {
+    const localArr = Array.isArray(local) ? local : [];
+    if (localArr.length === 0) return remote;
+    return localArr.map((item, i) => mergeRichIntoLocal(item, remote[i]));
+  }
+  if (remote && typeof remote === 'object') {
+    const localObj = local && typeof local === 'object' && !Array.isArray(local)
+      ? (local as Record<string, unknown>) : {};
+    const out: Record<string, unknown> = { ...localObj };
+    for (const [k, v] of Object.entries(remote as Record<string, unknown>)) {
+      out[k] = k in localObj ? mergeRichIntoLocal(localObj[k], v) : v;
+    }
+    return out;
+  }
+  return local === undefined ? remote : local;
+}
+
 async function handleIncomingSliceDoc(docId: string, rawData: Record<string, unknown>): Promise<void> {
   if (!dbAdapter) return;
   const sliceKey = String(rawData.sliceKey || docId) as ValueSliceKey;
@@ -2060,11 +2626,23 @@ async function handleIncomingSliceDoc(docId: string, rawData: Record<string, unk
     lastValueSliceHashes.set(sliceKey, hashString(stableStringify(hydratedVal)));
   }
 
+  if (sliceKey === 'users' && Array.isArray(hydratedVal) && hydratedVal.length > 0) markEverHadUsers();
+  if (sliceKey === 'everHadUsers' && hydratedVal === true) markEverHadUsers();
   const sliceStripped = loadStrippedRecordKeys().has(`slice:${sliceKey}`);
   const persistedSlice = dbAdapter.applyRemoteDbPatch((draft) => {
     const cur=(draft as unknown as Record<string, unknown>)[sliceKey];
-    // Kosong yang disengaja berlaku antarperangkat.
-    (draft as unknown as Record<string, unknown>)[sliceKey] = preserveLocalRichFields(hydratedVal, cur, sliceStripped);
+    // Flag ever-had monotonik: false dari device lama tidak menurunkan.
+    if (sliceKey === 'everHadUsers') {
+      (draft as unknown as Record<string, unknown>)[sliceKey] = hydratedVal === true || hasEverHadUsersFlag() || cur === true;
+      return true;
+    }
+    // Edit lokal saat stripped tidak tertimpa rehidrasi remote.
+    const localEdited = sliceStripped
+      && lastValueSliceHashes.get(sliceKey) !== undefined
+      && lastValueSliceHashes.get(sliceKey) !== hashString(stableStringify(cur));
+    (draft as unknown as Record<string, unknown>)[sliceKey] = localEdited
+      ? mergeRichIntoLocal(cur, hydratedVal)
+      : preserveLocalRichFields(hydratedVal, cur, sliceStripped);
     return true;
   }, 'firestore-remote');
   if (persistedSlice === false) { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
@@ -2134,9 +2712,15 @@ async function handleIncomingRecordBatch(
             changed = true;
           }
         } else if (op.data) {
-          const mergedAtt = preserveLocalRichFields(op.data, atts[op.recordId], loadStrippedRecordKeys().has(`attachments:${op.recordId}`)) as Record<string, unknown>;
+          const attStripped = loadStrippedRecordKeys().has(`attachments:${op.recordId}`);
+          const attLocalEdited = attStripped && atts[op.recordId]
+            && lastAttachmentHashes.get(op.recordId) !== undefined
+            && lastAttachmentHashes.get(op.recordId) !== hashString(stableStringify(atts[op.recordId]));
+          const mergedAtt = (attLocalEdited
+            ? mergeRichIntoLocal(atts[op.recordId], op.data)
+            : preserveLocalRichFields(op.data, atts[op.recordId], attStripped)) as Record<string, unknown>;
           atts[op.recordId] = mergedAtt as unknown as LocalErpDatabase['attachments'][string];
-          lastAttachmentHashes.set(op.recordId, hashString(stableStringify(mergedAtt)));
+          if (!attLocalEdited) lastAttachmentHashes.set(op.recordId, hashString(stableStringify(mergedAtt)));
           changed = true;
         }
         draft.attachments = atts;
@@ -2165,14 +2749,22 @@ async function handleIncomingRecordBatch(
         // Versi lokal yang lebih baru (sudah ter-upload) tidak ditimpa echo lama.
         const localOwnMs = idx >= 0 ? clampFutureMs(recordOwnTimestampMs(currentArr[idx])) : 0;
         if (localOwnMs > 0 && op.incomingMs > 0 && localOwnMs > op.incomingMs + CLOCK_SKEW_TOLERANCE_MS) continue;
-        const mergedData = preserveLocalRichFields(op.data, idx >= 0 ? currentArr[idx] : undefined, loadStrippedRecordKeys().has(`${key}:${op.recordId}`)) as Record<string, unknown>;
+        const recordStripped = loadStrippedRecordKeys().has(`${key}:${op.recordId}`);
+        const localEdited = recordStripped && idx >= 0
+          && hashMap.get(op.recordId) !== undefined
+          && hashMap.get(op.recordId) !== hashString(stableStringify(currentArr[idx]));
+        const mergedData = (localEdited
+          ? mergeRichIntoLocal(currentArr[idx], op.data)
+          : preserveLocalRichFields(op.data, idx >= 0 ? currentArr[idx] : undefined, recordStripped)) as Record<string, unknown>;
         const nextHash = hashString(stableStringify(mergedData));
         if (idx >= 0) {
           currentArr[idx] = mergedData;
         } else {
           currentArr.unshift(mergedData);
         }
-        hashMap.set(op.recordId, nextHash);
+        // Edit lokal held: baseline lama dipertahankan agar retry
+        // setelah marker bersih mengantre versi gabungan.
+        if (!localEdited) hashMap.set(op.recordId, nextHash);
         (draft as unknown as Record<string, unknown>)[key] = currentArr;
         lastRecordHashes.set(key, hashMap);
         changed = true;
@@ -2294,8 +2886,15 @@ async function handleIncomingKvDocs(
       const localOwnMs = localEntry ? clampFutureMs(recordOwnTimestampMs(localEntry)) : 0;
       if (localOwnMs > 0 && incomingMs > 0 && localOwnMs > incomingMs + CLOCK_SKEW_TOLERANCE_MS) continue;
       const recordStripped = loadStrippedRecordKeys().has(`kv:${key}:${recordId}`);
-      const merged = preserveLocalRichFields(hydrated, localEntry, recordStripped) as Record<string, unknown>;
-      baseline.set(recordId, { hash: hashString(stableStringify(merged)), arrivedMs: Date.now(), remote: true, docMs: incomingMs });
+      const kvLocalEdited = recordStripped && localEntry
+        && baseline.get(recordId)?.hash !== undefined
+        && baseline.get(recordId)?.hash !== hashString(stableStringify(localEntry));
+      const merged = (kvLocalEdited
+        ? mergeRichIntoLocal(localEntry, hydrated)
+        : preserveLocalRichFields(hydrated, localEntry, recordStripped)) as Record<string, unknown>;
+      if (!kvLocalEdited) {
+        baseline.set(recordId, { hash: hashString(stableStringify(merged)), arrivedMs: Date.now(), remote: true, docMs: incomingMs });
+      }
       kvRecordBaselines.set(key, baseline);
       persistKvBaselines();
       if (containsUnresolvedBlobRef(merged)) scheduleRehydrationRestart();
@@ -2326,6 +2925,8 @@ async function handleIncomingKvDocs(
         // Marker hanya dibersihkan bila versi lengkap benar-benar tersimpan.
         const stripped = loadStrippedRecordKeys();
         if (stripped.delete(`kv:${key}:${recordId}`)) saveStrippedRecordKeys(stripped);
+        saveStrippedRichMeta(`kv:${key}:${recordId}`, null);
+        clearSyncFailure(opKey);
       } catch {
         // Kuota: simpan versi slim lokal saja; cloud tetap lengkap dan
         // record ditandai stripped agar versi kosong tidak ter-upload.
@@ -2334,9 +2935,16 @@ async function handleIncomingKvDocs(
           const stripped = loadStrippedRecordKeys();
           stripped.add(`kv:${key}:${recordId}`);
           saveStrippedRecordKeys(stripped);
+          saveStrippedRichMeta(`kv:${key}:${recordId}`, merged);
+          recordSyncFailure(opKey, 'Sebagian foto/tanda tangan ditahan karena penyimpanan perangkat penuh; perubahan belum ter-upload.', 'held');
         } catch { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
       }
       updatedKeys.push(key);
+      if (kvLocalEdited && !loadStrippedRecordKeys().has(`kv:${key}:${recordId}`)) {
+        // Marker bersih + edit lokal held: upload versi gabungan.
+        const retryRecord = isObjectStore ? { ...merged, id: recordId } : merged;
+        syncKvRecordsToCloud(key, [retryRecord as Record<string, unknown>], [], 'stripped-retry', { partial: true });
+      }
       continue;
     }
 
@@ -2454,12 +3062,170 @@ function enqueueSnapshotWork(work: () => Promise<void>): void {
  * tidak dihidupkan lewat jalur ini (partial, tanpa tombstone implisit),
  * record stripped/pre-clear dilewati.
  */
+/**
+ * Rekonstruksi op dari jurnal intent setelah refresh/kuota bebas.
+ * Edit dibaca dari salinan lokal DB/KV (termasuk foto untuk blob),
+ * penghapusan menjadi tombstone. Intent tetap ada sampai op ter-ack
+ * cloud atau antrean utuhnya tersimpan durabel.
+ */
+export function reconstructSyncIntents(): number {
+  if (typeof window === 'undefined') return 0;
+  loadSyncIntents();
+  if (syncIntents.size === 0) return 0;
+  const stripped = loadStrippedRecordKeys();
+  const ops: QueuedSyncOp[] = [];
+  const blobOps: QueuedSyncOp[] = [];
+  let reconstructed = 0;
+  for (const intent of Array.from(syncIntents.values())) {
+    if (pendingOfflineQueue.has(intent.opKey)) continue;
+    const markerKey = intent.kind === 'slice'
+      ? `slice:${intent.sliceKey}`
+      : intent.kind === 'kv'
+        ? `kv:${intent.kvKey}:${intent.recordId}`
+        : `${intent.sliceKey}:${intent.recordId}`;
+    if (!intent.deleted && stripped.has(markerKey)) {
+      // Storage mungkin sudah bebas / foto sudah diganti di salinan
+      // lokal: coba bersihkan marker sebelum menyerah menahan intent.
+      let resolved = false;
+      try {
+        if (intent.kind === 'kv') {
+          const raw = window.localStorage.getItem(intent.kvKey);
+          const parsed = raw ? JSON.parse(raw) as unknown : null;
+          const rec = Array.isArray(parsed)
+            ? (parsed as Array<Record<string, unknown>>).find((r) => String(r?.id || '') === intent.recordId)
+            : parsed && typeof parsed === 'object'
+              ? (parsed as Record<string, unknown>)[intent.recordId] : undefined;
+          if (rec && strippedMarkerResolved(loadStrippedRichMeta(markerKey), rec)) {
+            const keys = loadStrippedRecordKeys();
+            keys.delete(markerKey);
+            saveStrippedRecordKeys(keys);
+            saveStrippedRichMeta(markerKey, null);
+            clearSyncFailure(intent.opKey);
+            resolved = true;
+          }
+        } else if (dbAdapter) {
+          dbAdapter.applyRemoteDbPatch(() => true, 'stripped-retry-check');
+          resolved = !loadStrippedRecordKeys().has(markerKey);
+        }
+      } catch { resolved = false; }
+      if (!resolved) {
+        recordSyncFailure(intent.opKey, 'Sebagian foto/tanda tangan ditahan karena penyimpanan perangkat penuh; perubahan belum ter-upload.', 'held');
+        continue;
+      }
+    }
+    if (intent.deleted) {
+      const payload: Record<string, unknown> = {
+        deleted: true,
+        baseHash: intent.baseHash,
+        basisUnknown: intent.basisUnknown,
+        updatedAtMs: intent.updatedAtMs,
+        deviceId: DEVICE_ID,
+        source: intent.source,
+      };
+      if (intent.kind === 'record') {
+        payload.sliceKey = intent.sliceKey;
+        payload.recordId = intent.recordId.slice(0, 128);
+      } else if (intent.kind === 'kv') {
+        payload.key = intent.kvKey.slice(0, 180);
+        if (intent.recordId) payload.recordId = intent.recordId.slice(0, 128);
+      } else if (intent.kind === 'slice') {
+        payload.sliceKey = intent.sliceKey;
+        payload.kind = 'value';
+        payload.value = { val: null };
+        delete payload.deleted;
+      }
+      ops.push({
+        opKey: intent.opKey, kind: intent.kind, docId: intent.docId,
+        payload, updatedAtMs: intent.updatedAtMs, attempts: 0,
+      });
+      reconstructed += 1;
+      continue;
+    }
+    let content: unknown;
+    let found = false;
+    try {
+      if (intent.kind === 'slice' && dbAdapter) {
+        const dbState = dbAdapter.getDb() as unknown as Record<string, unknown>;
+        if (intent.sliceKey in dbState) { content = dbState[intent.sliceKey]; found = true; }
+      } else if (intent.kind === 'record' && dbAdapter) {
+        const dbState = dbAdapter.getDb() as unknown as Record<string, unknown>;
+        if (intent.sliceKey === 'attachments') {
+          const atts = dbState.attachments as Record<string, unknown> | undefined;
+          if (atts && intent.recordId in atts) { content = atts[intent.recordId]; found = true; }
+        } else if (Array.isArray(dbState[intent.sliceKey])) {
+          const rec = (dbState[intent.sliceKey] as Array<Record<string, unknown>>)
+            .find((r) => String(r?.id || '') === intent.recordId);
+          if (rec) { content = rec; found = true; }
+        }
+      } else if (intent.kind === 'kv') {
+        const raw = window.localStorage.getItem(intent.kvKey);
+        const parsed = raw ? JSON.parse(raw) as unknown : null;
+        if (intent.recordId && Array.isArray(parsed)) {
+          const rec = (parsed as Array<Record<string, unknown>>)
+            .find((r) => String(r?.id || '') === intent.recordId);
+          if (rec) { content = rec; found = true; }
+        } else if (intent.recordId && parsed && typeof parsed === 'object') {
+          const entry = (parsed as Record<string, unknown>)[intent.recordId];
+          if (entry && typeof entry === 'object') {
+            content = { ...(entry as Record<string, unknown>), id: intent.recordId };
+            found = true;
+          }
+        } else if (parsed !== null) {
+          content = parsed;
+          found = true;
+        }
+      }
+    } catch { found = false; }
+    if (!found) {
+      recordSyncFailure(
+        intent.opKey,
+        'Perubahan offline belum bisa dipulihkan dari perangkat ini dan ditahan, tidak dibuang. Simpan ulang data tersebut.',
+        'held',
+      );
+      continue;
+    }
+    const sameContent = hashString(stableStringify(content)) === intent.contentHash;
+    const stampMs = sameContent ? intent.updatedAtMs : Math.max(Date.now(), intent.updatedAtMs);
+    const wrapped = wrapForFirestore(stripUndefined(content), intent.sliceKey || 'kv', intent.docId, stampMs, blobOps);
+    const payload: Record<string, unknown> = {
+      baseHash: intent.baseHash,
+      basisUnknown: intent.basisUnknown,
+      updatedAtMs: stampMs,
+      deviceId: DEVICE_ID,
+      source: intent.source,
+    };
+    if (intent.kind === 'slice') {
+      payload.sliceKey = intent.sliceKey;
+      payload.kind = 'value';
+      payload.value = { val: wrapped };
+    } else if (intent.kind === 'record') {
+      payload.sliceKey = intent.sliceKey;
+      payload.recordId = intent.recordId.slice(0, 128);
+      payload.data = wrapped;
+      payload.deleted = false;
+    } else {
+      payload.key = intent.kvKey.slice(0, 180);
+      if (intent.recordId) payload.recordId = intent.recordId.slice(0, 128);
+      payload.value = { val: wrapped };
+      payload.deleted = false;
+    }
+    ops.push({
+      opKey: intent.opKey, kind: intent.kind, docId: intent.docId,
+      payload, updatedAtMs: stampMs, attempts: 0,
+    });
+    reconstructed += 1;
+  }
+  if (ops.length > 0) enqueueOps([...blobOps, ...ops]);
+  return reconstructed;
+}
+
 const queueReconcileDoneSections = new Set<string>();
 function reconcileStrandedLocalData(): void {
   if (queueReconcileDone || !needsQueueReconcile || typeof window === 'undefined') return;
   // Gerbang inti: snapshot slices/records-global/kv-global harus sudah
   // diterapkan, bukan sekadar diterima/error/timeout.
   if (!initialSyncComplete()) return;
+  reconstructSyncIntents();
   const stripped = loadStrippedRecordKeys();
   const sections: Array<[string, boolean]> = [];
   const recordsComplete = initialSnapshotsComplete(
@@ -2549,9 +3315,11 @@ function reconcileStrandedLocalData(): void {
       if (divComplete) queueReconcileDoneSections.add('kv:div-checklist');
     } catch { /* abaikan */ }
   }
-  if (sections.every(([name]) => queueReconcileDoneSections.has(name))) {
+  loadSyncIntents();
+  if (sections.every(([name]) => queueReconcileDoneSections.has(name)) && syncIntents.size === 0) {
     queueReconcileDone = true;
     needsQueueReconcile = false;
+    queueReconcileLegacy = false;
     // Marker kuota sesi lalu sudah ditangani: persist ulang antrean agar
     // marker/status tidak menganggap antrean masih gagal tersimpan.
     persistOfflineQueue();
@@ -2562,14 +3330,59 @@ function reconcileStrandedLocalData(): void {
 export function startRealtimeSync(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
+  loadSyncIntents();
+  loadSyncFailures();
   try {
-    needsQueueReconcile = window.localStorage.getItem(QUEUE_PERSIST_ERROR_KEY) === '1';
+    needsQueueReconcile = durableStorageGet(QUEUE_PERSIST_ERROR_KEY) === '1' || syncIntents.size > 0;
+    queueReconcileLegacy = needsQueueReconcile && syncIntents.size === 0;
     if (needsQueueReconcile) queuePersistErrorFlag = true;
   } catch { /* abaikan */ }
+  // Cermin IndexedDB hanya ada bila jalur sinkron pernah gagal kuota.
+  void (async () => {
+    const [queueRaw, intentsRaw, failuresRaw, strippedRaw] = await Promise.all([
+      idbMirrorGet(OFFLINE_QUEUE_STORAGE_KEY),
+      idbMirrorGet(SYNC_INTENTS_KEY),
+      idbMirrorGet(SYNC_FAILURES_KEY),
+      idbMirrorGet(STRIPPED_RECORDS_KEY),
+    ]);
+    let changed = false;
+    try {
+      if (intentsRaw) {
+        for (const intent of JSON.parse(intentsRaw) as SyncIntent[]) {
+          if (intent?.opKey && !syncIntents.has(intent.opKey)) { syncIntents.set(intent.opKey, intent); changed = true; }
+        }
+        if (changed) { needsQueueReconcile = true; queuePersistErrorFlag = true; persistSyncIntents(); }
+      }
+      if (failuresRaw) {
+        for (const failure of JSON.parse(failuresRaw) as SyncFailure[]) {
+          if (failure?.opKey && !syncFailures.has(failure.opKey)) { syncFailures.set(failure.opKey, failure); changed = true; }
+        }
+        if (changed) persistSyncFailures();
+      }
+      if (strippedRaw) {
+        const current = loadStrippedRecordKeys();
+        for (const key of JSON.parse(strippedRaw) as string[]) {
+          if (typeof key === 'string' && !current.has(key)) { current.add(key); changed = true; }
+        }
+        if (changed) saveStrippedRecordKeys(current);
+      }
+      if (queueRaw) {
+        try { sessionStore()?.setItem(OFFLINE_QUEUE_STORAGE_KEY, queueRaw); } catch { /* abaikan */ }
+        loadOfflineQueue();
+        changed = true;
+      }
+    } catch { /* cermin korup diabaikan */ }
+    if (changed) {
+      reconstructSyncIntents();
+      emitSyncStatus();
+      if (pendingOfflineQueue.size > 0 && navigator.onLine !== false) scheduleFlush(400);
+    }
+  })();
 
   ensureBroadcastChannel();
   loadKvBaselines();
   loadOfflineQueue();
+  reconstructSyncIntents();
   emitSyncStatus();
 
   if (!hasFirestoreConfig) return;
@@ -2587,6 +3400,7 @@ export function startRealtimeSync(): void {
     // Listener yang mati saat offline/background dihidupkan lagi sekarang,
     // tidak menunggu backoff atau reload manual.
     reviveDeadListeners?.();
+    reconstructSyncIntents();
     if (pendingOfflineQueue.size > 0) {
       void flushOfflineQueue();
     }
@@ -2597,6 +3411,7 @@ export function startRealtimeSync(): void {
   const handleVisible = () => {
     if (document.visibilityState === 'visible') {
       reviveDeadListeners?.();
+      reconstructSyncIntents();
       if (pendingOfflineQueue.size > 0 && navigator.onLine !== false) {
         void flushOfflineQueue();
       }
@@ -2610,8 +3425,13 @@ export function startRealtimeSync(): void {
   };
 
   const handleStorage = (e: StorageEvent) => {
-    if (e.key === OFFLINE_QUEUE_STORAGE_KEY) {
+    if (e.key === OFFLINE_QUEUE_STORAGE_KEY || e.key === SYNC_INTENTS_KEY
+      || e.key === SYNC_FAILURES_KEY || e.key === STRIPPED_RECORDS_KEY || e.key === null) {
+      // Intent/kegagalan/marker tab lain ikut terbaca, bukan hanya antrean.
+      syncIntentsLoaded = false;
+      syncFailuresLoaded = false;
       loadOfflineQueue(); // gabung antrean tab lain, jangan ditimpa
+      reconstructSyncIntents();
       emitSyncStatus();
       if (pendingOfflineQueue.size > 0 && navigator.onLine !== false) scheduleFlush(400);
     }

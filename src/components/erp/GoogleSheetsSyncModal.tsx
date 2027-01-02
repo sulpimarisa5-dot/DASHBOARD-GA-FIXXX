@@ -226,7 +226,9 @@ export function GoogleSheetsSyncModal({
       setStatusBanner({ ok: res.ok, text: res.message });
       setConfig(loadGoogleSheetsConfig());
       setLogs(loadGoogleSheetsLogs());
-      if (res.ok) {
+      // Pull parsial tetap menerapkan sebagian data: UI harus refresh,
+      // banner di atas tetap menampilkan kegagalan parsialnya.
+      if (res.ok || res.partial) {
         onDataSynced?.();
       }
     } finally {

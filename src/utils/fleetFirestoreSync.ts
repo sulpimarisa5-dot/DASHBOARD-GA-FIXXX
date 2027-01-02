@@ -277,13 +277,41 @@ function enqueueFleetPending(op: FleetPendingOp): void {
   emitFleetSyncError(fleetLastError);
   scheduleFleetRetry(400);
 }
+/** Ref blob yang gagal dihidrasi (foto/TTD belum termuat dari cloud). */
+export function containsBrokenBlobRef(value: unknown, depth = 0): boolean {
+  if (depth > 12) return false;
+  if (typeof value === 'string') return value.startsWith(BLOB_REF_PREFIX);
+  if (Array.isArray(value)) return value.some((v) => containsBrokenBlobRef(v, depth + 1));
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((v) => containsBrokenBlobRef(v, depth + 1));
+  }
+  return false;
+}
+
+let fleetHeadlessStarted = false;
+/**
+ * Mulai sinkron wash/RFID sejak app dibuka: pasang listener headless
+ * kedua slice (membuka gerbang snapshot awal) lalu flush antrean
+ * persisten, tanpa menunggu modul kendaraan dibuka. Idempoten;
+ * dipanggil App saat mount. Flush tetap menunggu snapshot awal slice
+ * agar tidak menimpa cloud yang belum dikenal.
+ */
 export function startFleetPendingSync(): void {
-  loadFleetPending(); registerFleetStatusProvider();
-  // Antrean wash/RFID jalan sejak app dibuka, bukan menunggu modul kendaraan.
-  // Flush tetap menunggu snapshot awal slice agar tidak menimpa cloud.
+  loadFleetPending();
+  registerFleetStatusProvider();
+  if (!fleetHeadlessStarted) {
+    fleetHeadlessStarted = true;
+    ensureFleetSubscription('vehicleWash');
+    ensureFleetSubscription('vehicleCardUsage');
+    setInterval(() => { void flushFleetPending(); }, 60_000);
+  }
   scheduleFleetRetry(400);
-  const timer=setInterval(()=>{ void flushFleetPending(); },60_000);
-  void timer;
+  void flushFleetPending();
+}
+/** Flush antrean wash/RFID sekarang (mis. saat app dibuka/online). */
+export async function flushFleetPendingQueue(): Promise<void> {
+  loadFleetPending();
+  await flushFleetPending();
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
@@ -522,6 +550,8 @@ export interface FleetLocalMergeOptions {
   isPreClear: (record: Record<string, unknown>) => boolean;
   isStrippedEmpty: (recordId: string, record: Record<string, unknown>) => boolean;
   isPendingDeleted: (recordId: string) => boolean;
+  /** Record lokal berisi ref foto rusak: jangan timpa versi server baik. */
+  isBrokenRef?: (record: Record<string, unknown>) => boolean;
   isKnownDeleted: (recordId: string) => boolean;
   cutoffMs: number;
 }
@@ -548,6 +578,9 @@ export function mergeLocalFleetRecords<T extends { id: string }>(
       // Versi slim lokal (kuota) tidak menimpa versi lengkap server
       // dan tidak di-upload ulang sebagai foto/TTD kosong.
       if (options.isStrippedEmpty(id, rec)) continue;
+      // Ref foto rusak lokal tidak menimpa versi server yang baik;
+      // versi server tetap tampil dan hidrasi di-retry dari snapshot.
+      if (!server.deleted && options.isBrokenRef?.(rec)) continue;
       // Edit lokal lebih baru dari server (mis. offline lalu refresh):
       // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
       if (!server.deleted && localMs > server.updatedAtMs && localMs > options.cutoffMs) {
@@ -578,6 +611,16 @@ async function writeRecordToFirestore<T extends { id: string }>(
   baseHash?: string,
 ): Promise<number> {
   if (!hasFirestoreConfig) return updatedAtMs;
+  if (containsBrokenBlobRef(record)) {
+    // Foto gagal muat tidak boleh ditulis/ditandai tersinkron sebagai
+    // ref rusak: coba hidrasi (repair); bila blob belum tersedia,
+    // gagal transient agar op tetap di antrean untuk retry.
+    const repaired = await hydrateLargeBlobs(record);
+    if (containsBrokenBlobRef(repaired)) {
+      throw new Error('Foto/TTD belum berhasil dimuat dari cloud (unavailable); record ditahan di antrean untuk retry dan tidak ditandai tersinkron.');
+    }
+    record = repaired as T;
+  }
   if (isStrippedEmptyFleetRecord(sliceKey, record.id, record as unknown as Record<string, unknown>)) {
     throw new Error('Foto/TTD record ini kosong karena penyimpanan lokal penuh; ditahan agar tidak menimpa cloud.');
   }
@@ -766,6 +809,10 @@ function subscribeSlice<T extends { id: string }>(
   // query tombstone yang cepat lalu hasil merge-nya dibuang.
   const serverState = new Map<string, { data: T; updatedAtMs: number; deleted: boolean }>();
 
+  // Record yang foto/TTD-nya gagal dihidrasi: tidak diterapkan sebagai
+  // ref rusak, tidak ditandai tersinkron, di-retry sampai blob termuat.
+  const brokenBlobIds = new Set<string>();
+  const brokenBlobRetries = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> | null }>();
   let snapshotChain: Promise<void> = Promise.resolve();
   const processSnapshot = (
     kind: FleetQueryKind,
@@ -793,6 +840,33 @@ function subscribeSlice<T extends { id: string }>(
           }
           const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
           if (!hydrated || typeof hydrated !== 'object') return;
+          if (containsBrokenBlobRef(hydrated)) {
+            // Jangan timpa versi lokal/server sebelumnya, jangan catat
+            // knownFleetServer, jangan tandai tersinkron: pertahankan
+            // data baik yang ada dan retry hidrasi berkala (repair).
+            brokenBlobIds.add(recId);
+            fleetIncompleteSources.add(`fleet:${sliceKey}:blob`);
+            registerFleetStatusProvider();
+            emitFleetSyncError(`Foto/TTD ${sliceKey}/${recId} belum berhasil dimuat dari cloud; data sebelumnya dipertahankan dan dimuat ulang otomatis.`);
+            const retry = brokenBlobRetries.get(recId) ?? { attempts: 0, timer: null };
+            if (!retry.timer) {
+              retry.attempts += 1;
+              const delay = Math.min(300_000, 3_000 * 2 ** Math.min(retry.attempts, 7));
+              retry.timer = setTimeout(() => {
+                retry.timer = null;
+                if (active) processSnapshot(kind, [{ data: () => raw }], false, size, maxDocs);
+              }, delay);
+              brokenBlobRetries.set(recId, retry);
+            }
+            return;
+          }
+          if (brokenBlobIds.delete(recId) && brokenBlobIds.size === 0) {
+            fleetIncompleteSources.delete(`fleet:${sliceKey}:blob`);
+            registerFleetStatusProvider();
+          }
+          const doneRetry = brokenBlobRetries.get(recId);
+          if (doneRetry?.timer) clearTimeout(doneRetry.timer);
+          brokenBlobRetries.delete(recId);
           if (isPreClearRecord(sliceKey, hydrated, updatedAtMs)) return;
           const normalized = {
             ...hydrated,
@@ -843,6 +917,7 @@ function subscribeSlice<T extends { id: string }>(
           isPreClear: (rec) => isPreClearRecord(sliceKey, rec),
           isStrippedEmpty: (id, rec) => isStrippedEmptyFleetRecord(sliceKey, id, rec),
           isPendingDeleted: (id) => fleetPending.get(fleetOpKey(sliceKey, id))?.deleted === true,
+          isBrokenRef: (rec) => containsBrokenBlobRef(rec),
           isKnownDeleted: (id) => knownFleetServer.get(fleetOpKey(sliceKey, id))?.deleted === true,
           cutoffMs: DATA_CLEAR_CUTOFF_MS,
         });
@@ -863,7 +938,12 @@ function subscribeSlice<T extends { id: string }>(
         return true;
       }, 'firestore-remote');
       // Samakan baseline realtimeSync: merge fleet bukan edit lokal baru.
-      noteExternallySyncedRecords(sliceKey, merged as unknown as Array<Record<string, unknown>>, true);
+      // Record ber-ref foto rusak tidak ditandai tersinkron.
+      noteExternallySyncedRecords(
+        sliceKey,
+        (merged as unknown as Array<Record<string, unknown>>).filter((r) => !containsBrokenBlobRef(r)),
+        true,
+      );
       onRecords(merged);
     };
     snapshotChain = snapshotChain.then(work, work);
@@ -978,6 +1058,11 @@ function subscribeSlice<T extends { id: string }>(
 
   return () => {
     active = false;
+    for (const retry of brokenBlobRetries.values()) {
+      if (retry.timer) clearTimeout(retry.timer);
+    }
+    brokenBlobRetries.clear();
+    fleetIncompleteSources.delete(`fleet:${sliceKey}:blob`);
     for (const entry of listeners) {
       entry.generation += 1;
       if (entry.timer) clearTimeout(entry.timer);
@@ -999,6 +1084,65 @@ function subscribeSlice<T extends { id: string }>(
   };
 }
 
+
+// ============================================================================
+// Listener fleet bersama (headless sejak app dibuka + modul kendaraan)
+// Satu underlying listener per slice untuk umur app: antrean flush dan
+// snapshot awal jalan tanpa menunggu modul dibuka; modul yang dibuka
+// belakangan langsung menerima records terakhir (replay), bukan
+// menunggu perubahan berikutnya. Unsubscribe modul hanya melepas
+// callback-nya, listener headless tetap hidup.
+// ============================================================================
+interface FleetSubscriber {
+  onRecords: (records: never[]) => void;
+  onError?: (message: string) => void;
+}
+const fleetSubscribers: Record<FleetSliceKey, Set<FleetSubscriber>> = {
+  vehicleWash: new Set(),
+  vehicleCardUsage: new Set(),
+};
+const fleetUnderlying = new Map<FleetSliceKey, Unsubscribe>();
+const fleetLastRecords = new Map<FleetSliceKey, unknown[]>();
+
+function ensureFleetSubscription(sliceKey: FleetSliceKey): void {
+  if (fleetUnderlying.has(sliceKey) || typeof window === 'undefined') return;
+  const broadcast = (records: unknown[]): void => {
+    fleetLastRecords.set(sliceKey, records);
+    for (const sub of Array.from(fleetSubscribers[sliceKey])) {
+      try { sub.onRecords(records as never[]); } catch { /* abaikan */ }
+    }
+  };
+  const broadcastError = (message: string): void => {
+    for (const sub of Array.from(fleetSubscribers[sliceKey])) {
+      try { sub.onError?.(message); } catch { /* abaikan */ }
+    }
+  };
+  const unsub = sliceKey === 'vehicleWash'
+    ? subscribeSlice<VehicleWashScheduleRecord>('vehicleWash', washOverlays, sortVehicleWashRecords, broadcast, broadcastError)
+    : subscribeSlice<VehicleCardUsageRecord>('vehicleCardUsage', cardOverlays, sortVehicleCardUsageRecords, broadcast, broadcastError);
+  fleetUnderlying.set(sliceKey, unsub);
+}
+
+function subscribeFleet<T extends { id: string }>(
+  sliceKey: FleetSliceKey,
+  onRecords: (records: T[]) => void,
+  onError?: (message: string) => void,
+): Unsubscribe {
+  ensureFleetSubscription(sliceKey);
+  const sub: FleetSubscriber = {
+    onRecords: onRecords as (records: never[]) => void,
+    onError,
+  };
+  fleetSubscribers[sliceKey].add(sub);
+  const last = fleetLastRecords.get(sliceKey);
+  if (last) {
+    queueMicrotask(() => {
+      if (fleetSubscribers[sliceKey].has(sub)) onRecords(last as T[]);
+    });
+  }
+  return () => { fleetSubscribers[sliceKey].delete(sub); };
+}
+
 // ============================================================================
 // Vehicle Wash (Monitoring Pembersihan Kendaraan) — Firestore Single Source
 // ============================================================================
@@ -1007,13 +1151,7 @@ export function subscribeVehicleWashRecords(
   onRecords: (records: VehicleWashScheduleRecord[]) => void,
   onError?: (message: string) => void,
 ): Unsubscribe {
-  return subscribeSlice<VehicleWashScheduleRecord>(
-    'vehicleWash',
-    washOverlays,
-    sortVehicleWashRecords,
-    onRecords,
-    onError,
-  );
+  return subscribeFleet<VehicleWashScheduleRecord>('vehicleWash', onRecords, onError);
 }
 
 export function registerOptimisticVehicleWash(
@@ -1063,7 +1201,9 @@ export async function saveVehicleWashRecord(
     return true;
   }, 'firestore-optimistic');
 
-  noteExternallySyncedRecords('vehicleWash', [stamped as unknown as Record<string, unknown>]);
+  if (!containsBrokenBlobRef(stamped)) {
+    noteExternallySyncedRecords('vehicleWash', [stamped as unknown as Record<string, unknown>]);
+  }
   enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   // Snapshot awal fleet belum applied: jangan tulis membabi buta
   // menimpa versi cloud yang belum dikenal; op persisten di atas
@@ -1142,13 +1282,7 @@ export function subscribeVehicleCardUsageRecords(
   onRecords: (records: VehicleCardUsageRecord[]) => void,
   onError?: (message: string) => void,
 ): Unsubscribe {
-  return subscribeSlice<VehicleCardUsageRecord>(
-    'vehicleCardUsage',
-    cardOverlays,
-    sortVehicleCardUsageRecords,
-    onRecords,
-    onError,
-  );
+  return subscribeFleet<VehicleCardUsageRecord>('vehicleCardUsage', onRecords, onError);
 }
 
 export function registerOptimisticVehicleCardUsage(
@@ -1197,7 +1331,9 @@ export async function saveVehicleCardUsageRecord(
     return true;
   }, 'firestore-optimistic');
 
-  noteExternallySyncedRecords('vehicleCardUsage', [stamped as unknown as Record<string, unknown>]);
+  if (!containsBrokenBlobRef(stamped)) {
+    noteExternallySyncedRecords('vehicleCardUsage', [stamped as unknown as Record<string, unknown>]);
+  }
   enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   // Snapshot awal fleet belum applied: jangan tulis membabi buta
   // menimpa versi cloud yang belum dikenal; op persisten di atas

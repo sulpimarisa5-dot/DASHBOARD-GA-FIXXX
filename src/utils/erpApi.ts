@@ -96,6 +96,7 @@ import {
   buildPermissionsForRole,
   createSlaRecordLocal,
   getPublicVehicleCatalog,
+  hasEverHadUsers,
   loadActiveSession,
   loadLocalErpDb,
   normalizeFullName,
@@ -116,20 +117,53 @@ export class ErpApiError extends Error {
 
 function getActorFromToken(db: LocalErpDatabase, token?: string | null): ErpUser | null {
   const session = loadActiveSession();
+  const validate = (candidate: ErpUser | null | undefined): ErpUser | null => {
+    if (!candidate) return null;
+    const fresh = db.users.find((u) => u.id === candidate.id)
+      ?? (candidate.pinProfileKey
+        ? db.users.find((u) => u.pinProfileKey === candidate.pinProfileKey)
+        : undefined);
+    if (fresh) return fresh.status === 'Nonaktif' ? null : fresh;
+    // Pengguna dihapus / master dikosongkan setelah pernah terisi:
+    // sesi lama tidak lagi menjadi aktor. Bootstrap PIN hanya bila
+    // master kosong dan belum pernah terisi.
+    if (candidate.pinProfileKey && db.users.length === 0 && !hasEverHadUsers(db)) {
+      return candidate.status === 'Nonaktif' ? null : candidate;
+    }
+    return null;
+  };
   if (session && (!token || session.token === token)) {
-    return session.user;
+    return validate(session.user);
   }
   if (!token) return null;
-  if (token.includes('admin')) return db.users.find((u) => u.roleCode === 'SUPER_ADMIN') ?? db.users[0] ?? null;
-  if (token.includes('security')) return db.users.find((u) => u.pinProfileKey === 'security') ?? null;
-  if (token.includes('linen')) return db.users.find((u) => u.pinProfileKey === 'linen') ?? null;
-  if (token.includes('cleaning')) return db.users.find((u) => u.pinProfileKey === 'cleaning') ?? null;
-  if (token.includes('all-input')) return db.users.find((u) => u.pinProfileKey === 'all_input') ?? null;
   if (token.startsWith('local-user-')) {
     const uidPart = token.slice('local-user-'.length);
-    return db.users.find((u) => u.id === uidPart) ?? null;
+    const found = db.users.find((u) => u.id === uidPart) ?? null;
+    return found && found.status !== 'Nonaktif' ? found : null;
   }
-  return db.users[0] ?? null;
+  const profileByToken: Array<[string, string]> = [
+    ['admin', 'admin_ga'], ['security', 'security'], ['linen', 'linen'],
+    ['cleaning', 'cleaning'], ['all-input', 'all_input'],
+  ];
+  for (const [needle, profileKey] of profileByToken) {
+    if (token.includes(needle)) {
+      const found = db.users.find((u) => u.pinProfileKey === profileKey)
+        ?? (profileKey === 'admin_ga' ? db.users.find((u) => u.roleCode === 'SUPER_ADMIN') : undefined)
+        ?? null;
+      if (found) return found.status === 'Nonaktif' ? null : found;
+      if (db.users.length === 0 && !hasEverHadUsers(db)) {
+        const resolved = resolvePinProfile(
+          profileKey === 'admin_ga' ? '6666'
+            : profileKey === 'security' ? '1111'
+            : profileKey === 'linen' ? '2222'
+            : profileKey === 'cleaning' ? '3333' : '0000',
+        );
+        return resolved?.user ?? null;
+      }
+      return null;
+    }
+  }
+  return null;
 }
 
 function isAdminRole(actor: ErpUser | null): boolean {
@@ -171,9 +205,9 @@ export const erpApi = {
   getAuthStatus: (): Promise<ErpAuthStatus> => {
     const db = loadLocalErpDb();
     return ok({
-      superAdminClaimed: true,
+      superAdminClaimed: hasEverHadUsers(db),
       envAdminConfigured: true,
-      hasDbSuperAdmin: true,
+      hasDbSuperAdmin: db.users.some((u) => u.roleCode === 'SUPER_ADMIN' && u.status !== 'Nonaktif'),
       totalUsers: db.users.length,
     });
   },
@@ -220,7 +254,7 @@ export const erpApi = {
 
   login: (body: { email: string; password: string; portalScope?: 'admin' | 'user'; loginRole?: ErpRoleCode }) => {
     const pin = body.password.trim();
-    const resolved = resolvePinProfile(pin) ?? resolvePinProfile('6666');
+    const resolved = resolvePinProfile(pin);
     if (!resolved) {
       return Promise.reject(new ErpApiError('Kredensial tidak valid.', 401));
     }
@@ -248,8 +282,8 @@ export const erpApi = {
         return Boolean(secret) && secret === cleanPin;
       });
     if (matchedUser && !matchedUser.pinProfileKey) {
-      const permissions =
-        db.rolePermissions[matchedUser.roleId] ?? buildPermissionsForRole(matchedUser.roleCode);
+      const permissions = db.rolePermissions[matchedUser.roleId]
+        ?? (hasEverHadUsers(db) ? [] : buildPermissionsForRole(matchedUser.roleCode));
       const userWithName = body.officerName?.trim()
         ? { ...matchedUser, name: normalizeFullName(body.officerName) }
         : matchedUser;
@@ -262,7 +296,7 @@ export const erpApi = {
     }
     if (matchedUser && matchedUser.pinProfileKey) {
       const fallbackDefault = DEFAULT_PIN_BY_PROFILE_KEY[matchedUser.pinProfileKey];
-      const baseResolved = resolvePinProfile(fallbackDefault, body.officerName);
+      const baseResolved = resolvePinProfile(fallbackDefault, body.officerName, { allowChangedSecret: true });
       if (baseResolved) {
         return ok({
           token: baseResolved.token,
@@ -326,12 +360,14 @@ export const erpApi = {
   },
 
   recoverSuperAdmin: (body: { username: string; newPin: string; recoveryKey?: string }) => {
-    const res = resolvePinProfile('6666', body.username)!;
+    const res = resolvePinProfile('6666', body.username);
+    if (!res) return Promise.reject(new ErpApiError('Akun Super Admin tidak aktif atau sudah dihapus.', 401));
     return ok({ ...res, recoveryKey: 'MHKN-GA-LOCAL-6666' });
   },
 
   verifyRecoveryKey: (_body: { recoveryKey: string }) => {
-    const res = resolvePinProfile('6666')!;
+    const res = resolvePinProfile('6666');
+    if (!res) return Promise.reject(new ErpApiError('Akun Super Admin tidak aktif atau sudah dihapus.', 401));
     return ok({ token: res.token, user: res.user, permissions: res.permissions });
   },
 
@@ -410,12 +446,14 @@ export const erpApi = {
   },
 
   googleLogin: (body: { email: string; otp?: string; pin?: string }) => {
-    const res = resolvePinProfile(body.pin || '6666')!;
+    const res = body.pin ? resolvePinProfile(body.pin) : null;
+    if (!res) return Promise.reject(new ErpApiError('PIN tidak sesuai atau akun tidak aktif.', 401));
     return ok({ token: res.token, user: res.user, permissions: res.permissions, firstActivation: false });
   },
 
   googleSso: (_body: { accessToken: string }) => {
-    const res = resolvePinProfile('6666')!;
+    const res = resolvePinProfile('6666');
+    if (!res) return Promise.reject(new ErpApiError('Akun Super Admin tidak aktif atau sudah dihapus.', 401));
     return ok({ token: res.token, user: res.user, permissions: res.permissions, autoProvisioned: false });
   },
 
@@ -2369,8 +2407,12 @@ export const erpApi = {
   getRolePermissions: (_token: string, roleId: string) => {
     const db = loadLocalErpDb();
     const role = db.roles.find((r) => r.id === roleId);
-    const perms = db.rolePermissions[roleId] ?? buildPermissionsForRole(role?.code ?? 'USER');
-    return ok({ permissions: perms });
+    const stored = db.rolePermissions[roleId];
+    if (stored) return ok({ permissions: stored });
+    // Master pernah terisi lalu permissions/role dikosongkan: jangan
+    // hidupkan permissions default. Default hanya bootstrap awal.
+    if (hasEverHadUsers(db) || db.users.length > 0) return ok({ permissions: [] });
+    return ok({ permissions: buildPermissionsForRole(role?.code ?? 'USER') });
   },
 
   saveRolePermissions: (token: string, roleId: string, permissions: RolePermissionEntry[]) => {
@@ -2397,8 +2439,11 @@ export const erpApi = {
   // Settings, Dashboard Access Rules & Logs
   getDashboardAccessRules: (_token: string) => ok({ rules: loadLocalErpDb().dashboardAccessRules }),
 
-  updateDashboardAccessRules: (_token: string, rules: DashboardAccessRules) => {
+  updateDashboardAccessRules: (token: string, rules: DashboardAccessRules) => {
     const db = loadLocalErpDb();
+    if (!isAdminRole(getActorFromToken(db, token))) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat mengubah hak akses dashboard.', 403));
+    }
     const normalized = normalizeDashboardAccessRules(rules);
     db.dashboardAccessRules = normalized;
     saveLocalErpDb(db, 'dashboard-access-rules');
@@ -2407,8 +2452,11 @@ export const erpApi = {
 
   getSettings: (_token: string) => ok({ settings: loadLocalErpDb().settings }),
 
-  updateSettings: (_token: string, body: Partial<AppSettings>) => {
+  updateSettings: (token: string, body: Partial<AppSettings>) => {
     const db = loadLocalErpDb();
+    if (!isAdminRole(getActorFromToken(db, token))) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat mengubah pengaturan.', 403));
+    }
     db.settings = { ...db.settings, ...body };
     saveLocalErpDb(db, 'settings-update');
     return ok({ updated: true });

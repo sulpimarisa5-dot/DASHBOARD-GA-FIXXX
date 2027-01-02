@@ -16,10 +16,11 @@ import {
 } from './localErpStore';
 import {
   loadPdfSignatureConfig,
+  PDF_SIGNATURE_STORAGE_KEY,
   savePdfSignatureConfig,
   type PdfSignatureConfig,
 } from './pdfSignatureSettings';
-import { syncKvValueToCloud } from './realtimeSync';
+import { canonicalHash, getSyncStatus, syncKvValueToCloud, waitForInitialSync } from './realtimeSync';
 
 export const GSHEETS_CONFIG_STORAGE_KEY = 'mhkn_ga_gsheets_config_v1';
 export const GSHEETS_LOGS_STORAGE_KEY = 'mhkn_ga_gsheets_logs_v1';
@@ -52,6 +53,11 @@ export interface SyncActionResult {
   syncedRows: number;
   timestampLabel: string;
   logEntry: GoogleSheetsSyncLogEntry;
+  /** Sebagian edit/hapus Sheets tidak diterapkan; ok=false, data lain tetap diterapkan. */
+  partial?: boolean;
+  /** Auto-sync ditahan (belum terbukti versi terbaru); bukan kegagalan permanen. */
+  held?: boolean;
+  issues?: string[];
 }
 
 export function isValidAppsScriptUrl(url: string): boolean {
@@ -155,6 +161,148 @@ export function clearGoogleSheetsLogs(): void {
   window.localStorage.removeItem(GSHEETS_LOGS_STORAGE_KEY);
 }
 
+
+// ---------------------------------------------------------------------------
+// Baseline Sheets per perangkat: versi snapshot terakhir yang TERBUKTI sudah
+// dilihat perangkat ini (push/pull berhasil), beserta id+hash record saat
+// itu. Tanpa baseline, perangkat basi tidak bisa membedakan "record dihapus
+// di Sheets" dari "record lokal baru yang belum pernah ke Sheets", dan
+// auto-push tidak bisa membuktikan spreadsheet belum berubah di perangkat
+// lain. Baseline hanya maju setelah push/pull tuntas tanpa isu parsial.
+// ---------------------------------------------------------------------------
+export const GSHEETS_BASELINE_STORAGE_KEY = 'mhkn_ga_gsheets_baseline_v1';
+
+export interface SheetsSyncBaseline {
+  scriptUrl: string;
+  /** Versi CAS dari Code.gs baru; null bila deployment lama belum punya. */
+  syncVersion: number | null;
+  /** stateSnapshot.updatedAt terakhir yang terbukti dilihat perangkat ini. */
+  stateUpdatedAt: string | null;
+  recordHashes: Record<string, Record<string, string>>;
+  checklistHashes: Record<string, string>;
+  savedAt: string;
+}
+
+export function loadSheetsBaseline(scriptUrl: string): SheetsSyncBaseline | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(GSHEETS_BASELINE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SheetsSyncBaseline;
+    if (!parsed || parsed.scriptUrl !== scriptUrl) return null;
+    return {
+      ...parsed,
+      syncVersion: typeof parsed.syncVersion === 'number' ? parsed.syncVersion : null,
+      stateUpdatedAt: parsed.stateUpdatedAt ?? null,
+      recordHashes: parsed.recordHashes ?? {},
+      checklistHashes: parsed.checklistHashes ?? {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSheetsBaseline(baseline: SheetsSyncBaseline): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GSHEETS_BASELINE_STORAGE_KEY, JSON.stringify(baseline));
+  } catch {
+    // Kuota penuh: baseline tidak tersimpan berarti auto-push berikutnya
+    // ditahan (aman), bukan menimpa spreadsheet membabi buta.
+  }
+}
+
+export interface AutoPushGateInput {
+  cloud: {
+    initialSyncComplete: boolean;
+    dataCompleteness: 'loading' | 'complete' | 'partial' | 'error' | 'local-only';
+    incompleteSources?: string[];
+  };
+  baseline: Pick<SheetsSyncBaseline, 'syncVersion' | 'stateUpdatedAt'> | null;
+  remote: {
+    /** undefined = deployment Code.gs lama (belum melaporkan versi CAS). */
+    syncVersion?: number | null;
+    stateUpdatedAt?: string | null;
+    hasSnapshot: boolean;
+  };
+}
+
+/**
+ * Gerbang auto-push: hanya boleh menimpa seluruh spreadsheet bila (1)
+ * snapshot cloud selesai diterapkan dan terbukti lengkap (data lokal =
+ * versi terbaru, bukan basis kosong/basi) dan (2) versi Sheets saat ini
+ * sama dengan baseline yang sudah dilihat perangkat ini. Selain itu tahan
+ * dan tampilkan sebagai sync tertahan/gagal, jangan menimpa.
+ */
+export function decideAutoPushGate(input: AutoPushGateInput): { allowed: boolean; reason: string } {
+  const { cloud, baseline, remote } = input;
+  if (cloud.dataCompleteness !== 'complete' && cloud.dataCompleteness !== 'local-only') {
+    const detail = cloud.incompleteSources?.length ? ` (${cloud.incompleteSources.join(', ')})` : '';
+    return {
+      allowed: false,
+      reason: `snapshot cloud belum terbukti lengkap${detail}; auto-push ditahan agar data basi/kosong tidak menimpa Google Sheets`,
+    };
+  }
+  if (!cloud.initialSyncComplete && cloud.dataCompleteness !== 'local-only') {
+    return { allowed: false, reason: 'snapshot cloud awal belum selesai diterapkan; auto-push ditahan' };
+  }
+  if (typeof remote.syncVersion === 'number') {
+    if (remote.syncVersion === 0 && !remote.hasSnapshot) return { allowed: true, reason: 'spreadsheet masih kosong' };
+    if (baseline && baseline.syncVersion === remote.syncVersion) {
+      return { allowed: true, reason: 'versi Sheets sama dengan baseline perangkat ini' };
+    }
+    return {
+      allowed: false,
+      reason: `versi Google Sheets (${remote.syncVersion}) belum pernah dimuat perangkat ini (baseline ${baseline?.syncVersion ?? 'tidak ada'}); auto-push ditahan, tarik data (pull) terlebih dahulu`,
+    };
+  }
+  // Deployment Code.gs lama: bandingkan updatedAt snapshot.
+  if (!remote.hasSnapshot) {
+    if (baseline?.stateUpdatedAt) {
+      return { allowed: false, reason: 'snapshot Google Sheets yang sebelumnya ada kini hilang; auto-push ditahan, periksa spreadsheet / pull manual' };
+    }
+    return { allowed: true, reason: 'spreadsheet belum punya snapshot' };
+  }
+  if (baseline && remote.stateUpdatedAt && baseline.stateUpdatedAt === remote.stateUpdatedAt) {
+    return { allowed: true, reason: 'snapshot Sheets sama dengan baseline perangkat ini' };
+  }
+  return {
+    allowed: false,
+    reason: 'snapshot Google Sheets berubah sejak terakhir dimuat perangkat ini; auto-push ditahan, tarik data (pull) terlebih dahulu',
+  };
+}
+
+/**
+ * Penghapusan manual-pull berbasis baseline: record yang ada di baseline
+ * tetapi absen di Sheets dihapus lokal HANYA bila isinya belum berubah
+ * lokal sejak baseline. Berubah lokal + dihapus di Sheets = konflik:
+ * record dipertahankan dan dilaporkan sebagai kegagalan parsial, bukan
+ * dihapus diam-diam dan bukan diklaim berhasil. Record lokal yang tidak
+ * ada di baseline (baru, belum pernah ke Sheets) selalu dipertahankan.
+ */
+export function applyManualCollectionDeletes<T extends { id: string }>(
+  local: T[],
+  incomingIds: ReadonlySet<string>,
+  baselineHashes: Record<string, string> | undefined,
+  hashOf: (record: T) => string = (r) => canonicalHash(r),
+): { records: T[]; deletedIds: string[]; conflictIds: string[] } {
+  if (!baselineHashes) return { records: local, deletedIds: [], conflictIds: [] };
+  const deletedIds: string[] = [];
+  const conflictIds: string[] = [];
+  const records = local.filter((r) => {
+    if (!r || typeof r.id !== 'string' || incomingIds.has(r.id)) return true;
+    const baseHash = baselineHashes[r.id];
+    if (baseHash === undefined) return true;
+    if (hashOf(r) === baseHash) {
+      deletedIds.push(r.id);
+      return false;
+    }
+    conflictIds.push(r.id);
+    return true;
+  });
+  return { records, deletedIds, conflictIds };
+}
+
 function collectAllSavedDivisionChecklists(divisionId: ChecklistDivisionId): DivisionDailyChecklistState[] {
   const today = getLocalIsoDate();
   const prefix = `mhkn_ga_div_checklist_v1_${divisionId}_`;
@@ -242,7 +390,7 @@ export function generateAppsScriptCode(): string {
  */
 
 var APP_ID = 'DASHBOARD_GA_MHKN';
-var APP_VERSION = '2.0';
+var APP_VERSION = '2.1';
 var SHEET_NAMES = [
   'Checklist_Security',
   'Checklist_Patroli_Keamanan',
@@ -256,6 +404,31 @@ var SHEET_NAMES = [
   'Panduan_Kode_Sync'
 ];
 var STATE_SHEET_NAME = '_MHKN_Sync_State';
+var META_SHEET_NAME = '_MHKN_Sync_Meta';
+
+// Versi CAS spreadsheet: naik setiap push berhasil. Client auto-push wajib
+// mengirim expectedSyncVersion = versi yang sudah dimuatnya; bila
+// spreadsheet sudah berubah (perangkat lain lebih dulu masuk), push ditolak
+// sebagai konflik, bukan menimpa seluruh isi spreadsheet.
+function getSyncMeta(ss) {
+  var sheet = ss.getSheetByName(META_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return { syncVersion: 0, stateUpdatedAt: null };
+  var values = sheet.getRange(2, 1, 1, 2).getValues()[0];
+  return {
+    syncVersion: Number(values[0]) || 0,
+    stateUpdatedAt: values[1] ? String(values[1]) : null
+  };
+}
+
+function setSyncMeta(ss, syncVersion, stateUpdatedAt) {
+  var sheet = getOrCreateSheet(ss, META_SHEET_NAME);
+  sheet.clearContents();
+  sheet.getRange(1, 1, 2, 2).setValues([
+    ['SyncVersion', 'StateUpdatedAt'],
+    [syncVersion, stateUpdatedAt || '']
+  ]);
+  try { sheet.hideSheet(); } catch (err) { /* abaikan */ }
+}
 
 function jsonResponse(obj) {
   return ContentService
@@ -379,12 +552,16 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     if (action === 'ping') {
+      var pingMeta = getSyncMeta(ss);
       return jsonResponse({
         ok: true,
         app: APP_ID,
         version: APP_VERSION,
         spreadsheetName: ss.getName(),
         sheets: ss.getSheets().map(function (s) { return s.getName(); }),
+        syncVersion: pingMeta.syncVersion,
+        stateUpdatedAt: pingMeta.stateUpdatedAt,
+        hasSnapshot: pingMeta.syncVersion > 0 || !!ss.getSheetByName(STATE_SHEET_NAME),
         serverTime: new Date().toISOString()
       });
     }
@@ -400,6 +577,7 @@ function doGet(e) {
         totalRows += list.length;
       }
       var stateSnapshot = loadStateSnapshot(ss);
+      var pullMeta = getSyncMeta(ss);
       return jsonResponse({
         ok: true,
         app: APP_ID,
@@ -407,7 +585,10 @@ function doGet(e) {
         pulledAt: new Date().toISOString(),
         totalRows: totalRows,
         sheets: dataSheets,
-        stateSnapshot: stateSnapshot
+        stateSnapshot: stateSnapshot,
+        syncVersion: pullMeta.syncVersion,
+        stateUpdatedAt: pullMeta.stateUpdatedAt ||
+          (stateSnapshot && stateSnapshot.updatedAt ? String(stateSnapshot.updatedAt) : null)
       });
     }
 
@@ -432,6 +613,20 @@ function doPost(e) {
     var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var payload = JSON.parse(rawBody);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var metaBefore = getSyncMeta(ss);
+    if (payload.expectedSyncVersion !== undefined &&
+        payload.expectedSyncVersion !== null &&
+        Number(payload.expectedSyncVersion) !== metaBefore.syncVersion) {
+      return jsonResponse({
+        ok: false,
+        app: APP_ID,
+        conflict: true,
+        syncVersion: metaBefore.syncVersion,
+        stateUpdatedAt: metaBefore.stateUpdatedAt,
+        error: 'Konflik versi: Google Sheets sudah berubah (versi ' + metaBefore.syncVersion +
+          ') sejak terakhir dimuat perangkat ini. Tarik data (pull) terlebih dahulu; push ditolak agar tidak menimpa.'
+      });
+    }
     var sheetsPayload = payload.sheets || {};
     var syncedRows = 0;
 
@@ -446,6 +641,10 @@ function doPost(e) {
       saveStateSnapshot(ss, payload.stateSnapshot);
     }
 
+    var nextVersion = metaBefore.syncVersion + 1;
+    var snapshotUpdatedAt = (payload.stateSnapshot && payload.stateSnapshot.updatedAt)
+      ? String(payload.stateSnapshot.updatedAt) : new Date().toISOString();
+    setSyncMeta(ss, nextVersion, snapshotUpdatedAt);
     SpreadsheetApp.flush();
 
     return jsonResponse({
@@ -453,6 +652,8 @@ function doPost(e) {
       app: APP_ID,
       version: APP_VERSION,
       syncedRows: syncedRows,
+      syncVersion: nextVersion,
+      stateUpdatedAt: snapshotUpdatedAt,
       updatedAt: new Date().toISOString()
     });
   } catch (err) {
@@ -876,122 +1077,443 @@ export async function testAndValidateScriptUrl(rawUrl: string): Promise<SyncActi
   }
 }
 
+// ---------------------------------------------------------------------------
+// Gerbang basis cloud + serialisasi operasi Sheets.
+// Edit/pull/push sebelum snapshot cloud selesai diterapkan berangkat dari
+// basis kosong/basi: hasilnya tidak boleh menimpa data yang lebih dulu
+// masuk cloud/Sheets. Auto-sync ditahan (held, terlihat gagal/tertahan di
+// log+config, dicoba lagi terkoalesi setelah snapshot terbukti lengkap);
+// operasi manual menunggu snapshot, dan gagal jujur bila tidak kunjung
+// selesai, bukan menerapkan dari basis kosong.
+// ---------------------------------------------------------------------------
+let sheetsOpChain: Promise<unknown> = Promise.resolve();
+function withSheetsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = sheetsOpChain.then(fn, fn);
+  sheetsOpChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+let heldRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let heldRetryRequest: { url: string; title: string; kind: 'push' | 'pull' } | null = null;
+let heldLoggedKey = '';
+// Auto-push yang tertahan karena versi Sheets: dilanjutkan sekali setelah
+// pull berhasil memajukan baseline, tanpa menunggu mutasi berikutnya.
+let pendingAutoPushAfterPull: { url: string; title: string } | null = null;
+
+function cloudSettledForAuto(): { settled: boolean; reason: string } {
+  const status = getSyncStatus();
+  const gate = decideAutoPushGate({
+    cloud: status,
+    baseline: { syncVersion: 0, stateUpdatedAt: null },
+    remote: { syncVersion: 0, hasSnapshot: false },
+  });
+  return { settled: gate.allowed, reason: gate.reason };
+}
+
+function scheduleHeldAutoRetry(url: string, title: string, kind: 'push' | 'pull'): void {
+  heldRetryRequest = { url, title, kind };
+  if (heldRetryTimer) return;
+  const tick = () => {
+    heldRetryTimer = null;
+    const req = heldRetryRequest;
+    if (!req) return;
+    const cfg = loadGoogleSheetsConfig();
+    if (!cfg.autoSync || cfg.scriptUrl !== req.url) {
+      heldRetryRequest = null;
+      return;
+    }
+    if (!cloudSettledForAuto().settled) {
+      heldRetryTimer = setTimeout(tick, 5000);
+      return;
+    }
+    heldRetryRequest = null;
+    if (req.kind === 'push') {
+      void pushAllDataToGoogleSheets(req.url, req.title, { autoPush: true }).catch(() => {});
+    } else {
+      void pullAllDataFromGoogleSheets(req.url, {
+        actionTitle: req.title,
+        autoPull: true,
+      }).catch(() => {});
+    }
+  };
+  heldRetryTimer = setTimeout(tick, 5000);
+}
+
+async function waitCloudSnapshotApplied(timeoutMs = 20000): Promise<boolean> {
+  const status = getSyncStatus();
+  if (status.dataCompleteness === 'local-only' || status.initialSyncComplete) return true;
+  return Promise.race([
+    waitForInitialSync(),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs)),
+  ]);
+}
+
+function makeSyncResult(args: {
+  ok: boolean;
+  message: string;
+  actionTitle: string;
+  url: string;
+  started: number;
+  now: Date;
+  syncedRows?: number;
+  partial?: boolean;
+  held?: boolean;
+  issues?: string[];
+  logStatus?: 'OK' | 'ERR';
+  updateConfig?: boolean;
+  syncConfigToCloud?: boolean;
+}): SyncActionResult {
+  const durationMs = Math.max(1, Math.round(performance.now() - args.started));
+  const tsLabel = formatIndonesianLogTimestamp(args.now);
+  const entry: GoogleSheetsSyncLogEntry = {
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    status: args.logStatus ?? (args.ok ? 'OK' : 'ERR'),
+    actionTitle: args.actionTitle,
+    summary: args.message,
+    endpointHint: truncateEndpointHint(args.url),
+    durationMs,
+    timestampLabel: tsLabel,
+    createdAt: args.now.toISOString(),
+  };
+  appendGoogleSheetsLog(entry);
+  if (args.updateConfig !== false && isValidAppsScriptUrl(args.url)) {
+    const cfg = loadGoogleSheetsConfig();
+    saveGoogleSheetsConfig(
+      {
+        ...cfg,
+        scriptUrl: args.url,
+        lastSyncAt: args.now.toISOString(),
+        lastSyncTimeLabel: formatIndonesianTimeDots(args.now),
+        lastMessage: args.message,
+        lastOk: args.ok,
+      },
+      { syncToCloud: args.syncConfigToCloud ?? args.ok },
+    );
+  }
+  return {
+    ok: args.ok,
+    message: args.message,
+    durationMs,
+    syncedRows: args.syncedRows ?? 0,
+    timestampLabel: tsLabel,
+    logEntry: entry,
+    partial: args.partial,
+    held: args.held,
+    issues: args.issues,
+  };
+}
+
+function heldResult(args: {
+  url: string;
+  title: string;
+  started: number;
+  now: Date;
+  reason: string;
+  retryWhenCloudSettles: boolean;
+  kind: 'push' | 'pull';
+}): SyncActionResult {
+  const message = `Sinkronisasi ditahan: ${args.reason}. Data lokal tidak ditimpa dan Google Sheets tidak diubah.`;
+  if (args.retryWhenCloudSettles) scheduleHeldAutoRetry(args.url, args.title, args.kind);
+  else if (args.kind === 'push') pendingAutoPushAfterPull = { url: args.url, title: args.title };
+  // Log sekali per episode penahanan agar mutasi beruntun tidak membanjiri
+  // riwayat; status tertahan tetap terlihat di config/log terakhir.
+  const key = `${args.kind}:${args.url}:${args.reason}`;
+  if (heldLoggedKey === key) {
+    const durationMs = Math.max(1, Math.round(performance.now() - args.started));
+    return {
+      ok: false,
+      message,
+      durationMs,
+      syncedRows: 0,
+      timestampLabel: formatIndonesianLogTimestamp(args.now),
+      logEntry: loadGoogleSheetsLogs()[0] ?? {
+        id: `log-${Date.now()}`,
+        status: 'ERR',
+        actionTitle: args.title,
+        summary: message,
+        endpointHint: truncateEndpointHint(args.url),
+        durationMs,
+        timestampLabel: formatIndonesianLogTimestamp(args.now),
+        createdAt: args.now.toISOString(),
+      },
+      held: true,
+      issues: [args.reason],
+    };
+  }
+  heldLoggedKey = key;
+  return makeSyncResult({
+    ok: false,
+    message,
+    actionTitle: args.title,
+    url: args.url,
+    started: args.started,
+    now: args.now,
+    held: true,
+    issues: [args.reason],
+    syncConfigToCloud: false,
+  });
+}
+
+async function fetchRemoteSheetsVersion(url: string): Promise<{
+  syncVersion?: number | null;
+  stateUpdatedAt: string | null;
+  hasSnapshot: boolean;
+}> {
+  const pingRes = await fetch(`${url}?action=ping&t=${Date.now()}`, {
+    method: 'GET',
+    redirect: 'follow',
+    cache: 'no-store',
+  });
+  const pingText = await pingRes.text();
+  let ping: {
+    ok?: boolean;
+    syncVersion?: number;
+    stateUpdatedAt?: string | null;
+    hasSnapshot?: boolean;
+    error?: string;
+  } | null = null;
+  try { ping = JSON.parse(pingText); } catch { ping = null; }
+  if (!pingRes.ok || !ping || ping.ok !== true) {
+    throw new Error(ping?.error || `Gagal memeriksa versi Google Sheets (HTTP ${pingRes.status}).`);
+  }
+  if (typeof ping.syncVersion === 'number') {
+    return {
+      syncVersion: ping.syncVersion,
+      stateUpdatedAt: ping.stateUpdatedAt ?? null,
+      hasSnapshot: Boolean(ping.hasSnapshot) || ping.syncVersion > 0,
+    };
+  }
+  // Deployment Code.gs lama belum melaporkan versi: baca snapshot untuk
+  // membandingkan updatedAt dengan baseline sebelum menimpa apa pun.
+  const pullRes = await fetch(`${url}?action=pull&t=${Date.now()}`, {
+    method: 'GET',
+    redirect: 'follow',
+    cache: 'no-store',
+  });
+  const pullText = await pullRes.text();
+  let pull: {
+    ok?: boolean;
+    syncVersion?: number;
+    stateUpdatedAt?: string | null;
+    stateSnapshot?: { updatedAt?: string } | null;
+    error?: string;
+  } | null = null;
+  try { pull = JSON.parse(pullText); } catch { pull = null; }
+  if (!pullRes.ok || !pull || pull.ok !== true) {
+    throw new Error(pull?.error || `Gagal memeriksa snapshot Google Sheets (HTTP ${pullRes.status}).`);
+  }
+  return {
+    syncVersion: typeof pull.syncVersion === 'number' ? pull.syncVersion : undefined,
+    stateUpdatedAt: pull.stateUpdatedAt ?? pull.stateSnapshot?.updatedAt ?? null,
+    hasSnapshot: Boolean(pull.stateSnapshot),
+  };
+}
+
+function baselineFromDataset(
+  url: string,
+  dataset: ReturnType<typeof buildNineSheetsDataset>,
+  syncVersion: number | null,
+): SheetsSyncBaseline {
+  const recordHashes: Record<string, Record<string, string>> = {};
+  for (const [col, records] of Object.entries(dataset.stateSnapshot.dbCore)) {
+    if (!Array.isArray(records)) continue;
+    recordHashes[col] = {};
+    for (const r of records as Array<{ id?: unknown }>) {
+      if (r && typeof r.id === 'string' && r.id) recordHashes[col][r.id] = canonicalHash(r);
+    }
+  }
+  const checklistHashes: Record<string, string> = {};
+  for (const [divId, list] of Object.entries(dataset.stateSnapshot.divisionChecklists)) {
+    for (const st of list) checklistHashes[`${divId}:${st.dateIso}`] = checklistContentHash(st);
+  }
+  return {
+    scriptUrl: url,
+    syncVersion,
+    stateUpdatedAt: dataset.stateSnapshot.updatedAt,
+    recordHashes,
+    checklistHashes,
+    savedAt: new Date().toISOString(),
+  };
+}
+
+function baselineFromLocalAfterPull(
+  url: string,
+  outcome: HydrateOutcome,
+  syncVersion: number | null,
+  stateUpdatedAt: string | null,
+): SheetsSyncBaseline {
+  const db = loadLocalErpDb();
+  const recordHashes: Record<string, Record<string, string>> = {};
+  for (const [col, ids] of Object.entries(outcome.recordIds)) {
+    const records = (db as unknown as Record<string, Array<{ id: string }>>)[col] ?? [];
+    const byId = new Map(records.map((r) => [r.id, r]));
+    recordHashes[col] = {};
+    for (const id of ids) {
+      const record = byId.get(id);
+      if (record) recordHashes[col][id] = canonicalHash(record);
+    }
+  }
+  const checklistHashes: Record<string, string> = {};
+  for (const key of outcome.checklistKeys) {
+    const [divId, dateIso] = key.split(':') as [ChecklistDivisionId, string];
+    if (divId && dateIso) {
+      checklistHashes[key] = checklistContentHash(loadDivisionChecklistState(divId, dateIso, ''));
+    }
+  }
+  return {
+    scriptUrl: url,
+    syncVersion,
+    stateUpdatedAt,
+    recordHashes,
+    checklistHashes,
+    savedAt: new Date().toISOString(),
+  };
+}
+
 export async function pushAllDataToGoogleSheets(
   rawUrl: string,
   actionTitle = 'Push ke Sheets',
+  options?: { autoPush?: boolean },
 ): Promise<SyncActionResult> {
   const cleanUrl = (rawUrl || '').trim();
+  const autoPush = options?.autoPush ?? actionTitle.startsWith('Auto-Sync');
   const started = performance.now();
   const now = new Date();
-  const tsLabel = formatIndonesianLogTimestamp(now);
 
   if (!isValidAppsScriptUrl(cleanUrl)) {
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'ERR',
-      actionTitle,
-      summary: 'URL Web App /exec belum dikonfigurasi.',
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-    return {
+    return makeSyncResult({
       ok: false,
       message: 'Simpan URL Web App Google Apps Script (/exec) yang valid terlebih dahulu.',
-      durationMs,
-      syncedRows: 0,
-      timestampLabel: tsLabel,
-      logEntry: entry,
-    };
+      actionTitle,
+      url: cleanUrl,
+      started,
+      now,
+      updateConfig: false,
+    });
   }
 
-  try {
-    const dataset = buildNineSheetsDataset();
-    const res = await fetch(cleanUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      body: JSON.stringify({
-        app: 'DASHBOARD_GA_MHKN',
-        action: 'push',
-        pushedAt: now.toISOString(),
-        sheets: dataset.sheets,
-        stateSnapshot: dataset.stateSnapshot,
-      }),
-    });
-    const text = await res.text();
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-
-    let parsed: { ok?: boolean; syncedRows?: number; error?: string } | null = null;
+  return withSheetsLock(async () => {
     try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
+      const status = getSyncStatus();
+      if (autoPush) {
+        const cloudGate = decideAutoPushGate({
+          cloud: status,
+          baseline: { syncVersion: 0, stateUpdatedAt: null },
+          remote: { syncVersion: 0, hasSnapshot: false },
+        });
+        if (!cloudGate.allowed) {
+          return heldResult({
+            url: cleanUrl, title: actionTitle, started, now,
+            reason: cloudGate.reason, retryWhenCloudSettles: true, kind: 'push',
+          });
+        }
+      } else if (!(await waitCloudSnapshotApplied())) {
+        return makeSyncResult({
+          ok: false,
+          message: 'Push dibatalkan: snapshot cloud awal belum selesai diterapkan, data lokal belum terbukti versi terbaru. Tunggu sinkronisasi cloud selesai lalu coba lagi; Google Sheets tidak diubah.',
+          actionTitle, url: cleanUrl, started, now, held: true, syncConfigToCloud: false,
+        });
+      }
+
+      const baseline = loadSheetsBaseline(cleanUrl);
+      let expectedSyncVersion: number | undefined;
+      if (autoPush) {
+        // Bukti versi Sheets terbaru sudah dimuat perangkat ini, diperiksa
+        // tepat sebelum menimpa seluruh spreadsheet.
+        const remote = await fetchRemoteSheetsVersion(cleanUrl);
+        const gate = decideAutoPushGate({ cloud: getSyncStatus(), baseline, remote });
+        if (!gate.allowed) {
+          return heldResult({
+            url: cleanUrl, title: actionTitle, started, now,
+            reason: gate.reason, retryWhenCloudSettles: false, kind: 'push',
+          });
+        }
+        expectedSyncVersion = typeof remote.syncVersion === 'number'
+          ? remote.syncVersion
+          : baseline?.syncVersion ?? undefined;
+      } else {
+        // Push manual = keputusan eksplisit pengguna, tetapi tetap CAS
+        // terhadap versi yang terlihat saat ini agar push perangkat lain
+        // yang masuk di tengah jalan tidak tertimpa diam-diam.
+        try {
+          const remote = await fetchRemoteSheetsVersion(cleanUrl);
+          expectedSyncVersion = typeof remote.syncVersion === 'number' ? remote.syncVersion : undefined;
+        } catch {
+          expectedSyncVersion = baseline?.syncVersion ?? undefined;
+        }
+      }
+
+      const dataset = buildNineSheetsDataset();
+      const res = await fetch(cleanUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          app: 'DASHBOARD_GA_MHKN',
+          action: 'push',
+          pushedAt: now.toISOString(),
+          expectedSyncVersion,
+          sheets: dataset.sheets,
+          stateSnapshot: dataset.stateSnapshot,
+        }),
+      });
+      const text = await res.text();
+      let parsed: {
+        ok?: boolean;
+        syncedRows?: number;
+        syncVersion?: number;
+        stateUpdatedAt?: string;
+        conflict?: boolean;
+        error?: string;
+      } | null = null;
+      try { parsed = JSON.parse(text); } catch { parsed = null; }
+
+      if (!res.ok || !parsed || parsed.ok !== true) {
+        const errDetail = parsed?.error || `HTTP ${res.status} saat mengirim data ke Google Sheets.`;
+        if (parsed?.conflict) {
+          return heldResult({
+            url: cleanUrl, title: actionTitle, started, now,
+            reason: errDetail, retryWhenCloudSettles: false, kind: 'push',
+          });
+        }
+        return makeSyncResult({
+          ok: false, message: errDetail, actionTitle, url: cleanUrl, started, now,
+          syncConfigToCloud: false,
+        });
+      }
+
+      heldLoggedKey = '';
+      if (pendingAutoPushAfterPull?.url === cleanUrl) pendingAutoPushAfterPull = null;
+      const syncVersion = typeof parsed.syncVersion === 'number' ? parsed.syncVersion : null;
+      saveSheetsBaseline(baselineFromDataset(cleanUrl, dataset, syncVersion));
+      const syncedRows = parsed.syncedRows ?? dataset.totalRows;
+      const completenessWarning = !autoPush && status.dataCompleteness !== 'complete' &&
+        status.dataCompleteness !== 'local-only'
+        ? ` Peringatan: snapshot cloud berstatus ${status.dataCompleteness}` +
+          (status.incompleteSources.length ? ` (${status.incompleteSources.join(', ')})` : '') +
+          ', push manual tetap dijalankan atas permintaan pengguna.'
+        : '';
+      const msg = `Berhasil mengirim ${syncedRows} baris data (9 sheet GA MHKN) ke Google Sheets.${completenessWarning}`;
+      return makeSyncResult({
+        ok: true, message: msg, actionTitle, url: cleanUrl, started, now, syncedRows,
+      });
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : 'Gagal mengirim data ke Google Sheets.';
+      if (autoPush) {
+        return heldResult({
+          url: cleanUrl, title: actionTitle, started, now,
+          reason: `versi Google Sheets tidak bisa diverifikasi (${errText})`,
+          retryWhenCloudSettles: false, kind: 'push',
+        });
+      }
+      return makeSyncResult({
+        ok: false, message: errText, actionTitle, url: cleanUrl, started, now,
+        syncConfigToCloud: false,
+      });
     }
-
-    if (!res.ok || !parsed || parsed.ok !== true) {
-      const errDetail = parsed?.error || `HTTP ${res.status} saat mengirim data ke Google Sheets.`;
-      const entry: GoogleSheetsSyncLogEntry = {
-        id: `log-${Date.now()}`,
-        status: 'ERR',
-        actionTitle,
-        summary: errDetail,
-        endpointHint: truncateEndpointHint(cleanUrl),
-        durationMs,
-        timestampLabel: tsLabel,
-        createdAt: now.toISOString(),
-      };
-      appendGoogleSheetsLog(entry);
-      return { ok: false, message: errDetail, durationMs, syncedRows: 0, timestampLabel: tsLabel, logEntry: entry };
-    }
-
-    const syncedRows = parsed.syncedRows ?? dataset.totalRows;
-    const msg = `Berhasil mengirim ${syncedRows} baris data (9 sheet GA MHKN) ke Google Sheets.`;
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'OK',
-      actionTitle,
-      summary: `${syncedRows} baris tersinkron (Checklist, 9 Bagian, SLA, Inspeksi & PDF)`,
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-
-    const cfg = loadGoogleSheetsConfig();
-    saveGoogleSheetsConfig({
-      ...cfg,
-      scriptUrl: cleanUrl,
-      lastSyncAt: now.toISOString(),
-      lastSyncTimeLabel: formatIndonesianTimeDots(now),
-      lastMessage: msg,
-      lastOk: true,
-    });
-
-    return { ok: true, message: msg, durationMs, syncedRows, timestampLabel: tsLabel, logEntry: entry };
-  } catch (err) {
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-    const errText = err instanceof Error ? err.message : 'Gagal mengirim data ke Google Sheets.';
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'ERR',
-      actionTitle,
-      summary: errText,
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-    return { ok: false, message: errText, durationMs, syncedRows: 0, timestampLabel: tsLabel, logEntry: entry };
-  }
+  });
 }
+
 
 // Pull (terutama auto-pull awal sesi) tidak boleh mengosongkan data lokal:
 // array kosong/bukan array dari Sheets tidak pernah menimpa data yang ada,
@@ -1005,14 +1527,21 @@ export function mergePulledRecords<T extends { id: string }>(
   local: T[],
   incoming: unknown,
   preferIncomingOnTie = true,
+  options?: {
+    /**
+     * Field yang benar-benar terwakili di baris sheet: nilai kosongnya
+     * berarti pengosongan manual dan harus diterapkan pada pull manual.
+     * Field kosong di luar daftar dipertahankan dari lokal (field
+     * lokal-saja: lampiran, checklist, dsb).
+     */
+    authoritativeFields?: readonly string[];
+  },
 ): T[] {
-  if (!Array.isArray(incoming) || incoming.length === 0) return local;
-  const tsOf = (r: unknown): number => {
-    const rec = r as { updatedAt?: unknown; createdAt?: unknown } | null;
-    const raw = rec?.updatedAt ?? rec?.createdAt;
-    const ms = typeof raw === 'string' ? Date.parse(raw) : NaN;
-    return Number.isFinite(ms) ? ms : 0;
-  };
+  if (!Array.isArray(incoming)) return local;
+  // Array kosong pada auto-pull tidak pernah mengosongkan lokal. Pada pull
+  // manual, penghapusan ditangani applyManualCollectionDeletes berbasis
+  // baseline (bukan di sini), jadi union di sini tetap aman.
+  if (incoming.length === 0) return local;
   const byId = new Map<string, T>();
   const withoutId: T[] = [];
   const seenJson = new Set<string>();
@@ -1039,19 +1568,28 @@ export function mergePulledRecords<T extends { id: string }>(
       byId.set(r.id, r);
       continue;
     }
-    const prevTs = tsOf(prev);
-    const nextTs = tsOf(r);
     if (!preferIncomingOnTie) {
       // Auto-pull: lokal selalu menang untuk id yang sudah ada, termasuk
       // bila snapshot Sheets tampak lebih baru tetapi lebih miskin field.
+      // Pull tidak pernah menimpa data lokal yang lebih baru.
       continue;
     }
-    if (nextTs !== prevTs && nextTs > 0 && prevTs > 0 && nextTs < prevTs) continue;
-    // Pull manual: sel Sheets menang, field lokal yang tidak ada/kosong
-    // di baris sheet (lampiran, checklist, dsb.) tetap dipertahankan.
+    // Pull manual: Sheets menang (termasuk edit/pengosongan sel dan versi
+    // snapshot yang lebih lama dari lokal, karena pengguna memintanya),
+    // field lokal-saja yang tidak terwakili dipertahankan.
+    const authoritative = options?.authoritativeFields
+      ? new Set(options.authoritativeFields)
+      : null;
     const merged = { ...(prev as Record<string, unknown>) } as Record<string, unknown>;
-    for (const [k,v] of Object.entries(r as Record<string, unknown>)) {
-      if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v)&&v.length===0)) merged[k]=v;
+    for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
+      const isEmpty = v === null || v === undefined || v === '' ||
+        (Array.isArray(v) && v.length === 0);
+      // Nilai kosong hanya berarti pengosongan manual pada field yang
+      // terwakili di sel sheet (authoritative). Di snapshot, kosong juga
+      // bisa berarti field lokal-saja yang ter-strip (foto/TTD), jadi
+      // dipertahankan dari lokal.
+      if (isEmpty && !(authoritative && authoritative.has(k))) continue;
+      merged[k] = v;
     }
     byId.set(r.id, merged as T);
   }
@@ -1078,6 +1616,12 @@ export function mergePulledChecklistState(
   incoming: DivisionDailyChecklistState,
   preferIncomingOnTie = true,
 ): DivisionDailyChecklistState {
+  if (preferIncomingOnTie) {
+    // Pull manual: state Sheets menang utuh, termasuk pengosongan jawaban/
+    // petugas/custom item. Field lokal-saja pada checklist tidak ada:
+    // semua isian terwakili di snapshot/baris sheet.
+    return incoming;
+  }
   if (!checklistHasContent(incoming)) return local;
   if (!checklistHasContent(local)) return incoming;
   const localTs = Date.parse(local.updatedAt || '') || 0;
@@ -1127,6 +1671,31 @@ export function mergePulledChecklistState(
   };
 }
 
+const DB_CORE_COLLECTIONS = [
+  'divisionOps',
+  'slas',
+  'inspections',
+  'facilityTours',
+  'assets',
+  'licenses',
+  'budgets',
+  'mortuary',
+] as const;
+type DbCoreCollection = (typeof DB_CORE_COLLECTIONS)[number];
+
+interface HydrateOutcome {
+  rows: number;
+  /** Edit/hapus yang tidak (bisa) diterapkan; pull tidak boleh klaim sukses penuh. */
+  issues: string[];
+  recordIds: Record<string, string[]>;
+  checklistKeys: string[];
+}
+
+function checklistContentHash(st: DivisionDailyChecklistState): string {
+  const { updatedAt: _ignored, ...rest } = st;
+  return canonicalHash(rest);
+}
+
 function hydrateLocalDataFromPulledPayload(
   parsed: {
     sheets?: Record<string, Array<Record<string, unknown>>>;
@@ -1136,26 +1705,93 @@ function hydrateLocalDataFromPulledPayload(
       dbCore?: Partial<LocalErpDatabase>;
     } | null;
   },
-  // Auto-pull: data lokal menang saat timestamp seri (snapshot Sheets bisa
-  // basi). Pull manual: Sheets menang agar edit sel manual diterapkan.
+  // Auto-pull: data lokal menang (snapshot Sheets bisa basi), tanpa hapus.
+  // Pull manual: Sheets menang, hapus/edit diterapkan berbasis baseline,
+  // yang tidak bisa diterapkan dilaporkan sebagai isu parsial.
   preferIncomingOnTie = true,
-): number {
+  baseline: SheetsSyncBaseline | null = null,
+): HydrateOutcome {
+  const manual = preferIncomingOnTie;
+  const issues: string[] = [];
   let hydratedRows = 0;
+  const recordIds: Record<string, string[]> = {};
+  const checklistKeys = new Set<string>();
+  const snap = parsed.stateSnapshot;
+  const sheets = parsed.sheets ?? {};
+
+  // Hash lokal sebelum pull: pembanding konflik hapus (berubah lokal sejak
+  // baseline) harus memakai keadaan sebelum snapshot/cell diterapkan.
+  const preDb = loadLocalErpDb();
+  const preHashes = new Map<string, string>();
+  for (const col of DB_CORE_COLLECTIONS) {
+    for (const r of preDb[col] as Array<{ id: string }>) {
+      if (r && typeof r.id === 'string') preHashes.set(`${col}:${r.id}`, canonicalHash(r));
+    }
+  }
+  const preChecklistHashes = new Map<string, string>();
+  for (const key of Object.keys(baseline?.checklistHashes ?? {})) {
+    const [divId, dateIso] = key.split(':') as [ChecklistDivisionId, string];
+    if (divId && dateIso) {
+      preChecklistHashes.set(key, checklistContentHash(loadDivisionChecklistState(divId, dateIso, '')));
+    }
+  }
+
+  const applyDeletes = <T extends { id: string }>(
+    collection: DbCoreCollection,
+    records: T[],
+    incomingIds: ReadonlySet<string>,
+  ): T[] => {
+    if (!manual) return records;
+    const result = applyManualCollectionDeletes(
+      records,
+      incomingIds,
+      baseline?.recordHashes[collection],
+      (r) => preHashes.get(`${collection}:${r.id}`) ?? canonicalHash(r),
+    );
+    hydratedRows += result.deletedIds.length;
+    if (result.conflictIds.length > 0) {
+      issues.push(
+        `${collection}: ${result.conflictIds.length} record dihapus di Google Sheets tetapi berubah lokal sejak sinkron terakhir, dipertahankan lokal (${result.conflictIds.slice(0, 5).join(', ')})`,
+      );
+    }
+    return result.records;
+  };
 
   // 1. Hydrate rich stateSnapshot if available
-  const snap = parsed.stateSnapshot;
   if (snap) {
     const pdfCfg = snap.pdfConfig;
-    if (
-      pdfCfg &&
-      typeof pdfCfg === 'object' &&
-      pdfCfg.slot1 &&
-      pdfCfg.slot2 &&
-      // Config kosong/lebih lama tidak menimpa config lokal yang ada.
-      (preferIncomingOnTie ? (pdfCfg.updatedAtMs ?? 0) >= (loadPdfSignatureConfig().updatedAtMs ?? 0) : !(loadPdfSignatureConfig().updatedAtMs))
-    ) {
-      savePdfSignatureConfig(pdfCfg, false);
-      hydratedRows += 1;
+    if (pdfCfg && typeof pdfCfg === 'object' && pdfCfg.slot1 && pdfCfg.slot2) {
+      const localPdf = loadPdfSignatureConfig();
+      const localPdfExists = typeof window !== 'undefined' &&
+        Boolean(window.localStorage.getItem(PDF_SIGNATURE_STORAGE_KEY));
+      const shouldApply = manual
+        ? true
+        : !localPdfExists && !(localPdf.updatedAtMs);
+      if (shouldApply) {
+        savePdfSignatureConfig(pdfCfg, false);
+        hydratedRows += 1;
+        if (manual) {
+          const applied = loadPdfSignatureConfig();
+          const scalarKeys = [
+            'hospitalName', 'unitName', 'address', 'reportTitle', 'documentNumber',
+            'footerNote', 'inspectorName', 'inspectorTitle', 'approverName',
+            'approverTitle', 'paperSize', 'orientation',
+          ] as const;
+          const mismatched = scalarKeys.filter((k) => applied[k] !== pdfCfg[k]);
+          // Gambar TTD lokal dipertahankan bila Sheets kosong (field lokal-saja);
+          // gambar Sheets yang tidak terpasang adalah kegagalan parsial.
+          for (const slot of ['slot1', 'slot2'] as const) {
+            if (pdfCfg[slot].rawImage && applied[slot].rawImage !== pdfCfg[slot].rawImage) {
+              mismatched.push(slot as never);
+            }
+          }
+          if (mismatched.length > 0) {
+            issues.push(`Setting_PDF_TTD: field ${mismatched.join(', ')} dari Sheets tidak diterapkan (versi lokal lebih baru dipertahankan)`);
+          }
+        }
+      }
+    } else if (manual && pdfCfg) {
+      issues.push('Setting_PDF_TTD: konfigurasi PDF di snapshot Sheets tidak lengkap, tidak diterapkan');
     }
     if (snap.divisionChecklists) {
       for (const divId of ['security', 'linen', 'cleaning'] as ChecklistDivisionId[]) {
@@ -1163,165 +1799,291 @@ function hydrateLocalDataFromPulledPayload(
         if (Array.isArray(list)) {
           for (const st of list) {
             if (st && st.dateIso) {
+              checklistKeys.add(`${divId}:${st.dateIso}`);
               const local = loadDivisionChecklistState(divId, st.dateIso, '');
               const mergedState = mergePulledChecklistState(local, st, preferIncomingOnTie);
-              if (mergedState !== local) {
+              if (checklistContentHash(mergedState) !== checklistContentHash(local)) {
                 saveDivisionChecklistState(mergedState, false);
                 hydratedRows += 1;
               }
+            } else if (manual) {
+              issues.push(`Checklist ${divId}: state snapshot tanpa tanggal tidak diterapkan`);
             }
           }
         }
       }
+    } else if (manual && Object.keys(baseline?.checklistHashes ?? {}).length > 0) {
+      issues.push('Checklist: snapshot Sheets tidak memuat divisionChecklists, penghapusan checklist tidak bisa diverifikasi');
     }
     if (snap.dbCore) {
       const db = loadLocalErpDb();
-      // Merge union per koleksi; array kosong dari Sheets tidak pernah
-      // mengosongkan koleksi lokal.
-      const merged: LocalErpDatabase = {
-        ...db,
-        divisionOps: mergePulledRecords(db.divisionOps, snap.dbCore.divisionOps, preferIncomingOnTie),
-        slas: mergePulledRecords(db.slas, snap.dbCore.slas, preferIncomingOnTie),
-        inspections: mergePulledRecords(db.inspections, snap.dbCore.inspections, preferIncomingOnTie),
-        facilityTours: mergePulledRecords(db.facilityTours, snap.dbCore.facilityTours, preferIncomingOnTie),
-        assets: mergePulledRecords(db.assets, snap.dbCore.assets, preferIncomingOnTie),
-        licenses: mergePulledRecords(db.licenses, snap.dbCore.licenses, preferIncomingOnTie),
-        budgets: mergePulledRecords(db.budgets, snap.dbCore.budgets, preferIncomingOnTie),
-        mortuary: mergePulledRecords(db.mortuary, snap.dbCore.mortuary, preferIncomingOnTie),
-        settings: snap.dbCore.settings
-          ? {
-              ...db.settings,
-              // Nilai kosong dari Sheets tidak menghapus setting lokal;
-              // auto-pull hanya mengisi setting lokal yang masih kosong.
-              ...Object.fromEntries(
-                Object.entries(snap.dbCore.settings).filter(
-                  ([key, value]) =>
-                    value !== null &&
-                    value !== undefined &&
-                    String(value).trim() !== '' &&
-                    (preferIncomingOnTie ||
-                      !String(
-                        (db.settings as unknown as Record<string, unknown>)[key] ?? '',
-                      ).trim()),
-                ),
-              ),
-            }
-          : db.settings,
-      };
+      const merged = { ...db } as LocalErpDatabase;
+      for (const col of DB_CORE_COLLECTIONS) {
+        const incoming = snap.dbCore[col];
+        if (Array.isArray(incoming)) {
+          const ids = new Set<string>();
+          let invalid = 0;
+          for (const r of incoming as Array<{ id?: unknown }>) {
+            if (r && typeof r.id === 'string' && r.id) ids.add(r.id);
+            else invalid += 1;
+          }
+          if (manual && invalid > 0) {
+            issues.push(`${col}: ${invalid} record snapshot tanpa ID tidak diterapkan`);
+          }
+          recordIds[col] = [...ids];
+          const mergedRecords = mergePulledRecords(
+            db[col] as Array<{ id: string }>,
+            incoming,
+            preferIncomingOnTie,
+          );
+          (merged as unknown as Record<string, unknown>)[col] =
+            applyDeletes(col, mergedRecords, ids);
+        } else if (manual && Object.keys(baseline?.recordHashes[col] ?? {}).length > 0) {
+          issues.push(`${col}: koleksi tidak ada di snapshot Sheets, penghapusan tidak bisa diverifikasi`);
+        }
+      }
+      if (snap.dbCore.settings) {
+        merged.settings = {
+          ...db.settings,
+          ...Object.fromEntries(
+            Object.entries(snap.dbCore.settings).filter(([key, value]) =>
+              manual
+                ? value !== null && value !== undefined
+                : value !== null && value !== undefined && String(value).trim() !== '' &&
+                  !String((db.settings as unknown as Record<string, unknown>)[key] ?? '').trim(),
+            ),
+          ),
+        };
+      }
       saveLocalErpDb(merged, 'gsheets-pull', false);
+    } else if (manual && baseline && Object.keys(baseline.recordHashes).length > 0) {
+      issues.push('Snapshot Sheets tidak memuat dbCore, penghapusan record tidak bisa diverifikasi');
     }
+  } else if (manual && baseline &&
+    (Object.keys(baseline.recordHashes).length > 0 || Object.keys(baseline.checklistHashes).length > 0)) {
+    issues.push('Google Sheets tidak memuat stateSnapshot; hanya edit sel yang diterapkan, penghapusan snapshot tidak bisa diverifikasi');
   }
 
-  // 2. Also apply any manual edits made directly inside Google Sheets cells
-  const sheets = parsed.sheets ?? {};
+  // 2. Apply manual edits made directly inside Google Sheets cells.
+  // Edit sel berlaku juga bila snapshot ada (sebelumnya edit Inspeksi_GA
+  // diabaikan diam-diam bila snapshot inspections terisi).
   const db = loadLocalErpDb();
   let dbTouched = false;
 
-  if (Array.isArray(sheets.SLA_Periode) && sheets.SLA_Periode.length > 0) {
-    const mappedSla: SlaRecord[] = sheets.SLA_Periode.map((r, idx) => ({
-      id: String(r.ID || `sla-sheet-${idx + 1}`),
-      slaCode: String(r.Kode_SLA || `SLA-${idx + 1}`),
-      category: String(r.Bagian || 'General Affairs'),
-      departmentId: 'dept-ga',
-      departmentName: String(r.Departemen || r.Bagian || 'General Affairs'),
-      requestDate: String(r.Tanggal_Mulai || getLocalIsoDate()).slice(0, 10),
-      targetDate: String(r.Tanggal_Target || getLocalIsoDate()).slice(0, 10),
-      actualDate: r.Tanggal_Aktual && String(r.Tanggal_Aktual) !== '-' ? String(r.Tanggal_Aktual).slice(0, 10) : null,
-      responsiblePerson: String(r.PIC || 'Petugas GA'),
-      status: (['Tercapai', 'Terlewat', 'Menunggu'].includes(String(r.Status)) ? String(r.Status) : 'Menunggu') as SlaRecord['status'],
-      notes: String(r.Catatan_Periode || ''),
-    }));
-    db.slas = mergePulledRecords(db.slas, mappedSla, preferIncomingOnTie);
+  const validDateOrIssue = (sheet: string, raw: unknown, fallback: string): string => {
+    const value = String(raw ?? '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    if (manual) issues.push(`${sheet}: tanggal "${String(raw ?? '')}" tidak valid, nilai lokal/default dipertahankan`);
+    return fallback;
+  };
+
+  // Penghapusan lewat baris sel yang dihilangkan, untuk koleksi yang
+  // terwakili sebagai sheet. Snapshot yang masih memuat record tidak
+  // menghalangi: baris yang dihapus manual adalah perintah hapus.
+  const applyCellDeletes = (collection: DbCoreCollection, rowIds: ReadonlySet<string>) => {
+    if (!manual) return;
+    const current = db[collection] as Array<{ id: string }>;
+    const snapshotIds = new Set(recordIds[collection] ?? []);
+    const baselineIds = Object.keys(baseline?.recordHashes[collection] ?? {});
+    const snapshotPresent = recordIds[collection] !== undefined;
+    const toCheck = new Set(baselineIds.filter((id) =>
+      !rowIds.has(id) && (!snapshotPresent || snapshotIds.has(id))));
+    if (toCheck.size === 0) return;
+    const keepIds = new Set(current.map((r) => r.id).filter((id) => !toCheck.has(id)));
+    const before = current.length;
+    (db as unknown as Record<string, unknown>)[collection] =
+      applyDeletes(collection, current, keepIds);
+    if ((db[collection] as unknown[]).length !== before) dbTouched = true;
+  };
+
+  if (Array.isArray(sheets.SLA_Periode)) {
+    const localById = new Map(db.slas.map((r) => [r.id, r]));
+    const mappedSla: SlaRecord[] = [];
+    for (const r of sheets.SLA_Periode) {
+      const id = String(r.ID || '').trim();
+      if (!id) {
+        if (manual) issues.push('SLA_Periode: baris tanpa ID tidak diterapkan');
+        continue;
+      }
+      const local = localById.get(id);
+      const statusRaw = String(r.Status || '');
+      const statusValid = ['Tercapai', 'Terlewat', 'Menunggu'].includes(statusRaw);
+      if (!statusValid && manual) {
+        issues.push(`SLA_Periode ${id}: Status "${statusRaw}" tidak dikenali, status lokal dipertahankan`);
+      }
+      mappedSla.push({
+        id,
+        slaCode: String(r.Kode_SLA || ''),
+        category: String(r.Bagian || ''),
+        departmentId: local?.departmentId || 'dept-ga',
+        departmentName: String(r.Departemen || r.Bagian || ''),
+        requestDate: validDateOrIssue('SLA_Periode', r.Tanggal_Mulai, local?.requestDate || getLocalIsoDate()),
+        targetDate: validDateOrIssue('SLA_Periode', r.Tanggal_Target, local?.targetDate || getLocalIsoDate()),
+        actualDate: r.Tanggal_Aktual && String(r.Tanggal_Aktual) !== '-'
+          ? validDateOrIssue('SLA_Periode', r.Tanggal_Aktual, local?.actualDate || getLocalIsoDate())
+          : null,
+        responsiblePerson: String(r.PIC || ''),
+        status: (statusValid ? statusRaw : local?.status || 'Menunggu') as SlaRecord['status'],
+        notes: String(r.Catatan_Periode || ''),
+      });
+    }
+    db.slas = mergePulledRecords(db.slas, mappedSla, preferIncomingOnTie, {
+      authoritativeFields: ['slaCode', 'category', 'departmentName', 'requestDate', 'targetDate', 'actualDate', 'responsiblePerson', 'status', 'notes'],
+    });
     hydratedRows += mappedSla.length;
     dbTouched = true;
+    applyCellDeletes('slas', new Set(mappedSla.map((r) => r.id)));
+    recordIds.slas = [...new Set([...(recordIds.slas ?? []), ...mappedSla.map((r) => r.id)])]
+      .filter((id) => db.slas.some((r) => r.id === id));
   }
 
-  if (Array.isArray(sheets.Pelaporan_Bagian) && sheets.Pelaporan_Bagian.length > 0) {
-    const mappedOps: DivisionOpsRecord[] = sheets.Pelaporan_Bagian.map((r, idx) => ({
-      id: String(r.ID || `ops-sheet-${idx + 1}`),
-      recordCode: String(r.Kode || `LAP-${idx + 1}`),
-      division: (['security', 'cleaning', 'linen', 'driver', 'hygiene'].includes(String(r.Bagian))
-        ? String(r.Bagian)
-        : 'security') as DivisionOpsRecord['division'],
-      subModule: String(r.Sub_Modul || 'Operasional'),
-      recordDate: String(r.Tanggal || getLocalIsoDate()).slice(0, 10),
-      shift: String(r.Shift || 'Pagi'),
-      area: String(r.Area || 'MHKN'),
-      title: String(r.Judul || 'Laporan Operasional'),
-      pic: String(r.PIC || 'Petugas GA'),
-      metricValue: String(r.Capaian_Metrik || '-'),
-      status: (['Normal', 'Perlu Tindak Lanjut', 'Urgent', 'Selesai'].includes(String(r.Status))
-        ? String(r.Status)
-        : 'Normal') as DivisionOpsRecord['status'],
-      notes: String(r.Catatan || ''),
-      createdAt: '',
-    }));
-    const localOpsCreatedAt = new Map(db.divisionOps.map((r) => [r.id, r.createdAt]));
-    db.divisionOps = mergePulledRecords(db.divisionOps, mappedOps, preferIncomingOnTie).map((r) =>
-      r.createdAt
-        ? r
-        : { ...r, createdAt: localOpsCreatedAt.get(r.id) || new Date().toISOString() },
-    );
+  if (Array.isArray(sheets.Pelaporan_Bagian)) {
+    const localById = new Map(db.divisionOps.map((r) => [r.id, r]));
+    const mappedOps: DivisionOpsRecord[] = [];
+    for (const r of sheets.Pelaporan_Bagian) {
+      const id = String(r.ID || '').trim();
+      if (!id) {
+        if (manual) issues.push('Pelaporan_Bagian: baris tanpa ID tidak diterapkan');
+        continue;
+      }
+      const local = localById.get(id);
+      const divisionRaw = String(r.Bagian || '');
+      const divisionValid = ['security', 'cleaning', 'linen', 'driver', 'hygiene'].includes(divisionRaw);
+      if (!divisionValid && manual) {
+        issues.push(`Pelaporan_Bagian ${id}: Bagian "${divisionRaw}" tidak dikenali, bagian lokal dipertahankan`);
+      }
+      const statusRaw = String(r.Status || '');
+      const statusValid = ['Normal', 'Perlu Tindak Lanjut', 'Urgent', 'Selesai'].includes(statusRaw);
+      if (!statusValid && manual) {
+        issues.push(`Pelaporan_Bagian ${id}: Status "${statusRaw}" tidak dikenali, status lokal dipertahankan`);
+      }
+      mappedOps.push({
+        id,
+        recordCode: String(r.Kode || ''),
+        division: (divisionValid ? divisionRaw : local?.division || 'security') as DivisionOpsRecord['division'],
+        subModule: String(r.Sub_Modul || ''),
+        recordDate: validDateOrIssue('Pelaporan_Bagian', r.Tanggal, local?.recordDate || getLocalIsoDate()),
+        shift: String(r.Shift || ''),
+        area: String(r.Area || ''),
+        title: String(r.Judul || ''),
+        pic: String(r.PIC || ''),
+        metricValue: String(r.Capaian_Metrik || ''),
+        status: (statusValid ? statusRaw : local?.status || 'Normal') as DivisionOpsRecord['status'],
+        notes: String(r.Catatan || ''),
+        createdAt: local?.createdAt || '',
+      });
+    }
+    db.divisionOps = mergePulledRecords(db.divisionOps, mappedOps, preferIncomingOnTie, {
+      authoritativeFields: ['recordCode', 'division', 'subModule', 'recordDate', 'shift', 'area', 'title', 'pic', 'metricValue', 'status', 'notes'],
+    }).map((r) => (r.createdAt ? r : { ...r, createdAt: new Date().toISOString() }));
     hydratedRows += mappedOps.length;
     dbTouched = true;
+    applyCellDeletes('divisionOps', new Set(mappedOps.map((r) => r.id)));
+    recordIds.divisionOps = [...new Set([...(recordIds.divisionOps ?? []), ...mappedOps.map((r) => r.id)])]
+      .filter((id) => db.divisionOps.some((r) => r.id === id));
   }
 
-  if (Array.isArray(sheets.Inspeksi_GA) && sheets.Inspeksi_GA.length > 0 && !(Array.isArray(snap?.dbCore?.inspections) && snap.dbCore.inspections.length > 0)) {
-    const mappedInsp: InspectionRecord[] = sheets.Inspeksi_GA.map((r, idx) => ({
-      id: String(r.ID || `insp-sheet-${idx + 1}`),
-      inspectionCode: String(r.Kode_Inspeksi || `INSP-${idx + 1}`),
-      inspectionType: (['Daily', 'Weekly', 'Monthly'].includes(String(r.Frekuensi))
-        ? String(r.Frekuensi)
-        : 'Daily') as InspectionRecord['inspectionType'],
-      inspectionDate: String(r.Tanggal || getLocalIsoDate()).slice(0, 10),
-      inspector: String(r.Inspektor || 'Petugas GA'),
-      location: String(r.Lokasi || 'MHKN'),
-      checklist: [],
-      findings: String(r.Temuan || ''),
-      evidenceRef: 'Google Sheets Sync',
-      correctiveAction: String(r.Tindak_Lanjut || ''),
-      pic: String(r.PIC || 'Petugas GA'),
-      dueDate: String(r.Batas_Waktu || getLocalIsoDate()).slice(0, 10),
-      status: (['Open', 'In Progress', 'Closed', 'Overdue'].includes(String(r.Status))
-        ? String(r.Status)
-        : 'Closed') as InspectionRecord['status'],
-      score: Number(r.Skor_Persen) || 100,
-    }));
-    db.inspections = mergePulledRecords(db.inspections, mappedInsp, preferIncomingOnTie);
+  if (Array.isArray(sheets.Inspeksi_GA)) {
+    const localById = new Map(db.inspections.map((r) => [r.id, r]));
+    const mappedInsp: InspectionRecord[] = [];
+    for (const r of sheets.Inspeksi_GA) {
+      const id = String(r.ID || '').trim();
+      if (!id) {
+        if (manual) issues.push('Inspeksi_GA: baris tanpa ID tidak diterapkan');
+        continue;
+      }
+      const local = localById.get(id);
+      const typeRaw = String(r.Frekuensi || '');
+      const typeValid = ['Daily', 'Weekly', 'Monthly'].includes(typeRaw);
+      if (!typeValid && manual) {
+        issues.push(`Inspeksi_GA ${id}: Frekuensi "${typeRaw}" tidak dikenali, nilai lokal dipertahankan`);
+      }
+      const statusRaw = String(r.Status || '');
+      const statusValid = ['Open', 'In Progress', 'Closed', 'Overdue'].includes(statusRaw);
+      if (!statusValid && manual) {
+        issues.push(`Inspeksi_GA ${id}: Status "${statusRaw}" tidak dikenali, status lokal dipertahankan`);
+      }
+      const scoreRaw = Number(r.Skor_Persen);
+      const scoreValid = Number.isFinite(scoreRaw) && String(r.Skor_Persen ?? '').trim() !== '';
+      if (!scoreValid && manual) {
+        issues.push(`Inspeksi_GA ${id}: Skor_Persen "${String(r.Skor_Persen ?? '')}" tidak valid, skor lokal dipertahankan`);
+      }
+      mappedInsp.push({
+        id,
+        inspectionCode: String(r.Kode_Inspeksi || ''),
+        inspectionType: (typeValid ? typeRaw : local?.inspectionType || 'Daily') as InspectionRecord['inspectionType'],
+        inspectionDate: validDateOrIssue('Inspeksi_GA', r.Tanggal, local?.inspectionDate || getLocalIsoDate()),
+        inspector: String(r.Inspektor || ''),
+        location: String(r.Lokasi || ''),
+        checklist: local?.checklist ?? [],
+        findings: String(r.Temuan || ''),
+        evidenceRef: local?.evidenceRef || '',
+        correctiveAction: String(r.Tindak_Lanjut || ''),
+        pic: String(r.PIC || ''),
+        dueDate: validDateOrIssue('Inspeksi_GA', r.Batas_Waktu, local?.dueDate || getLocalIsoDate()),
+        status: (statusValid ? statusRaw : local?.status || 'Closed') as InspectionRecord['status'],
+        score: scoreValid ? scoreRaw : local?.score ?? 100,
+      });
+    }
+    db.inspections = mergePulledRecords(db.inspections, mappedInsp, preferIncomingOnTie, {
+      authoritativeFields: ['inspectionCode', 'inspectionType', 'inspectionDate', 'inspector', 'location', 'findings', 'correctiveAction', 'pic', 'dueDate', 'status', 'score'],
+    });
     hydratedRows += mappedInsp.length;
     dbTouched = true;
+    applyCellDeletes('inspections', new Set(mappedInsp.map((r) => r.id)));
+    recordIds.inspections = [...new Set([...(recordIds.inspections ?? []), ...mappedInsp.map((r) => r.id)])]
+      .filter((id) => db.inspections.some((r) => r.id === id));
   }
 
-  // Merge direct cell edits on Checklist_Security, Checklist_Linen, Checklist_Cleaning
+  // Checklist cell edits, termasuk pengosongan ('-'/kosong) pada pull manual.
   const checklistSheetMap: Array<{ sheetKey: string; divId: ChecklistDivisionId }> = [
     { sheetKey: 'Checklist_Security', divId: 'security' },
     { sheetKey: 'Checklist_Linen', divId: 'linen' },
     { sheetKey: 'Checklist_Cleaning', divId: 'cleaning' },
   ];
+  const cellChecklistKeys = new Set<string>();
   for (const { sheetKey, divId } of checklistSheetMap) {
     const rows = sheets[sheetKey];
-    if (!Array.isArray(rows) || rows.length === 0) continue;
+    if (!Array.isArray(rows)) continue;
     const byDate = new Map<string, Array<Record<string, unknown>>>();
     for (const r of rows) {
-      const dt = String(r.Tanggal || getLocalIsoDate()).slice(0, 10);
+      const dt = String(r.Tanggal || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) {
+        if (manual) issues.push(`${sheetKey}: baris dengan Tanggal "${String(r.Tanggal ?? '')}" tidak valid tidak diterapkan`);
+        continue;
+      }
       const bucket = byDate.get(dt) ?? [];
       bucket.push(r);
       byDate.set(dt, bucket);
     }
     for (const [dateIso, list] of byDate.entries()) {
-      const current = loadDivisionChecklistState(divId, dateIso, 'Petugas GA');
-      const beforeJson = JSON.stringify(current);
+      cellChecklistKeys.add(`${divId}:${dateIso}`);
+      checklistKeys.add(`${divId}:${dateIso}`);
+      const current = loadDivisionChecklistState(divId, dateIso, manual ? '' : 'Petugas GA');
+      const beforeHash = checklistContentHash(current);
       for (const r of list) {
         const itemId = String(r.Item_ID || '').trim();
-        if (!itemId) continue;
-        // Auto-pull hanya mengisi celah; edit sel manual (pull manual)
-        // tetap menimpa isian lokal.
-        if (
-          r.Area_Unit &&
-          String(r.Area_Unit) !== '-' &&
-          (preferIncomingOnTie || !current.areaOrUnit?.trim())
-        ) {
-          current.areaOrUnit = String(r.Area_Unit);
+        if (!itemId) {
+          if (manual) issues.push(`${sheetKey} ${dateIso}: baris tanpa Item_ID tidak diterapkan`);
+          continue;
+        }
+        const areaRaw = String(r.Area_Unit ?? '').trim();
+        if (manual) {
+          current.areaOrUnit = areaRaw === '-' ? '' : areaRaw;
+        } else if (areaRaw && areaRaw !== '-' && !current.areaOrUnit?.trim()) {
+          current.areaOrUnit = areaRaw;
+        }
+        const notesRaw = String(r.Catatan_Temuan ?? '').trim();
+        const notesByShift = new Map<ChecklistShiftKey, string>();
+        if (notesRaw && notesRaw !== '-') {
+          for (const segment of notesRaw.split(' | ')) {
+            const match = segment.match(/^(Pagi|Siang|Malam):\s?(.*)$/);
+            if (match) {
+              notesByShift.set(match[1].toLowerCase() as ChecklistShiftKey, match[2]);
+            } else if (manual) {
+              issues.push(`${sheetKey} ${dateIso} ${itemId}: Catatan_Temuan "${segment}" tidak berformat "Pagi/Siang/Malam: ..." tidak diterapkan`);
+            }
+          }
         }
         const shiftCols: Array<{ shift: ChecklistShiftKey; statusCol: string; officerCol: string }> = [
           { shift: 'pagi', statusCol: 'Status_Pagi', officerCol: 'Petugas_Pagi' },
@@ -1329,33 +2091,77 @@ function hydrateLocalDataFromPulledPayload(
           { shift: 'malam', statusCol: 'Status_Malam', officerCol: 'Petugas_Malam' },
         ];
         for (const sc of shiftCols) {
-          const off = String(r[sc.officerCol] || '').trim();
-          if (
-            off &&
-            off !== '-' &&
-            (preferIncomingOnTie ||
-              !current.officers[sc.shift]?.trim() ||
-              current.officers[sc.shift] === 'Petugas GA')
+          const off = String(r[sc.officerCol] ?? '').trim();
+          if (manual) {
+            current.officers[sc.shift] = off === '-' ? '' : off;
+          } else if (
+            off && off !== '-' &&
+            (!current.officers[sc.shift]?.trim() || current.officers[sc.shift] === 'Petugas GA')
           ) {
             current.officers[sc.shift] = off;
           }
-          const stVal = String(r[sc.statusCol] || '').trim().toLowerCase();
-          if (
-            (stVal === 'sesuai' || stVal === 'temuan' || stVal === 'na') &&
-            (preferIncomingOnTie || !current.answers[sc.shift][itemId])
-          ) {
-            current.answers[sc.shift][itemId] = {
-              ...(current.answers[sc.shift][itemId] ?? { note: '' }),
-              status: stVal,
-            };
+          const stVal = String(r[sc.statusCol] ?? '').trim().toLowerCase();
+          const note = notesByShift.get(sc.shift);
+          if (stVal === 'sesuai' || stVal === 'temuan' || stVal === 'na') {
+            if (manual || !current.answers[sc.shift][itemId]) {
+              current.answers[sc.shift][itemId] = {
+                status: stVal,
+                note: manual ? note ?? '' : current.answers[sc.shift][itemId]?.note ?? note ?? '',
+              };
+            }
+          } else if (stVal === '-' || stVal === '') {
+            if (manual) {
+              if (note && current.answers[sc.shift][itemId]) {
+                current.answers[sc.shift][itemId] = {
+                  ...current.answers[sc.shift][itemId],
+                  note,
+                };
+              } else if (note) {
+                issues.push(`${sheetKey} ${dateIso} ${itemId}: catatan ${sc.shift} tanpa status tidak diterapkan`);
+                delete current.answers[sc.shift][itemId];
+              } else {
+                delete current.answers[sc.shift][itemId];
+              }
+            }
+          } else if (manual) {
+            issues.push(`${sheetKey} ${dateIso} ${itemId}: ${sc.statusCol} "${String(r[sc.statusCol])}" tidak dikenali, jawaban lokal dipertahankan`);
           }
         }
       }
-      // Baris sheet kosong/'-' tidak menulis ulang (dan tidak menstempel
-      // updatedAt baru pada) checklist lokal yang sudah terisi.
-      if (JSON.stringify(current) !== beforeJson) {
+      if (checklistContentHash(current) !== beforeHash) {
         saveDivisionChecklistState(current, false);
         hydratedRows += list.length;
+      }
+    }
+  }
+
+  // Penghapusan checklist: key baseline yang absen dari snapshot DAN sel,
+  // atau baris selnya dihilangkan padahal snapshot masih memuatnya.
+  if (manual && baseline) {
+    for (const key of Object.keys(baseline.checklistHashes)) {
+      const inSnapshot = checklistKeys.has(key) && !cellChecklistKeys.has(key)
+        ? true
+        : checklistKeys.has(key);
+      const inCells = cellChecklistKeys.has(key);
+      const sheetPresent = checklistSheetMap.some(({ sheetKey, divId }) =>
+        key.startsWith(`${divId}:`) && Array.isArray(sheets[sheetKey]));
+      const deletedInSheets = (!inSnapshot && !inCells) || (sheetPresent && !inCells && inSnapshot);
+      if (!deletedInSheets) continue;
+      const [divId, dateIso] = key.split(':') as [ChecklistDivisionId, string];
+      const local = loadDivisionChecklistState(divId, dateIso, '');
+      if (!checklistHasContent(local) && !local.areaOrUnit?.trim()) continue;
+      if (preChecklistHashes.get(key) === baseline.checklistHashes[key]) {
+        saveDivisionChecklistState({
+          ...local,
+          areaOrUnit: '',
+          officers: { pagi: '', siang: '', malam: '' },
+          customItems: {},
+          answers: { pagi: {}, siang: {}, malam: {} },
+        }, false);
+        hydratedRows += 1;
+        checklistKeys.delete(key);
+      } else {
+        issues.push(`Checklist ${key}: dihapus di Google Sheets tetapi berubah lokal sejak sinkron terakhir, dipertahankan lokal`);
       }
     }
   }
@@ -1364,7 +2170,7 @@ function hydrateLocalDataFromPulledPayload(
     saveLocalErpDb(db, 'gsheets-pull-merge', false);
   }
 
-  return hydratedRows;
+  return { rows: hydratedRows, issues, recordIds, checklistKeys: [...checklistKeys] };
 }
 
 export async function pullAllDataFromGoogleSheets(
@@ -1373,36 +2179,20 @@ export async function pullAllDataFromGoogleSheets(
 ): Promise<SyncActionResult> {
   const cleanUrl = (rawUrl || '').trim();
   const forceAntiCache = Boolean(options?.forceAntiCache);
+  const autoPull = Boolean(options?.autoPull);
   const actionTitle =
     options?.actionTitle || (forceAntiCache ? 'Paksa Tarik (Anti-Cache)' : 'Tarik Data Aktif');
   const started = performance.now();
   const now = new Date();
-  const tsLabel = formatIndonesianLogTimestamp(now);
 
   if (!isValidAppsScriptUrl(cleanUrl)) {
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'ERR',
-      actionTitle,
-      summary: 'URL Web App /exec belum dikonfigurasi.',
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-    return {
+    return makeSyncResult({
       ok: false,
       message: 'URL Web App Google Apps Script (/exec) belum disimpan atau format belum valid.',
-      durationMs,
-      syncedRows: 0,
-      timestampLabel: tsLabel,
-      logEntry: entry,
-    };
+      actionTitle, url: cleanUrl, started, now, updateConfig: false,
+    });
   }
 
-  // Clear temporary browser cache entries when Anti-Cache is requested
   if (forceAntiCache && typeof window !== 'undefined') {
     try {
       window.sessionStorage.clear();
@@ -1411,94 +2201,119 @@ export async function pullAllDataFromGoogleSheets(
     }
   }
 
-  try {
-    const query = forceAntiCache
-      ? `?action=pull&nocache=1&t=${Date.now()}`
-      : `?action=pull&t=${Date.now()}`;
-    const res = await fetch(`${cleanUrl}${query}`, {
-      method: 'GET',
-      redirect: 'follow',
-      cache: 'no-store',
-    });
-    const text = await res.text();
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-
-    let parsed: {
-      ok?: boolean;
-      totalRows?: number;
-      error?: string;
-      sheets?: Record<string, Array<Record<string, unknown>>>;
-      stateSnapshot?: {
-        pdfConfig?: PdfSignatureConfig;
-        divisionChecklists?: Partial<Record<ChecklistDivisionId, DivisionDailyChecklistState[]>>;
-        dbCore?: Partial<LocalErpDatabase>;
-      } | null;
-    } | null = null;
+  return withSheetsLock(async () => {
     try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
+      // Basis kosong: menerapkan pull sebelum snapshot cloud selesai bisa
+      // menimpa data yang lebih dulu masuk cloud (save hasil pull ikut
+      // mengantre ke Firestore). Auto-pull ditahan + dicoba lagi setelah
+      // snapshot terbukti lengkap; pull manual menunggu, lalu gagal jujur.
+      if (autoPull) {
+        const cloud = cloudSettledForAuto();
+        if (!cloud.settled) {
+          return heldResult({
+            url: cleanUrl, title: actionTitle, started, now,
+            reason: cloud.reason, retryWhenCloudSettles: true, kind: 'pull',
+          });
+        }
+      } else if (!(await waitCloudSnapshotApplied())) {
+        return makeSyncResult({
+          ok: false,
+          message: 'Pull dibatalkan: snapshot cloud awal belum selesai diterapkan, menerapkan data Sheets sekarang bisa menimpa data cloud yang lebih dulu masuk. Tunggu sinkronisasi cloud selesai lalu coba lagi; data lokal tidak diubah.',
+          actionTitle, url: cleanUrl, started, now, held: true, syncConfigToCloud: false,
+        });
+      }
+
+      const query = forceAntiCache
+        ? `?action=pull&nocache=1&t=${Date.now()}`
+        : `?action=pull&t=${Date.now()}`;
+      const res = await fetch(`${cleanUrl}${query}`, {
+        method: 'GET',
+        redirect: 'follow',
+        cache: 'no-store',
+      });
+      const text = await res.text();
+      let parsed: {
+        ok?: boolean;
+        totalRows?: number;
+        error?: string;
+        syncVersion?: number;
+        stateUpdatedAt?: string | null;
+        sheets?: Record<string, Array<Record<string, unknown>>>;
+        stateSnapshot?: {
+          updatedAt?: string;
+          pdfConfig?: PdfSignatureConfig;
+          divisionChecklists?: Partial<Record<ChecklistDivisionId, DivisionDailyChecklistState[]>>;
+          dbCore?: Partial<LocalErpDatabase>;
+        } | null;
+      } | null = null;
+      try { parsed = JSON.parse(text); } catch { parsed = null; }
+
+      if (!res.ok || !parsed || parsed.ok !== true) {
+        const errDetail = parsed?.error || `Gagal membaca data dari Google Sheets (HTTP ${res.status}).`;
+        return makeSyncResult({
+          ok: false, message: errDetail, actionTitle, url: cleanUrl, started, now,
+          syncConfigToCloud: false,
+        });
+      }
+
+      const baseline = loadSheetsBaseline(cleanUrl);
+      const outcome = hydrateLocalDataFromPulledPayload(parsed, !autoPull, baseline);
+      const issues = [...outcome.issues];
+      const status = getSyncStatus();
+      if (!autoPull && status.dataCompleteness !== 'complete' &&
+        status.dataCompleteness !== 'local-only') {
+        issues.push(
+          `snapshot cloud berstatus ${status.dataCompleteness}` +
+          (status.incompleteSources.length ? ` (${status.incompleteSources.join(', ')})` : '') +
+          ', hasil pull mungkin belum utuh',
+        );
+      }
+      const totalRows = Math.max(outcome.rows, parsed.totalRows ?? 0);
+
+      if (issues.length > 0) {
+        // Kegagalan parsial dilaporkan apa adanya: bagian yang berhasil
+        // tetap diterapkan, baseline TIDAK maju (auto-push tetap tertahan
+        // dan pull berikutnya mencoba lagi bagian yang gagal).
+        const shown = issues.slice(0, 3).join('; ');
+        const more = issues.length > 3 ? `; dan ${issues.length - 3} isu lain` : '';
+        return makeSyncResult({
+          ok: false,
+          partial: true,
+          issues,
+          message: `Pull Google Sheets selesai sebagian (${totalRows} baris diperiksa), tetapi ${issues.length} bagian tidak diterapkan: ${shown}${more}. Selesaikan konflik tersebut lalu pull lagi.`,
+          actionTitle, url: cleanUrl, started, now, syncedRows: totalRows,
+          syncConfigToCloud: false,
+        });
+      }
+
+      heldLoggedKey = '';
+      const pendingPush = pendingAutoPushAfterPull;
+      pendingAutoPushAfterPull = null;
+      saveSheetsBaseline(baselineFromLocalAfterPull(
+        cleanUrl,
+        outcome,
+        typeof parsed.syncVersion === 'number' ? parsed.syncVersion : baseline?.syncVersion ?? null,
+        parsed.stateUpdatedAt ?? parsed.stateSnapshot?.updatedAt ?? null,
+      ));
+      const msg = forceAntiCache
+        ? `Berhasil menarik ulang ${totalRows} baris data terbaru (Anti-Cache) dari Google Sheets.`
+        : `Berhasil menarik data checklist & laporan (${totalRows} baris) dari Google Sheets.`;
+      const result = makeSyncResult({
+        ok: true, message: msg, actionTitle, url: cleanUrl, started, now,
+        syncedRows: totalRows,
+      });
+      if (pendingPush && pendingPush.url === cleanUrl && loadGoogleSheetsConfig().autoSync) {
+        // Antri di belakang lock pull ini; gerbang versi diperiksa ulang.
+        void pushAllDataToGoogleSheets(pendingPush.url, pendingPush.title, { autoPush: true })
+          .catch(() => {});
+      }
+      return result;
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : 'Gagal menarik data dari Google Sheets.';
+      return makeSyncResult({
+        ok: false, message: errText, actionTitle, url: cleanUrl, started, now,
+        syncConfigToCloud: false,
+      });
     }
-
-    if (!res.ok || !parsed || parsed.ok !== true) {
-      const errDetail = parsed?.error || `Gagal membaca data dari Google Sheets (HTTP ${res.status}).`;
-      const entry: GoogleSheetsSyncLogEntry = {
-        id: `log-${Date.now()}`,
-        status: 'ERR',
-        actionTitle,
-        summary: errDetail,
-        endpointHint: truncateEndpointHint(cleanUrl),
-        durationMs,
-        timestampLabel: tsLabel,
-        createdAt: now.toISOString(),
-      };
-      appendGoogleSheetsLog(entry);
-      return { ok: false, message: errDetail, durationMs, syncedRows: 0, timestampLabel: tsLabel, logEntry: entry };
-    }
-
-    const hydratedRows = hydrateLocalDataFromPulledPayload(parsed, !options?.autoPull);
-    const totalRows = Math.max(hydratedRows, parsed.totalRows ?? 0);
-    const msg = forceAntiCache
-      ? `Berhasil menarik ulang ${totalRows} baris data terbaru (Anti-Cache) dari Google Sheets.`
-      : `Berhasil menarik data checklist & laporan (${totalRows} baris) dari Google Sheets.`;
-
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'OK',
-      actionTitle,
-      summary: `${totalRows} baris ditarik & diperbarui di dashboard`,
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-
-    const cfg = loadGoogleSheetsConfig();
-    saveGoogleSheetsConfig({
-      ...cfg,
-      scriptUrl: cleanUrl,
-      lastSyncAt: now.toISOString(),
-      lastSyncTimeLabel: formatIndonesianTimeDots(now),
-      lastMessage: msg,
-      lastOk: true,
-    });
-
-    return { ok: true, message: msg, durationMs, syncedRows: totalRows, timestampLabel: tsLabel, logEntry: entry };
-  } catch (err) {
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-    const errText = err instanceof Error ? err.message : 'Gagal menarik data dari Google Sheets.';
-    const entry: GoogleSheetsSyncLogEntry = {
-      id: `log-${Date.now()}`,
-      status: 'ERR',
-      actionTitle,
-      summary: errText,
-      endpointHint: truncateEndpointHint(cleanUrl),
-      durationMs,
-      timestampLabel: tsLabel,
-      createdAt: now.toISOString(),
-    };
-    appendGoogleSheetsLog(entry);
-    return { ok: false, message: errText, durationMs, syncedRows: 0, timestampLabel: tsLabel, logEntry: entry };
-  }
+  });
 }

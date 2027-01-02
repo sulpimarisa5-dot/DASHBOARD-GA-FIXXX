@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  acknowledgeSyncFailures,
+  clearSyncFailure,
+  clearSyncIntent,
   containsUnresolvedBlobRef,
+  enqueueOps,
+  getSyncIntents,
+  getSyncStatus,
+  isFirstInCloudConflict,
+  recordSyncFailure,
+  recordSyncIntent,
+  reconstructSyncIntents,
+  shouldMarkBasisUnknown,
+  strippedMarkerResolved,
   DATA_CLEAR_CUTOFF_MS,
   initialSnapshotsApplied,
   initialSnapshotsComplete,
@@ -164,4 +176,181 @@ test('banyak foto sedang diekstrak agar dokumen di bawah batas',()=>{
  const ops:any[]=[]; const rec={id:'x',photos:Array.from({length:30},(_,i)=>`data:image/jpeg;base64,${String(i).padStart(2,'0')}${'a'.repeat(40000)}`)};
  const wrapped=wrapForFirestore(rec,'vehicleWash','x',1,ops) as any;
  assert.ok(JSON.stringify(wrapped).length<=850000); assert.ok(ops.length>=30);
+});
+
+test('basis kosong sebelum snapshot lengkap kalah dari yang dulu masuk cloud', () => {
+  assert.equal(shouldMarkBasisUnknown({ snapshotComplete: false, cloudKnown: false }), true);
+  assert.equal(shouldMarkBasisUnknown({ snapshotComplete: false, cloudKnown: true }), false);
+  assert.equal(shouldMarkBasisUnknown({ snapshotComplete: true, cloudKnown: false }), false);
+  // Record baru lokal (baseHash kosong) bertabrakan record cloud yang
+  // belum terlihat: cloud menang walau stempel edit lokal lebih baru.
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: true, baseHash: '', remoteExists: true,
+    remoteHash: 'cloud', payloadHash: 'edit-lokal',
+  }), true);
+  // Basis kosong slice (hash kosong) vs master cloud terisi: cloud menang.
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: true, baseHash: 'hash-kosong', remoteExists: true,
+    remoteHash: 'hash-terisi', payloadHash: 'hash-edit',
+  }), true);
+  // Isi sama / cloud belum ada / basis memang isi cloud: bukan konflik.
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: true, baseHash: '', remoteExists: true,
+    remoteHash: 'sama', payloadHash: 'sama',
+  }), false);
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: true, baseHash: '', remoteExists: false,
+    remoteHash: '', payloadHash: 'edit-lokal',
+  }), false);
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: true, baseHash: 'hash-cloud', remoteExists: true,
+    remoteHash: 'hash-cloud', payloadHash: 'hash-edit',
+  }), false);
+  // Tanpa basis-unknown, record baru sah tidak diblokir helper ini
+  // (guard stempel lama tetap berjalan di flush).
+  assert.equal(isFirstInCloudConflict({
+    basisUnknown: false, baseHash: '', remoteExists: true,
+    remoteHash: 'cloud', payloadHash: 'edit-lokal',
+  }), false);
+});
+
+test('marker kuota resolved hanya bila slot foto terisi lagi', () => {
+  const expected = {
+    hashes: ['lama'],
+    paths: { foto: 'hash-lama' },
+  };
+  assert.equal(strippedMarkerResolved(expected, { foto: '' }), false);
+  assert.equal(strippedMarkerResolved(expected, { foto: `data:image/png;base64,${'x'.repeat(200)}` }), true);
+  assert.equal(strippedMarkerResolved(expected, { nama: 'edit lain' }), false);
+});
+
+class MockSyncStorage {
+  map = new Map<string, string>();
+  failKeys = new Set<string>();
+  quota = Number.POSITIVE_INFINITY;
+  get length() { return this.map.size; }
+  key(i: number) { return Array.from(this.map.keys())[i] ?? null; }
+  getItem(k: string) { return this.map.get(k) ?? null; }
+  setItem(k: string, v: string) {
+    if (this.failKeys.has(k)) throw new Error('quota');
+    const next = new Map(this.map);
+    next.set(k, String(v));
+    let total = 0;
+    for (const [key, val] of next) total += key.length + val.length;
+    if (total > this.quota) throw new Error('quota');
+    this.map = next;
+  }
+  removeItem(k: string) { this.map.delete(k); }
+  clear() { this.map.clear(); }
+}
+
+test('kegagalan konflik/held tampil di status sampai bersih, intent fallback session', () => {
+  const local = new MockSyncStorage();
+  const session = new MockSyncStorage();
+  (globalThis as any).window = {
+    localStorage: local,
+    sessionStorage: session,
+    addEventListener: () => {},
+    dispatchEvent: () => true,
+  };
+  recordSyncFailure('ga_sync_records::konflik-1', 'Kalah konflik', 'conflict');
+  recordSyncFailure('ga_sync_records::held-1', 'Foto ditahan', 'held');
+  let status = getSyncStatus();
+  assert.equal(status.online, false);
+  assert.ok(status.failedCount >= 2);
+  assert.ok(status.unresolvedFailureCount >= 2);
+  acknowledgeSyncFailures();
+  status = getSyncStatus();
+  assert.ok(status.failedCount >= 1, 'held tetap tampil setelah konflik diakui');
+  clearSyncFailure('ga_sync_records::held-1');
+
+  // Intent tidak muat di localStorage: fallback sessionStorage durabel
+  // untuk refresh tab yang sama.
+  local.failKeys.add('mhkn_ga_sync_intents_v1');
+  recordSyncIntent({
+    opKey: 'ga_sync_records::intent-1', kind: 'record', docId: 'intent-1',
+    updatedAtMs: Date.now(), deleted: true, baseHash: 'basis',
+    basisUnknown: false, sliceKey: 'divisionOps', recordId: 'intent-1',
+    kvKey: '', contentHash: 'deleted', source: 'test',
+  });
+  assert.ok(session.getItem('mhkn_ga_sync_intents_v1')?.includes('intent-1'));
+  assert.ok(getSyncIntents().some((intent) => intent.opKey.endsWith('intent-1')));
+  assert.equal(getSyncStatus().queuePersistError, true);
+  clearSyncIntent('ga_sync_records::intent-1');
+});
+
+test('antrean gagal persist menjadi intent edit/delete, bukan hilang saat refresh', () => {
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true });
+  const local = new MockSyncStorage();
+  const session = new MockSyncStorage();
+  local.quota = 50;
+  session.failKeys.add('mhkn_ga_offline_sync_queue_v1');
+  (globalThis as any).window = {
+    localStorage: local,
+    sessionStorage: session,
+    addEventListener: () => {},
+    dispatchEvent: () => true,
+  };
+  const now = Date.now();
+  enqueueOps([
+    {
+      opKey: 'ga_sync_blobs::blob-1_0', kind: 'blob', docId: 'blob-1_0',
+      updatedAtMs: now, attempts: 0,
+      payload: { blobId: 'blob-1', index: 0, total: 1, chunk: 'x'.repeat(5000), updatedAtMs: now },
+    },
+    {
+      opKey: 'ga_sync_records::divisionOps__edit-1', kind: 'record', docId: 'divisionOps__edit-1',
+      updatedAtMs: now, attempts: 0,
+      payload: {
+        sliceKey: 'divisionOps', recordId: 'edit-1', deleted: false,
+        data: { id: 'edit-1', foto: '__mhkn_blob__:blob-1:1' },
+        baseHash: 'basis-cloud', updatedAtMs: now, source: 'test',
+      },
+    },
+    {
+      opKey: 'ga_sync_records::divisionOps__hapus-1', kind: 'record', docId: 'divisionOps__hapus-1',
+      updatedAtMs: now, attempts: 0,
+      payload: {
+        sliceKey: 'divisionOps', recordId: 'hapus-1', deleted: true,
+        baseHash: 'basis-cloud', updatedAtMs: now, source: 'test',
+      },
+    },
+  ]);
+  const intents = getSyncIntents();
+  assert.ok(intents.some((intent) => intent.recordId === 'edit-1' && !intent.deleted),
+    'edit record cloud tercatat sebagai intent');
+  assert.ok(intents.some((intent) => intent.recordId === 'hapus-1' && intent.deleted),
+    'penghapusan tercatat sebagai intent tombstone');
+  assert.equal(getSyncStatus().queuePersistError, true);
+  // Marker tidak dibersihkan hanya karena persist berikutnya muat:
+  // intent masih ada sampai ter-ack.
+  assert.ok(
+    local.getItem('mhkn_ga_queue_persist_error_v1') === '1'
+      || session.getItem('mhkn_ga_queue_persist_error_v1') === '1',
+  );
+  clearSyncIntent('ga_sync_records::divisionOps__edit-1');
+  clearSyncIntent('ga_sync_records::divisionOps__hapus-1');
+});
+
+test('intent penghapusan direkonstruksi menjadi tombstone antrean', () => {
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true });
+  const local = new MockSyncStorage();
+  const session = new MockSyncStorage();
+  (globalThis as any).window = {
+    localStorage: local,
+    sessionStorage: session,
+    addEventListener: () => {},
+    dispatchEvent: () => true,
+  };
+  recordSyncIntent({
+    opKey: 'ga_sync_records::divisionOps__hapus-rekonstruksi', kind: 'record',
+    docId: 'divisionOps__hapus-rekonstruksi', updatedAtMs: Date.now(),
+    deleted: true, baseHash: 'basis-cloud', basisUnknown: false,
+    sliceKey: 'divisionOps', recordId: 'hapus-rekonstruksi', kvKey: '',
+    contentHash: 'deleted', source: 'test',
+  });
+  assert.equal(reconstructSyncIntents(), 1);
+  const queue = JSON.parse(local.getItem('mhkn_ga_offline_sync_queue_v1') || '[]');
+  assert.ok(queue.some((op: any) =>
+    op.docId === 'divisionOps__hapus-rekonstruksi' && op.payload.deleted === true));
 });

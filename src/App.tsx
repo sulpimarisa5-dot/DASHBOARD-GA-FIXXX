@@ -71,16 +71,22 @@ import {
 import {
   clearActiveSession,
   DATA_MUTATED_EVENT,
+  hasEverHadUsers,
   invalidateLocalErpDbCache,
   loadActiveSession,
+  loadLocalErpDb,
   saveActiveSession,
 } from './utils/localErpStore';
 import {
+  acknowledgeSyncFailures,
+  getSyncStatus,
   KV_UPDATED_EVENT,
   REMOTE_SYNC_EVENT,
   startRealtimeSync,
   stopRealtimeSync,
+  SYNC_STATUS_EVENT,
   waitForInitialSync,
+  type SyncStatusSnapshot,
 } from './utils/realtimeSync';
 import { startFleetPendingSync } from './utils/fleetFirestoreSync';
 import { jakartaTodayIso } from './utils/jakartaDate';
@@ -389,6 +395,10 @@ export default function App() {
   const [gaAiOpen, setGaAiOpen] = useState(false);
   const [syncRefreshKey, setSyncRefreshKey] = useState(0);
   const [newVersionAvailable, setNewVersionAvailable] = useState(false);
+  const [versionSnoozeUntil, setVersionSnoozeUntil] = useState<number>(() => {
+    try { return Number(window.localStorage.getItem('mhkn_ga_version_banner_snooze_until_v1') || 0); } catch { return 0; }
+  });
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() => getSyncStatus());
   const [localPersistWarning, setLocalPersistWarning] = useState<string | null>(()=>{try{return window.localStorage.getItem('mhkn_ga_local_persist_error_v1')?'Penyimpanan perangkat penuh: perubahan belum tersimpan lokal dan ditahan di antrean sinkronisasi.':null;}catch{return null;}});
   const autoPullAttemptedRef = useRef(false);
   const sessionRefreshMountRef = useRef<string | null>(null);
@@ -463,8 +473,14 @@ export default function App() {
           );
         }
         if (!Array.isArray(usersRes.users)) return;
-        const fresh = usersRes.users.find((u) => u.id === user.id);
-        if ((!fresh && !user.pinProfileKey && usersRes.users.length>0) || fresh?.status==='Nonaktif') {
+        const fresh = usersRes.users.find((u) => u.id === user.id)
+          ?? (user.pinProfileKey
+            ? usersRes.users.find((u) => u.pinProfileKey === user.pinProfileKey)
+            : undefined);
+        const bootstrapPinSession = Boolean(
+          user.pinProfileKey && usersRes.users.length === 0 && !hasEverHadUsers(loadLocalErpDb()),
+        );
+        if ((!fresh && !bootstrapPinSession) || fresh?.status === 'Nonaktif') {
           clearActiveSession(); setToken(null); setUser(null); setPermissions([]); return;
         }
         if (!fresh || typeof fresh.roleCode !== 'string' || !fresh.roleCode.trim()) return;
@@ -481,8 +497,9 @@ export default function App() {
             .getRolePermissions(token, fresh.roleId)
             .catch(() => null);
           const freshPermissions = sanitizePermissions(permRes?.permissions);
-          // Respons kosong/rusak tidak menghapus permissions yang berlaku.
-          if (freshPermissions.length > 0) {
+          // Permissions yang sengaja dikosongkan berlaku: sesi tidak
+          // mempertahankan hak lama. Respons gagal (null) tetap diabaikan.
+          if (permRes && Array.isArray(permRes.permissions)) {
             setPermissions((prev) =>
               JSON.stringify(prev) === JSON.stringify(freshPermissions)
                 ? prev
@@ -554,9 +571,16 @@ export default function App() {
     startRealtimeSync();
     startFleetPendingSync();
     const onPersistError=(e:Event)=>setLocalPersistWarning((e as CustomEvent<{message?:string}>).detail?.message||'Penyimpanan perangkat penuh.');
+    const onPersistOk=()=>setLocalPersistWarning(null);
+    const onSyncStatus=(e:Event)=>setSyncStatus((e as CustomEvent<SyncStatusSnapshot>).detail ?? getSyncStatus());
     window.addEventListener('mhkn-ga-local-persist-error',onPersistError);
+    window.addEventListener('mhkn-ga-local-persist-ok',onPersistOk);
+    window.addEventListener(SYNC_STATUS_EVENT,onSyncStatus);
+    setSyncStatus(getSyncStatus());
     return () => {
       window.removeEventListener('mhkn-ga-local-persist-error',onPersistError);
+      window.removeEventListener('mhkn-ga-local-persist-ok',onPersistOk);
+      window.removeEventListener(SYNC_STATUS_EVENT,onSyncStatus);
       stopRealtimeSync();
     };
   }, []);
@@ -581,13 +605,15 @@ export default function App() {
         const html = await res.text();
         const next = Array.from(html.matchAll(/src="([^"]*\/assets\/[^"]+\.js)"/g)).map((m) => m[1]);
         if (!cancelled && next.length > 0 && next.some((src) => !current.includes(src))) {
-          setNewVersionAvailable(true);
+          let snoozeUntil = 0;
+          try { snoozeUntil = Number(window.localStorage.getItem('mhkn_ga_version_banner_snooze_until_v1') || 0); } catch { /* abaikan */ }
+          setNewVersionAvailable(Date.now() >= snoozeUntil);
         }
       } catch {
         // offline/gagal cek versi: abaikan, cek lagi berkala
       }
     };
-    const firstTimer = setTimeout(() => void checkVersion(), 15_000);
+    void checkVersion();
     const interval = setInterval(() => void checkVersion(), 5 * 60_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void checkVersion();
@@ -595,11 +621,17 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
-      clearTimeout(firstTimer);
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
+
+  useEffect(() => {
+    const delay = versionSnoozeUntil - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => setNewVersionAvailable(true), delay);
+    return () => clearTimeout(timer);
+  }, [versionSnoozeUntil]);
 
   // Hydrate dashboard & master data on initial mount if session was restored from localStorage
   useEffect(() => {
@@ -637,9 +669,12 @@ export default function App() {
       timer = setTimeout(() => {
         const latestCfg = loadGoogleSheetsConfig();
         if (!latestCfg.autoSync || !isValidAppsScriptUrl(latestCfg.scriptUrl)) return;
+        // [Sheets G1/G3] autoPush: ditahan sampai snapshot cloud lengkap
+        // dan versi Sheets terbukti sudah dimuat perangkat ini.
         pushAllDataToGoogleSheets(
           latestCfg.scriptUrl,
           `Auto-Sync (${user.roleName || user.roleCode})`,
+          { autoPush: true },
         ).catch(() => {});
       }, 1500);
     };
@@ -879,6 +914,67 @@ export default function App() {
     handleSelectMenu('dashboard-operational-checklist');
   };
 
+  const handleSnoozeVersionBanner = () => {
+    const until = Date.now() + 60 * 60_000;
+    setVersionSnoozeUntil(until);
+    setNewVersionAvailable(false);
+    try { window.localStorage.setItem('mhkn_ga_version_banner_snooze_until_v1', String(until)); } catch { /* abaikan */ }
+  };
+  const showSyncFailureBanner = syncStatus.failedCount > 0
+    || syncStatus.queuePersistError || syncStatus.quotaExceeded;
+  const renderGlobalBanners = (fixed: boolean) => (
+    <>
+      {newVersionAvailable && Date.now() >= versionSnoozeUntil && (
+        <div className={`${fixed ? 'fixed top-3 left-3 right-3 z-50 shadow-lg ' : ''}p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700 flex flex-wrap items-center justify-between gap-3`}>
+          <div className="text-xs text-blue-950 dark:text-blue-100 space-y-0.5">
+            <p className="font-bold">Versi baru dashboard tersedia</p>
+            <p className="text-[11px] text-blue-800 dark:text-blue-300">
+              Perangkat ini masih menjalankan versi lama sehingga data bisa tampak tidak tersinkron. Simpan pekerjaan Anda, lalu muat ulang.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 rounded-lg bg-blue-600 text-[11px] font-bold text-white hover:bg-blue-700"
+            >
+              Muat Ulang Sekarang
+            </button>
+            <button
+              type="button"
+              onClick={handleSnoozeVersionBanner}
+              className="px-2.5 py-1.5 rounded-lg border border-blue-300 text-[11px] font-semibold text-blue-900 dark:text-blue-100 hover:bg-blue-100 dark:hover:bg-blue-900"
+            >
+              Nanti
+            </button>
+          </div>
+        </div>
+      )}
+      {(showSyncFailureBanner || localPersistWarning) && (
+        <div className={`${fixed ? 'fixed bottom-3 left-3 right-3 z-50 shadow-lg ' : ''}p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-between gap-3`}>
+          <div className="space-y-0.5">
+            <p className="font-bold">Sinkronisasi belum bersih</p>
+            <p className="text-[11px]">
+              {localPersistWarning
+                || syncStatus.lastError
+                || 'Sebagian perubahan gagal atau ditahan dan belum ter-upload.'}
+              {syncStatus.failedCount > 0 ? ` (${syncStatus.failedCount} gagal/ditahan${syncStatus.pendingCount > 0 ? `, ${syncStatus.pendingCount} menunggu` : ''})` : ''}
+            </p>
+          </div>
+          {syncStatus.unresolvedFailureCount > 0 && (
+            <button
+              type="button"
+              onClick={() => { acknowledgeSyncFailures(); setSyncStatus(getSyncStatus()); }}
+              className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-[11px] font-semibold hover:bg-amber-100 dark:hover:bg-amber-900"
+            >
+              Tandai Sudah Dibaca
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   // Legacy Portal FMSGA view when requested from Login or Sidebar footer
   if (surface === 'portal') {
     return (
@@ -893,6 +989,7 @@ export default function App() {
             {token ? 'Kembali ke GA Operations' : 'Masuk ke GA Operations'}
           </button>
         </div>
+        {renderGlobalBanners(true)}
         <PortalFmsgaView
           summary={publicSummary}
           loading={publicLoading}
@@ -914,6 +1011,8 @@ export default function App() {
   // Public Barcode / QR Scan View for Meeting Room Booking (?room=...&publicBooking=1) — Tanpa Login
   if (publicMeetingTarget) {
     return (
+      <>
+      {renderGlobalBanners(true)}
       <PublicMeetingBookingView
         initialRoomParam={publicMeetingTarget.roomParam}
         isAuthenticated={Boolean(token && user)}
@@ -930,6 +1029,7 @@ export default function App() {
           }
         }}
       />
+      </>
     );
   }
 
@@ -937,6 +1037,8 @@ export default function App() {
   if (!token || !user) {
     if (publicQrTarget) {
       return (
+        <>
+        {renderGlobalBanners(true)}
         <PublicVehicleChecklistView
           initialPlate={publicQrTarget.plateNumber}
           initialBarcode={publicQrTarget.barcode}
@@ -944,17 +1046,12 @@ export default function App() {
           initialTab={publicQrTarget.initialTab}
           onRequestLogin={() => setPublicQrTarget(null)}
         />
+        </>
       );
     }
     return (
       <>
-      {newVersionAvailable && (
-        <div className="fixed top-3 left-3 right-3 z-50 p-4 rounded-xl bg-blue-50 border border-blue-300 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-blue-950"><p className="font-bold">Versi baru dashboard tersedia</p><p>Perangkat ini masih menjalankan versi lama.</p></div>
-          <button type="button" onClick={() => window.location.reload()} className="px-3 py-1.5 rounded-lg bg-blue-600 text-[11px] font-bold text-white">Muat Ulang Sekarang</button>
-        </div>
-      )}
-      {localPersistWarning && <div className="fixed bottom-3 left-3 right-3 z-50 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">{localPersistWarning}</div>}
+      {renderGlobalBanners(true)}
       <ErpLoginView
         authStatus={authStatus}
         onAuthenticated={handleAuthenticated}
@@ -1479,33 +1576,7 @@ export default function App() {
           id="erp-main-scroll"
           className="flex-1 w-full max-w-full p-2.5 sm:p-4 lg:p-6 overflow-x-clip space-y-3.5 sm:space-y-4"
         >
-          {newVersionAvailable && (
-            <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-blue-950 dark:text-blue-100 space-y-0.5">
-                <p className="font-bold">Versi baru dashboard tersedia</p>
-                <p className="text-[11px] text-blue-800 dark:text-blue-300">
-                  Perangkat ini masih menjalankan versi lama sehingga data bisa tampak tidak tersinkron. Simpan pekerjaan Anda, lalu muat ulang.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-[11px] font-bold text-white hover:bg-blue-700"
-                >
-                  Muat Ulang Sekarang
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewVersionAvailable(false)}
-                  className="px-2.5 py-1.5 rounded-lg border border-blue-300 text-[11px] font-semibold text-blue-900 dark:text-blue-100 hover:bg-blue-100 dark:hover:bg-blue-900"
-                >
-                  Nanti
-                </button>
-              </div>
-            </div>
-          )}
-          {localPersistWarning && <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">{localPersistWarning}</div>}
+          {renderGlobalBanners(false)}
           {recoveryKeyBanner && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5">

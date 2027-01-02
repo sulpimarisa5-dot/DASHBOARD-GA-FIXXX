@@ -46,8 +46,10 @@ async function freshStore(seed: Record<string, unknown> | null, extra: Record<st
   for (const [k, v] of Object.entries(extra)) storage.setItem(k, v);
   const listeners = new Map<string, Array<(e: any) => void>>();
   (globalThis as any).BroadcastChannel = undefined;
+  const sessionStorage = new MockStorage();
   (globalThis as any).window = {
     localStorage: storage,
+    sessionStorage,
     addEventListener: (type: string, fn: (e: any) => void) => {
       listeners.set(type, [...(listeners.get(type) ?? []), fn]);
     },
@@ -57,7 +59,7 @@ async function freshStore(seed: Record<string, unknown> | null, extra: Record<st
   // Query unik: modul segar per skenario (cache DB + status koleksi bersih),
   // seperti refresh halaman sungguhan.
   const store = await import(`./localErpStore.ts?case=${importSeq}`);
-  return { store, storage, listeners };
+  return { store, storage, sessionStorage, listeners };
 }
 
 const ids = (arr: any[]) => arr.map((r) => r?.id);
@@ -286,4 +288,165 @@ test('master kosong yang disengaja tidak hidup lagi dan KV eksternal dipertahank
  const {store,storage}=await freshStore({version:5,users:[],locations:[],vehicles:[],rolePermissions:{}},{mhkn_vehicle_in_out_logs_v1:'[{\"id\":\"log-tanpa-ts\"}]',mhkn_linen_records_v1:'[{\"id\":\"linen-tanpa-ts\"}]',mhkn_ga_offline_sync_queue_v1:'[{\"opKey\":\"x\"}]'});
  const db=store.loadLocalErpDb(); assert.deepEqual(db.users,[]);assert.deepEqual(db.locations,[]);assert.deepEqual(db.vehicles,[]);assert.deepEqual(db.rolePermissions,{});
  assert.ok(storage.getItem('mhkn_vehicle_in_out_logs_v1'));assert.ok(storage.getItem('mhkn_linen_records_v1'));assert.ok(storage.getItem('mhkn_ga_offline_sync_queue_v1'));
+});
+
+test('ever-had-users: master dikosongkan PIN bawaan tidak hidup, bootstrap belum pernah terisi tetap bisa', async () => {
+  const bootstrap = await freshStore({ version: 10, users: [], everHadUsers: false });
+  bootstrap.store.loadLocalErpDb();
+  assert.ok(bootstrap.store.resolvePinProfile('6666'), 'bootstrap 6666 saat belum pernah ada pengguna');
+  assert.ok(bootstrap.store.resolvePinProfile('1111'), 'bootstrap 1111 saat belum pernah ada pengguna');
+
+  const emptied = await freshStore({ version: 10, users: [], everHadUsers: true });
+  emptied.store.loadLocalErpDb();
+  assert.equal(emptied.store.resolvePinProfile('6666'), null);
+  assert.equal(emptied.store.resolvePinProfile('1111'), null);
+  assert.equal(emptied.store.resolvePinProfile('0000'), null);
+
+  const filled = await freshStore({ version: 10 });
+  const db = filled.store.loadLocalErpDb();
+  assert.ok(filled.store.resolvePinProfile('6666'));
+  db.users = [];
+  filled.store.saveLocalErpDb(db, 'test-empty-users');
+  assert.equal(db.everHadUsers, true);
+  assert.equal(filled.store.resolvePinProfile('6666'), null, '6666 tidak hidup lagi setelah master dikosongkan');
+  assert.equal(filled.store.resolvePinProfile('1111'), null);
+  const raw = JSON.parse(filled.storage.getItem(DB_KEY) as string);
+  assert.equal(raw.everHadUsers, true, 'flag tersimpan untuk sinkronisasi slice');
+});
+
+test('PIN profil dihapus/dinonaktifkan/diganti tidak hidup lewat fallback', async () => {
+  const deleted = await freshStore({ version: 10 });
+  const dbDeleted = deleted.store.loadLocalErpDb();
+  dbDeleted.users = dbDeleted.users.filter((u: any) => u.id !== 'usr-security');
+  deleted.store.saveLocalErpDb(dbDeleted, 'test-delete-security');
+  assert.equal(deleted.store.resolvePinProfile('1111'), null);
+  assert.ok(deleted.store.resolvePinProfile('6666'));
+
+  const deactivated = await freshStore({ version: 10 });
+  const dbDeactivated = deactivated.store.loadLocalErpDb();
+  dbDeactivated.users = dbDeactivated.users.map((u: any) =>
+    u.id === 'usr-admin-ga' ? { ...u, status: 'Nonaktif' } : u);
+  deactivated.store.saveLocalErpDb(dbDeactivated, 'test-deactivate-admin');
+  assert.equal(deactivated.store.resolvePinProfile('6666'), null);
+
+  const changed = await freshStore({ version: 10 });
+  const dbChanged = changed.store.loadLocalErpDb();
+  dbChanged.users = dbChanged.users.map((u: any) =>
+    u.id === 'usr-admin-ga' ? { ...u, pin: '9999', password: '9999' } : u);
+  changed.store.saveLocalErpDb(dbChanged, 'test-change-pin');
+  assert.equal(changed.store.resolvePinProfile('6666'), null, 'PIN lama yang diganti tidak berlaku');
+});
+
+test('save tab basi tidak me-revert settings/permissions/deaktivasi user', async () => {
+  const { store, storage } = await freshStore({ version: 10 });
+  const db = store.loadLocalErpDb();
+  store.saveLocalErpDb(db, 'test-stale-config-base');
+  const stored = JSON.parse(storage.getItem(DB_KEY) as string);
+  stored.updatedAt = new Date(Date.now() + 1000).toISOString();
+  stored.settings = { ...stored.settings, companyName: 'Pengaturan Baru' };
+  stored.rolePermissions = { 'role-user': [] };
+  stored.users = stored.users.map((u: any) =>
+    u.id === 'usr-admin-ga' ? { ...u, status: 'Nonaktif' } : u);
+  storage.setItem(DB_KEY, JSON.stringify(stored));
+  db.divisionOps.push({ id: 'op-stale-tab', title: 'Input tab lama', updatedAtMs: POST });
+  store.saveLocalErpDb(db, 'test-stale-config-save');
+  const raw = JSON.parse(storage.getItem(DB_KEY) as string);
+  assert.equal(raw.settings.companyName, 'Pengaturan Baru');
+  assert.deepEqual(raw.rolePermissions, { 'role-user': [] });
+  assert.equal(raw.users.find((u: any) => u.id === 'usr-admin-ga').status, 'Nonaktif');
+  assert.ok(ids(raw.divisionOps).includes('op-stale-tab'), 'input operasional tab lama tetap tersimpan');
+
+  const intentional = await freshStore({ version: 10 });
+  const dbIntentional = intentional.store.loadLocalErpDb();
+  intentional.store.saveLocalErpDb(dbIntentional, 'test-intentional-base');
+  dbIntentional.settings = { ...dbIntentional.settings, companyName: 'Sengaja Diubah' };
+  intentional.store.saveLocalErpDb(dbIntentional, 'settings-update');
+  assert.equal(
+    JSON.parse(intentional.storage.getItem(DB_KEY) as string).settings.companyName,
+    'Sengaja Diubah',
+  );
+
+  const conflict = await freshStore({ version: 10 });
+  const dbConflict = conflict.store.loadLocalErpDb();
+  conflict.store.saveLocalErpDb(dbConflict, 'test-conflict-base');
+  const storedConflict = JSON.parse(conflict.storage.getItem(DB_KEY) as string);
+  storedConflict.updatedAt = new Date(Date.now() + 1000).toISOString();
+  storedConflict.settings = { ...storedConflict.settings, companyName: 'Versi Tersimpan' };
+  conflict.storage.setItem(DB_KEY, JSON.stringify(storedConflict));
+  dbConflict.settings = { ...dbConflict.settings, companyName: 'Versi Basi' };
+  conflict.store.saveLocalErpDb(dbConflict, 'settings-update');
+  assert.equal(
+    JSON.parse(conflict.storage.getItem(DB_KEY) as string).settings.companyName,
+    'Versi Tersimpan',
+    'yang dulu tersimpan menang atas edit settings basi',
+  );
+});
+
+async function quotaStrippedScenario() {
+  const ctx = await freshStore({ version: 10 });
+  const db = ctx.store.loadLocalErpDb();
+  ctx.store.saveLocalErpDb(db, 'test-marker-base');
+  const persistedSize = (ctx.storage.getItem(DB_KEY) as string).length;
+  ctx.storage.setItem(BACKUP_KEY, 'x'.repeat(persistedSize));
+  ctx.storage.quota = Math.floor(persistedSize * 1.5);
+  db.parkingMembers.push({
+    id: 'mem-photo-marker',
+    name: 'Member Foto',
+    dataBase64: 'A'.repeat(250_000),
+    updatedAtMs: POST,
+  });
+  ctx.store.saveLocalErpDb(db, 'test-marker-strip');
+  const markers = JSON.parse(ctx.storage.getItem('mhkn_ga_stripped_records_v1') || '[]');
+  assert.ok(markers.includes('parkingMembers:mem-photo-marker'));
+  return { ...ctx, db };
+}
+
+test('marker kuota bersih dan re-upload saat foto diganti atau dihapus', async () => {
+  const replaced = await quotaStrippedScenario();
+  replaced.storage.quota = Number.POSITIVE_INFINITY;
+  const recReplaced = replaced.db.parkingMembers.find((r: any) => r.id === 'mem-photo-marker');
+  recReplaced.dataBase64 = 'B'.repeat(1000);
+  replaced.store.saveLocalErpDb(replaced.db, 'test-marker-replace');
+  const markersReplaced = JSON.parse(replaced.storage.getItem('mhkn_ga_stripped_records_v1') || '[]');
+  assert.ok(!markersReplaced.includes('parkingMembers:mem-photo-marker'), 'marker bersih setelah foto diganti');
+  const queueReplaced = JSON.parse(replaced.storage.getItem('mhkn_ga_offline_sync_queue_v1') || '[]');
+  assert.ok(
+    queueReplaced.some((op: any) => String(op.docId).includes('mem-photo-marker')
+      && JSON.stringify(op.payload).includes('B'.repeat(100))),
+    'versi foto baru terantre upload',
+  );
+
+  const deleted = await quotaStrippedScenario();
+  deleted.storage.quota = Number.POSITIVE_INFINITY;
+  const recDeleted = deleted.db.parkingMembers.find((r: any) => r.id === 'mem-photo-marker');
+  recDeleted.dataBase64 = '';
+  deleted.store.saveLocalErpDb(deleted.db, 'test-marker-delete');
+  const markersDeleted = JSON.parse(deleted.storage.getItem('mhkn_ga_stripped_records_v1') || '[]');
+  assert.ok(!markersDeleted.includes('parkingMembers:mem-photo-marker'), 'marker bersih setelah foto dihapus di sesi yang melihat versi lengkap');
+  const queueDeleted = JSON.parse(deleted.storage.getItem('mhkn_ga_offline_sync_queue_v1') || '[]');
+  assert.ok(queueDeleted.some((op: any) => String(op.docId).includes('mem-photo-marker')));
+});
+
+test('marker kuota tetap menahan versi slim setelah refresh walau storage bebas', async () => {
+  const ctx = await quotaStrippedScenario();
+  ctx.storage.quota = Number.POSITIVE_INFINITY;
+  ctx.storage.removeItem('mhkn_ga_offline_sync_queue_v1');
+  ctx.store.invalidateLocalErpDbCache();
+  const reloaded = ctx.store.loadLocalErpDb();
+  const rec = reloaded.parkingMembers.find((r: any) => r.id === 'mem-photo-marker');
+  assert.equal(rec.dataBase64, '', 'versi slim dari storage');
+  rec.name = 'Edit Setelah Refresh';
+  ctx.store.saveLocalErpDb(reloaded, 'test-marker-slim-edit');
+  const markers = JSON.parse(ctx.storage.getItem('mhkn_ga_stripped_records_v1') || '[]');
+  assert.ok(markers.includes('parkingMembers:mem-photo-marker'), 'marker tidak bersih hanya karena storage bebas');
+  const queue = JSON.parse(ctx.storage.getItem('mhkn_ga_offline_sync_queue_v1') || '[]');
+  assert.ok(
+    !queue.some((op: any) => String(op.docId).includes('mem-photo-marker')),
+    'versi slim kosong tidak ter-upload menimpa foto cloud',
+  );
+  const intents = JSON.parse(ctx.storage.getItem('mhkn_ga_sync_intents_v1') || '[]');
+  assert.ok(
+    intents.some((intent: any) => String(intent.opKey).includes('mem-photo-marker')),
+    'edit held tercatat sebagai intent',
+  );
 });

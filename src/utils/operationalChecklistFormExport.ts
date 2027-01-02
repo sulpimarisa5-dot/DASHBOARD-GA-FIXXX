@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import jsPDF from 'jspdf';
+import { jsPDF } from 'jspdf';
 import autoTable, { type RowInput, type CellDef } from 'jspdf-autotable';
 import type {
   FleetOperationalLogRecord,
@@ -940,9 +940,16 @@ export async function exportOperationalMonthlyFormExcel(
       sheet2FromData.length > 0
         ? sheet2FromData
         : fullMonthDates.filter((d) => Number(d.slice(8, 10)) >= 17);
+    const sheet1FinalDates = sheet1Dates.length > 0 ? sheet1Dates : fullMonthDates.slice(0, 16);
+    // Label sheet mengikuti tanggal isi sebenarnya: Februari 17-28/29,
+    // April 17-30, Januari 17-31 (bukan selalu 17-31).
+    const dayRangeLabel = (dates: string[]): string =>
+      dates.length > 0
+        ? `${Number(dates[0].slice(8, 10))}-${Number(dates[dates.length - 1].slice(8, 10))}`
+        : '';
     const sheets: Array<{ label: string; dates: string[]; footer: boolean }> = [
-      { label: '1-16', dates: sheet1Dates.length > 0 ? sheet1Dates : fullMonthDates.slice(0, 16), footer: false },
-      { label: '17-31', dates: sheet2Dates, footer: true },
+      { label: dayRangeLabel(sheet1FinalDates), dates: sheet1FinalDates, footer: false },
+      { label: dayRangeLabel(sheet2Dates), dates: sheet2Dates, footer: true },
     ];
     for (const sheet of sheets) {
       const sheetName = sanitizeSheetName(
@@ -1323,7 +1330,10 @@ export function exportOperationalMonthlyFormPdf(
         const parafIdx = data.row.index - parafStartRowIdx;
         if (parafIdx < 0 || parafIdx >= parafRows.length) return;
         if (data.column.index < 2) return;
-        const day = Math.floor((data.column.index - 2) / 3) + 1;
+        // Hari dari daftar tanggal halaman ini (halaman 17-akhir bulan
+        // mengambil paraf tanggal 17-akhir, bukan 1-15).
+        const day = page.days[Math.floor((data.column.index - 2) / 3)];
+        if (day === undefined) return;
         const sh = SHIFTS[(data.column.index - 2) % 3];
         const log = byDayShift.get(`${day}-${sh}`);
         if (!log) return;
