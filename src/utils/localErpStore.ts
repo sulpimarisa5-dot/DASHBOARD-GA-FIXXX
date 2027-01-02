@@ -370,6 +370,7 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
     const writeCandidate = (): boolean => {
       try {
         window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
+        try { window.localStorage.removeItem('mhkn_ga_local_persist_error_v1'); } catch {}
         if (allowOverwriteCorrupt) localDbLoadError = false;
         return true;
       } catch { return false; }
@@ -385,6 +386,10 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
     } catch { /* coba versi lebih ramping */ }
   }
   console.error('Penyimpanan lokal penuh: data hanya di memori dan antrean sync.');
+  try {
+    window.localStorage.setItem('mhkn_ga_local_persist_error_v1', new Date().toISOString());
+    window.dispatchEvent(new CustomEvent('mhkn-ga-local-persist-error',{detail:{message:'Penyimpanan perangkat penuh: perubahan belum tersimpan lokal dan ditahan di antrean sinkronisasi.'}}));
+  } catch { /* status sync tetap menampilkan antrean */ }
   return false;
 }
 export const ACTIVE_SESSION_STORAGE_KEY = 'mhkn_ga_active_session_v1';
@@ -1219,15 +1224,15 @@ export function loadLocalErpDb(): LocalErpDatabase {
       ...parsed,
       settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
       dashboardAccessRules: parsed.dashboardAccessRules ?? defaults.dashboardAccessRules,
-      roles: parsed.roles?.length ? parsed.roles : defaults.roles,
-      rolePermissions: parsed.rolePermissions ?? defaults.rolePermissions,
-      users: parsed.users?.length ? parsed.users : defaults.users,
-      departments: parsed.departments?.length ? parsed.departments : defaults.departments,
-      locations: parsed.locations?.length ? parsed.locations : defaults.locations,
-      assetCategories: parsed.assetCategories?.length ? parsed.assetCategories : defaults.assetCategories,
-      masterItems: parsed.masterItems?.length ? parsed.masterItems : defaults.masterItems,
-      meetingRooms: parsed.meetingRooms?.length ? parsed.meetingRooms : defaults.meetingRooms,
-      vehicles: parsed.vehicles?.length ? parsed.vehicles : defaults.vehicles,
+      roles: Array.isArray(parsed.roles) ? parsed.roles : defaults.roles,
+      rolePermissions: parsed.rolePermissions && typeof parsed.rolePermissions==='object' ? parsed.rolePermissions : defaults.rolePermissions,
+      users: Array.isArray(parsed.users) ? parsed.users : defaults.users,
+      departments: Array.isArray(parsed.departments) ? parsed.departments : defaults.departments,
+      locations: Array.isArray(parsed.locations) ? parsed.locations : defaults.locations,
+      assetCategories: Array.isArray(parsed.assetCategories) ? parsed.assetCategories : defaults.assetCategories,
+      masterItems: Array.isArray(parsed.masterItems) ? parsed.masterItems : defaults.masterItems,
+      meetingRooms: Array.isArray(parsed.meetingRooms) ? parsed.meetingRooms : defaults.meetingRooms,
+      vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : defaults.vehicles,
       driverSims: Array.isArray(parsed.driverSims) ? parsed.driverSims : [],
       securityCctvOpenings: Array.isArray(parsed.securityCctvOpenings) ? parsed.securityCctvOpenings : [],
       securityCctvCompliance: Array.isArray(parsed.securityCctvCompliance) ? parsed.securityCctvCompliance : [],
@@ -1330,7 +1335,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.workPrograms = keepPostCutoffRecords('workPrograms', merged.workPrograms);
       merged.risks = keepPostCutoffRecords('risks', merged.risks);
       merged.meetingBookings = keepPostCutoffRecords('meetingBookings', merged.meetingBookings);
-      if (!hasPostCutoff) merged.vehicles = defaults.vehicles;
+      if (!hasPostCutoff && !(Array.isArray(parsed.vehicles)&&parsed.vehicles.length===0)) merged.vehicles = defaults.vehicles;
       merged.vehicleUsage = keepPostCutoffRecords('vehicleUsage', merged.vehicleUsage);
       merged.vehicleMaintenance = keepPostCutoffRecords('vehicleMaintenance', merged.vehicleMaintenance);
       merged.vehicleTax = keepPostCutoffRecords('vehicleTax', merged.vehicleTax);
@@ -1370,7 +1375,8 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.version = 6;
       merged.updatedAt = new Date().toISOString();
 
-      if (!hasPostCutoff) try {
+      // Data eksternal tanpa bukti pra-cutoff dipertahankan (Log/Linen/antrean).
+      if ((globalThis as {__mhknRemoveLegacyExternal?:boolean}).__mhknRemoveLegacyExternal) try {
         const keysToRemove: string[] = [
           'mhkn_vehicle_in_out_logs_v1',
           'mhkn_driver_manpower_schedules_v1',
@@ -1470,11 +1476,11 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.accessCardAudits = keepPostCutoffRecords('accessCardAudits', merged.accessCardAudits);
       merged.parkingCardAudits = keepPostCutoffRecords('parkingCardAudits', merged.parkingCardAudits);
       merged.attachments = keepPostCutoffAttachments(merged.attachments);
-      if (!hasPostCutoff) merged.vehicles = defaults.vehicles;
+      if (!hasPostCutoff && !(Array.isArray(parsed.vehicles)&&parsed.vehicles.length===0)) merged.vehicles = defaults.vehicles;
       merged.version = 9;
       merged.updatedAt = new Date().toISOString();
       persistLocalDb(merged);
-      if (!hasPostCutoff) try { for (let i=window.localStorage.length-1;i>=0;i--) { const k=window.localStorage.key(i); if(k && k.startsWith('mhkn_') && !k.includes('standalone_db') && !k.includes('session') && !k.includes('device_id')) window.localStorage.removeItem(k); } } catch {}
+      // Jangan hapus Log/Linen/antrean offline: main kosong bukan bukti data eksternal lama.
     }
 
     if (!merged.version || merged.version < 10) {
@@ -1596,6 +1602,28 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
       const storedMs = Math.min(Date.parse(String(stored?.updatedAt || '')) || 0, Date.now() + 5 * 60_000);
       const dbMs = Date.parse(String(db.updatedAt || '')) || 0;
       if (stored && storedMs > dbMs) {
+        // Penghapusan di versi tersimpan yang lebih baru berlaku: record/
+        // lampiran lama yang absen di stored tidak dihidupkan save basi.
+        // Record yang lahir setelah snapshot db (ownMs>dbMs) dipertahankan.
+        for (const [key, current] of Object.entries(db as unknown as Record<string, unknown>)) {
+          const storedValue = (stored as Record<string, unknown>)[key];
+          if (Array.isArray(current) && Array.isArray(storedValue)) {
+            const storedIds = new Set(storedValue.map((r:any)=>String(r?.id||'')));
+            (db as unknown as Record<string, unknown>)[key] = current.filter((rec:any)=>{
+              const id=String(rec?.id||''); if(!id||storedIds.has(id)) return true;
+              const own=Math.min(recordOwnTimestampMs(rec),Date.now()+5*60_000);
+              return own>dbMs;
+            });
+          }
+        }
+        if (db.attachments && stored.attachments && typeof stored.attachments==='object') {
+          for (const [id,att] of Object.entries(db.attachments)) {
+            if (!(id in stored.attachments)) {
+              const own=Math.min(recordOwnTimestampMs(att as unknown as Record<string,unknown>),Date.now()+5*60_000);
+              if (own<=dbMs) delete db.attachments[id];
+            }
+          }
+        }
         for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
           const current = (db as unknown as Record<string, unknown>)[key];
           if (Array.isArray(value) && Array.isArray(current)) {
@@ -1664,20 +1692,23 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
 export function applyRemoteDbPatch(
   mutator: (db: LocalErpDatabase) => boolean,
   source = 'firestore-remote',
-): void {
+): boolean {
   const current = loadLocalErpDb();
   const changed = mutator(current);
   sanitizeDbRecords(current);
   current.assets=(current.assets||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetTransfers=(current.assetTransfers||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetMaintenance=(current.assetMaintenance||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetAudits=(current.assetAudits||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
-  if (!changed) return;
+  if (!changed) return true;
   current.updatedAt = new Date().toISOString();
   inMemoryDbCache = current;
   if (typeof window !== 'undefined') {
     // Patch remote = cloud authoritative: boleh menulis ulang DB korup
     // dan membersihkan marker stripped yang terbukti pulih.
-    persistLocalDb(current, true, true);
+    const persisted = persistLocalDb(current, true, true);
+    notifyLocalDataMutated(source);
+    return persisted;
   }
   notifyLocalDataMutated(source);
+  return true;
 }
 
 export function appendActivityLog(
@@ -1743,6 +1774,10 @@ export function resolvePinProfile(pin: string, officerName?: string): {
   const db = loadLocalErpDb();
   const nowIso = new Date().toISOString();
 
+  const pinUserId: Record<string,string>={'1111':'usr-security','2222':'usr-linen','3333':'usr-cleaning','0000':'usr-all-input'};
+  const pinRec = pinUserId[cleanPin] ? db.users.find((u)=>u.id===pinUserId[cleanPin]) : undefined;
+  if (pinRec?.status==='Nonaktif') return null;
+  if (cleanPin==='6666' && db.users.find((u)=>u.roleCode==='SUPER_ADMIN')?.status==='Nonaktif') return null;
   const savedCustomName = (profileKey: PinRoleProfileKey, fallback: string) => {
     if (officerName && officerName.trim()) return officerName.trim();
     if (typeof window !== 'undefined') {

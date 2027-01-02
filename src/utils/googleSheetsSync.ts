@@ -1040,11 +1040,19 @@ export function mergePulledRecords<T extends { id: string }>(
     }
     const prevTs = tsOf(prev);
     const nextTs = tsOf(r);
-    if (nextTs !== prevTs && nextTs > 0 && prevTs > 0) {
-      if (nextTs > prevTs) byId.set(r.id, r);
-    } else if (preferIncomingOnTie) {
-      byId.set(r.id, r);
+    if (!preferIncomingOnTie) {
+      // Auto-pull: lokal selalu menang untuk id yang sudah ada, termasuk
+      // bila snapshot Sheets tampak lebih baru tetapi lebih miskin field.
+      continue;
     }
+    if (nextTs !== prevTs && nextTs > 0 && prevTs > 0 && nextTs < prevTs) continue;
+    // Pull manual: sel Sheets menang, field lokal yang tidak ada/kosong
+    // di baris sheet (lampiran, checklist, dsb.) tetap dipertahankan.
+    const merged = { ...(prev as Record<string, unknown>) } as Record<string, unknown>;
+    for (const [k,v] of Object.entries(r as Record<string, unknown>)) {
+      if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v)&&v.length===0)) merged[k]=v;
+    }
+    byId.set(r.id, merged as T);
   }
   return [...byId.values(), ...withoutId];
 }
@@ -1073,10 +1081,8 @@ export function mergePulledChecklistState(
   if (!checklistHasContent(local)) return incoming;
   const localTs = Date.parse(local.updatedAt || '') || 0;
   const incomingTs = Date.parse(incoming.updatedAt || '') || 0;
-  const incomingWins =
-    incomingTs !== localTs && incomingTs > 0 && localTs > 0
-      ? incomingTs > localTs
-      : preferIncomingOnTie;
+  const incomingWins = preferIncomingOnTie &&
+    !(incomingTs !== localTs && incomingTs > 0 && localTs > 0 && incomingTs < localTs);
   const pick = <V,>(localValue: V, incomingValue: V): V =>
     incomingWins ? incomingValue : localValue;
   const officers = { ...local.officers };
@@ -1145,7 +1151,7 @@ function hydrateLocalDataFromPulledPayload(
       pdfCfg.slot1 &&
       pdfCfg.slot2 &&
       // Config kosong/lebih lama tidak menimpa config lokal yang ada.
-      (pdfCfg.updatedAtMs ?? 0) >= (loadPdfSignatureConfig().updatedAtMs ?? 0)
+      (preferIncomingOnTie ? (pdfCfg.updatedAtMs ?? 0) >= (loadPdfSignatureConfig().updatedAtMs ?? 0) : !(loadPdfSignatureConfig().updatedAtMs))
     ) {
       savePdfSignatureConfig(pdfCfg, false);
       hydratedRows += 1;
@@ -1224,7 +1230,7 @@ function hydrateLocalDataFromPulledPayload(
       status: (['Tercapai', 'Terlewat', 'Menunggu'].includes(String(r.Status)) ? String(r.Status) : 'Menunggu') as SlaRecord['status'],
       notes: String(r.Catatan_Periode || ''),
     }));
-    db.slas = mergePulledRecords(db.slas, mappedSla, true);
+    db.slas = mergePulledRecords(db.slas, mappedSla, preferIncomingOnTie);
     hydratedRows += mappedSla.length;
     dbTouched = true;
   }
@@ -1250,7 +1256,7 @@ function hydrateLocalDataFromPulledPayload(
       createdAt: '',
     }));
     const localOpsCreatedAt = new Map(db.divisionOps.map((r) => [r.id, r.createdAt]));
-    db.divisionOps = mergePulledRecords(db.divisionOps, mappedOps, true).map((r) =>
+    db.divisionOps = mergePulledRecords(db.divisionOps, mappedOps, preferIncomingOnTie).map((r) =>
       r.createdAt
         ? r
         : { ...r, createdAt: localOpsCreatedAt.get(r.id) || new Date().toISOString() },
@@ -1280,7 +1286,7 @@ function hydrateLocalDataFromPulledPayload(
         : 'Closed') as InspectionRecord['status'],
       score: Number(r.Skor_Persen) || 100,
     }));
-    db.inspections = mergePulledRecords(db.inspections, mappedInsp, true);
+    db.inspections = mergePulledRecords(db.inspections, mappedInsp, preferIncomingOnTie);
     hydratedRows += mappedInsp.length;
     dbTouched = true;
   }

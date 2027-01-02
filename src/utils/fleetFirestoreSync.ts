@@ -5,6 +5,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -106,6 +107,7 @@ function loadFleetPending(): void {
   } catch { /* antrean korup: overlay memori tetap jalan */ }
   for (const op of fleetPending.values()) {
     if (op.attempts >= MAX_FLEET_ATTEMPTS) op.permanent = true;
+    if ((op.nextRetryAtMs??0)>=Number.MAX_SAFE_INTEGER) op.nextRetryAtMs=Date.now()+60_000;
   }
   registerFleetStatusProvider();
   // Pulihkan overlay dari antrean persisten (refresh saat offline).
@@ -199,12 +201,6 @@ async function flushFleetPending(): Promise<void> {
       // bukan di-flush membabi buta menimpa cloud. Flush dijadwalkan
       // ulang begitu snapshot awal slice itu applied.
       if (!isFleetInitialApplied(op.sliceKey)) continue;
-      if (op.attempts >= MAX_FLEET_ATTEMPTS) {
-        // Retry otomatis berhenti, tetapi statusnya gagal terlihat,
-        // bukan pending selamanya yang tampil seperti masih syncing.
-        if (!op.permanent) { op.permanent = true; emitFleetSyncError(op.lastError ?? fleetLastError); }
-        continue;
-      }
       if (op.nextRetryAtMs && op.nextRetryAtMs > Date.now()) continue;
       if (fleetInFlight.has(fleetOpKey(op.sliceKey, op.recordId))) continue;
       if (!op.deleted && !op.data) {
@@ -247,9 +243,7 @@ async function flushFleetPending(): Promise<void> {
             current.permanent = true;
             emitFleetSyncError(`Gagal sinkron ${op.sliceKey}/${op.recordId}: ${message}`);
           }
-          current.nextRetryAtMs = current.attempts >= MAX_FLEET_ATTEMPTS
-            ? Number.MAX_SAFE_INTEGER
-            : Date.now() + Math.min(300_000, 3_000 * 2 ** Math.min(current.attempts, 6));
+          current.nextRetryAtMs = Date.now() + Math.min(300_000, 3_000 * 2 ** Math.min(current.attempts, 7));
         }
         if (isOfflineOrTransientFirestoreError(error)) break;
       }
@@ -261,11 +255,11 @@ async function flushFleetPending(): Promise<void> {
     // Hanya jadwalkan retry bila masih ada op yang boleh dicoba lagi.
     const retryable = Array.from(fleetPending.values()).some(
       (op) => isFleetInitialApplied(op.sliceKey)
-        && op.attempts < MAX_FLEET_ATTEMPTS && (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER,
+        && (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER,
     );
     if (retryable) {
       const nextDue = Math.min(...Array.from(fleetPending.values())
-        .filter((op) => isFleetInitialApplied(op.sliceKey) && op.attempts < MAX_FLEET_ATTEMPTS)
+        .filter((op) => isFleetInitialApplied(op.sliceKey))
         .map((op) => Math.max(1_000, (op.nextRetryAtMs ?? Date.now()) - Date.now())));
       scheduleFleetRetry(Math.min(nextDue, 60_000));
     }
@@ -282,6 +276,14 @@ function enqueueFleetPending(op: FleetPendingOp): void {
   persistFleetPending();
   emitFleetSyncError(fleetLastError);
   scheduleFleetRetry(400);
+}
+export function startFleetPendingSync(): void {
+  loadFleetPending(); registerFleetStatusProvider();
+  // Antrean wash/RFID jalan sejak app dibuka, bukan menunggu modul kendaraan.
+  // Flush tetap menunggu snapshot awal slice agar tidak menimpa cloud.
+  scheduleFleetRetry(400);
+  const timer=setInterval(()=>{ void flushFleetPending(); },60_000);
+  void timer;
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
@@ -356,8 +358,9 @@ function extractLargeBlobs(
   updatedAtMs: number,
   deviceId: string,
   blobOps: BlobWriteOp[],
+  threshold = BLOB_CHUNK_CHARS,
 ): unknown {
-  if (typeof value === 'string' && value.length > BLOB_CHUNK_CHARS) {
+  if (typeof value === 'string' && value.length > threshold && (value.startsWith('data:') || value.length > BLOB_CHUNK_CHARS)) {
     const total = Math.ceil(value.length / BLOB_CHUNK_CHARS);
     if (total > MAX_BLOB_CHUNKS) {
       emitFleetSyncError(`Lampiran terlalu besar untuk disinkronkan (${Math.round(value.length / 1024)} KB).`);
@@ -392,14 +395,14 @@ function extractLargeBlobs(
   }
   if (Array.isArray(value)) {
     return value.map((item, i) =>
-      extractLargeBlobs(item, sliceKey, `${ownerHint}_${i}`, updatedAtMs, deviceId, blobOps),
+      extractLargeBlobs(item, sliceKey, `${ownerHint}_${i}`, updatedAtMs, deviceId, blobOps, threshold),
     );
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue;
-      out[k] = extractLargeBlobs(v, sliceKey, `${ownerHint}_${k}`, updatedAtMs, deviceId, blobOps);
+      out[k] = extractLargeBlobs(v, sliceKey, `${ownerHint}_${k}`, updatedAtMs, deviceId, blobOps, threshold);
     }
     return out;
   }
@@ -602,14 +605,15 @@ async function writeRecordToFirestore<T extends { id: string }>(
     updatedAtMs,
   }) as Record<string, unknown>;
   const blobOps: BlobWriteOp[] = [];
-  const dataPayload = extractLargeBlobs(
-    sanitized,
-    sliceKey,
-    sanitizeId(record.id),
-    updatedAtMs,
-    deviceId,
-    blobOps,
-  ) as Record<string, unknown>;
+  let dataPayload: Record<string, unknown> = {};
+  for (const threshold of [BLOB_CHUNK_CHARS,20_000,6_000,1_500]) {
+    const trial: BlobWriteOp[]=[];
+    dataPayload = extractLargeBlobs(sanitized,sliceKey,sanitizeId(record.id),updatedAtMs,deviceId,trial,threshold) as Record<string,unknown>;
+    if (JSON.stringify(dataPayload).length<=850_000 || threshold===1_500) { blobOps.push(...trial); break; }
+  }
+  if (JSON.stringify(dataPayload).includes(`${BLOB_REF_PREFIX}oversized:`)) {
+    throw new Error('Lampiran terlalu besar untuk disinkronkan; record ditahan dan tidak dikirim rusak. Perkecil foto lalu simpan ulang.');
+  }
   if (baseHash && known?.hash && known.hash !== baseHash && known.hash !== canonicalHash(dataPayload)) {
     throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
   }
@@ -635,20 +639,16 @@ async function writeRecordToFirestore<T extends { id: string }>(
   for (const blobId of writtenBlobIds) markUploadedBlob(blobId);
 
   try {
-    await setDoc(
-      doc(db, RECORDS_COLLECTION, docId),
-      {
-        sliceKey,
-        recordId: record.id.slice(0, 128),
-        data: dataPayload,
-        deleted: false,
-        updatedAtMs,
-        deviceId,
-        source: source.slice(0, 128),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
+    await runTransaction(db, async (tx) => {
+      const ref=doc(db, RECORDS_COLLECTION, docId); const snap=await tx.get(ref);
+      if (snap.exists()) {
+        const remote=snap.data() as Record<string,unknown>;
+        const remoteHash=remote.deleted===true?'deleted':canonicalHash(remote.data??null);
+        if (baseHash && remoteHash!==baseHash && remoteHash!==canonicalHash(dataPayload)) throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+        if (!baseHash && serverDocMs(remote)>updatedAtMs && remoteHash!==canonicalHash(dataPayload)) throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+      } else if (baseHash && baseHash!=='deleted') throw new Error('Data sudah dihapus dari perangkat lain; muat ulang sebelum menyimpan.');
+      tx.set(ref,{sliceKey,recordId:record.id.slice(0,128),data:dataPayload,deleted:false,updatedAtMs,deviceId,source:source.slice(0,128),updatedAt:serverTimestamp()},{merge:true});
+    });
     // Meta hanya koordinasi: kegagalannya tidak menggagalkan record yang sudah tersimpan.
     try {
       await setDoc(
@@ -698,19 +698,15 @@ async function deleteRecordFromFirestore(
   const deviceId = getDeviceId();
   const docId = makeRecordDocId(sliceKey, recordId);
   try {
-    await setDoc(
-      doc(db, RECORDS_COLLECTION, docId),
-      {
-        sliceKey,
-        recordId: recordId.slice(0, 128),
-        deleted: true,
-        updatedAtMs,
-        deviceId,
-        source: source.slice(0, 128),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
+    await runTransaction(db, async (tx) => {
+      const ref=doc(db, RECORDS_COLLECTION, docId); const snap=await tx.get(ref);
+      if (snap.exists() && baseHash) {
+        const remote=snap.data() as Record<string,unknown>;
+        const remoteHash=remote.deleted===true?'deleted':canonicalHash(remote.data??null);
+        if (remoteHash!==baseHash && remoteHash!=='deleted') throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menghapus.');
+      }
+      tx.set(ref,{sliceKey,recordId:recordId.slice(0,128),deleted:true,updatedAtMs,deviceId,source:source.slice(0,128),updatedAt:serverTimestamp()},{merge:true});
+    });
     // Meta hanya koordinasi: kegagalannya tidak menggagalkan record yang sudah tersimpan.
     try {
       await setDoc(

@@ -281,3 +281,9 @@ test('saveLocalCollection tanpa load dulu tidak menghapus record yang sudah ada'
   );
   assert.deepEqual(ids(b.store.loadLocalErpDb().parkingMembers), ['mem-new']);
 });
+
+test('master kosong yang disengaja tidak hidup lagi dan KV eksternal dipertahankan migrasi',async()=>{
+ const {store,storage}=await freshStore({version:5,users:[],locations:[],vehicles:[],rolePermissions:{}},{mhkn_vehicle_in_out_logs_v1:'[{\"id\":\"log-tanpa-ts\"}]',mhkn_linen_records_v1:'[{\"id\":\"linen-tanpa-ts\"}]',mhkn_ga_offline_sync_queue_v1:'[{\"opKey\":\"x\"}]'});
+ const db=store.loadLocalErpDb(); assert.deepEqual(db.users,[]);assert.deepEqual(db.locations,[]);assert.deepEqual(db.vehicles,[]);assert.deepEqual(db.rolePermissions,{});
+ assert.ok(storage.getItem('mhkn_vehicle_in_out_logs_v1'));assert.ok(storage.getItem('mhkn_linen_records_v1'));assert.ok(storage.getItem('mhkn_ga_offline_sync_queue_v1'));
+});

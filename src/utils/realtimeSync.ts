@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -242,7 +243,7 @@ interface QueuedSyncOp {
 
 interface LocalDbAdapter {
   getDb: () => LocalErpDatabase;
-  applyRemoteDbPatch: (mutator: (db: LocalErpDatabase) => boolean, source: string) => void;
+  applyRemoteDbPatch: (mutator: (db: LocalErpDatabase) => boolean, source: string) => boolean | void;
   notifyLocalMutated: (source: string) => void;
   /** Tab lain menulis DB lokal: cache memori tab ini basi, buang sebelum baca ulang. */
   invalidateCache?: () => void;
@@ -397,6 +398,16 @@ function initialSyncComplete(): boolean {
   if (!hasFirestoreConfig) return true;
   if (!started) return false;
   return initialSnapshotsApplied(snapshotSources, CORE_SNAPSHOT_SOURCES);
+}
+export async function waitForInitialSync(): Promise<boolean> {
+  // Auto-pull Sheets tidak boleh mendahului snapshot cloud. Tunggu sampai
+  // snapshot inti applied; error listener ditahan (resubscribe) bukan
+  // dilewati dengan data lokal yang belum lengkap.
+  for (;;) {
+    if (!hasFirestoreConfig) return true;
+    if (started && initialSyncComplete()) return true;
+    await new Promise((r)=>setTimeout(r,500));
+  }
 }
 function initialSyncGateOpen(): boolean {
   if (!hasFirestoreConfig || !started) return true;
@@ -699,8 +710,9 @@ function extractLargeBlobs(
   ownerHint: string,
   updatedAtMs: number,
   blobOps: QueuedSyncOp[],
+  threshold = BLOB_CHUNK_CHARS,
 ): unknown {
-  if (typeof value === 'string' && value.length > BLOB_CHUNK_CHARS) {
+  if (typeof value === 'string' && value.length > threshold && (value.startsWith('data:') || value.length > BLOB_CHUNK_CHARS)) {
     const total = Math.ceil(value.length / BLOB_CHUNK_CHARS);
     if (total > MAX_BLOB_CHUNKS) {
       // Terlalu besar untuk di-sync: tandai eksplisit, jangan inline (dokumen
@@ -739,19 +751,27 @@ function extractLargeBlobs(
     }
   }
   if (Array.isArray(value)) {
-    return value.map((item, i) => extractLargeBlobs(item, sliceKey, `${ownerHint}_${i}`, updatedAtMs, blobOps));
+    return value.map((item, i) => extractLargeBlobs(item, sliceKey, `${ownerHint}_${i}`, updatedAtMs, blobOps, threshold));
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue;
-      out[k] = extractLargeBlobs(v, sliceKey, `${ownerHint}_${k}`, updatedAtMs, blobOps);
+      out[k] = extractLargeBlobs(v, sliceKey, `${ownerHint}_${k}`, updatedAtMs, blobOps, threshold);
     }
     return out;
   }
   return value;
 }
 
+export function wrapForFirestore(value: unknown, sliceKey: string, ownerHint: string, updatedAtMs: number, blobOps: QueuedSyncOp[]): unknown {
+  for (const threshold of [BLOB_CHUNK_CHARS, 20_000, 6_000, 1_500]) {
+    const trial: QueuedSyncOp[] = [];
+    const wrapped = extractLargeBlobs(value, sliceKey, ownerHint, updatedAtMs, trial, threshold);
+    if (stableStringify(wrapped).length <= 850_000 || threshold === 1_500) { blobOps.push(...trial); return wrapped; }
+  }
+  return value;
+}
 const hydratedBlobInflight = new Map<string, Promise<string>>();
 let hydratedBlobCacheChars = 0;
 function cacheHydratedBlob(cacheKey: string, value: string): void {
@@ -840,7 +860,7 @@ function readStoredQueue(): QueuedSyncOp[] {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY) || '[]') as unknown;
     if (!Array.isArray(parsed)) return [];
-    return (parsed as QueuedSyncOp[]).filter(
+    return (parsed as QueuedSyncOp[]).map((item)=> item && (item.nextRetryAtMs??0)>=Number.MAX_SAFE_INTEGER ? {...item,nextRetryAtMs:Date.now()+60_000} : item).filter(
       (item) => item && typeof item.opKey === 'string' && item.docId && item.payload,
     );
   } catch {
@@ -916,7 +936,7 @@ function persistOfflineQueue(): void {
     try {
       // Hanya op tanpa referensi blob yang disimpan; record berfoto tetap
       // di memori bersama blob-nya, tidak menjadi ref menggantung.
-      const safe = toStore.filter((op) => {
+      const safe = [...toStore].sort((a,b)=>(a.kind==='slice'?0:a.kind==='kv'?1:2)-(b.kind==='slice'?0:b.kind==='kv'?1:2)).filter((op) => {
         if (op.kind === 'blob') return false;
         const refs = Array.from(stableStringify(op.payload).matchAll(/__mhkn_blob__:([A-Za-z0-9_\-]+):\d+/g)).map((m) => m[1]);
         return refs.every((id) => id === 'oversized' || hasUploadedBlob(id));
@@ -1111,6 +1131,11 @@ async function flushOfflineQueue(): Promise<void> {
     // ref menggantung. Blob yang hilang dari antrean (kuota/refresh)
     // dipulihkan dari salinan lokal DB bila isinya masih ada.
     if (op.kind !== 'blob' && gateNonBlob) { heldOpKeys.add(op.opKey); return; }
+    if (op.kind !== 'blob' && stableStringify(op.payload).includes(`${BLOB_REF_PREFIX}oversized:`)) {
+      lastSyncError='Lampiran terlalu besar untuk disinkronkan; record ditahan dan tidak dikirim rusak. Perkecil foto lalu simpan ulang.';
+      const current=pendingOfflineQueue.get(op.opKey); if(current){current.permanent=true;current.lastError=lastSyncError;current.nextRetryAtMs=Date.now()+5*60_000;}
+      heldOpKeys.add(op.opKey); emitSyncStatus(); return;
+    }
     if (op.kind !== 'blob') {
       const refs = referencedBlobs(op.payload);
       // Blob dianggap hilang bila chunk-nya tidak lengkap di antrean dan
@@ -1230,6 +1255,11 @@ async function flushOfflineQueue(): Promise<void> {
           const staleVsRemote = remoteMs > op.updatedAtMs ||
             (remote.deleted === true && op.payload.deleted !== true && ownMs > 0 && ownMs <= remoteMs);
           if (staleByContent || (staleVsRemote && !baseHash)) {
+            if (!cloudKnownDocKeys.has(op.opKey) && incompleteSourceList().length>0) {
+              const current=pendingOfflineQueue.get(op.opKey);
+              if(current){current.permanent=true;current.lastError='Data cloud belum lengkap; edit ditahan, tidak dibuang.';current.nextRetryAtMs=Date.now()+60_000;}
+              lastSyncError='Data cloud belum lengkap; edit ditahan, tidak dibuang.'; heldOpKeys.add(op.opKey); emitSyncStatus(); return;
+            }
             flushedOpTimestamps.set(op.opKey, op.updatedAtMs);
             flushedOps.push([op.opKey, op.updatedAtMs]);
             const current = pendingOfflineQueue.get(op.opKey);
@@ -1246,6 +1276,11 @@ async function flushOfflineQueue(): Promise<void> {
             return;
           }
         } else if (existing && !existing.exists() && typeof op.payload.baseHash === 'string' && op.payload.baseHash && op.payload.baseHash !== 'deleted' && op.payload.deleted !== true) {
+          if (!cloudKnownDocKeys.has(op.opKey) && incompleteSourceList().length>0) {
+            const current=pendingOfflineQueue.get(op.opKey);
+            if(current){current.permanent=true;current.lastError='Data cloud belum lengkap; edit ditahan, tidak dibuang.';current.nextRetryAtMs=Date.now()+60_000;}
+            heldOpKeys.add(op.opKey); return;
+          }
           // Basis edit ada tetapi dokumen cloud hilang (dihapus keras):
           // jangan hidupkan lagi dari save basi.
           flushedOpTimestamps.set(op.opKey, op.updatedAtMs);
@@ -1257,7 +1292,32 @@ async function flushOfflineQueue(): Promise<void> {
       }
       // baseHash hanya guard lokal, tidak ditulis ke dokumen cloud.
       const { baseHash: _baseHash, ...wirePayload } = op.payload;
-      await setDoc(ref, { ...wirePayload, updatedAt: serverTimestamp() }, { merge: true });
+      if (op.kind === 'blob') {
+        await setDoc(ref, { ...wirePayload, updatedAt: serverTimestamp() }, { merge: true });
+      } else {
+        // Atomik: yang dulu masuk cloud menang. Recheck basis di dalam
+        // transaksi, bukan getDoc lalu setDoc yang bisa balapan.
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (snap.exists()) {
+            const remote = snap.data() as Record<string, unknown>;
+            const remoteContent = remote.deleted === true ? 'deleted' : (remote.data ?? (remote.value as { val?: unknown } | undefined)?.val);
+            const remoteHash = remoteContent === 'deleted' ? 'deleted' : canonicalHash(remoteContent ?? null);
+            const payloadContent = op.payload.deleted === true ? 'deleted' : ((op.payload.data ?? (op.payload.value as { val?: unknown } | undefined)?.val) ?? null);
+            const payloadHash = payloadContent === 'deleted' ? 'deleted' : canonicalHash(payloadContent);
+            const baseHash = typeof op.payload.baseHash === 'string' ? op.payload.baseHash : '';
+            if (baseHash && remoteHash !== baseHash && remoteHash !== payloadHash) {
+              throw Object.assign(new Error('__mhkn_stale_conflict__'), { remote });
+            }
+            if (!baseHash && serverDocMs(remote) > op.updatedAtMs && remoteHash !== payloadHash) {
+              throw Object.assign(new Error('__mhkn_stale_conflict__'), { remote });
+            }
+          } else if (typeof op.payload.baseHash === 'string' && op.payload.baseHash && op.payload.baseHash !== 'deleted' && op.payload.deleted !== true) {
+            throw Object.assign(new Error('__mhkn_stale_conflict__'), { remote: null });
+          }
+          tx.set(ref, { ...wirePayload, updatedAt: serverTimestamp() }, { merge: true });
+        });
+      }
       // JANGAN catat appliedDocTimestamps dari stempel klien: jam device
       // yang maju membuat dokumen remote berikutnya (waktu server lebih
       // kecil) ditolak permanen. Echo snapshot mencatat waktu servernya.
@@ -1301,6 +1361,19 @@ async function flushOfflineQueue(): Promise<void> {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const current = pendingOfflineQueue.get(op.opKey);
+      if (message === '__mhkn_stale_conflict__') {
+        // Kalah konflik bersamaan: tampil gagal sinkron, versi cloud menang.
+        flushedOpTimestamps.set(op.opKey, op.updatedAtMs); flushedOps.push([op.opKey, op.updatedAtMs]);
+        if (current && current.updatedAtMs <= op.updatedAtMs) pendingOfflineQueue.delete(op.opKey);
+        lastSyncError='Sebagian perubahan tidak disimpan karena data sudah diperbarui lebih dulu dari perangkat lain.';
+        const remote=(error as {remote?:Record<string,unknown>|null}).remote;
+        if(remote){ try{
+          if(colName===SLICES_COLLECTION) await handleIncomingSliceDoc(op.docId,remote);
+          else if(colName===RECORDS_COLLECTION) await handleIncomingRecordBatch([{docId:op.docId,rawData:remote}]);
+          else if(colName===KV_COLLECTION) await handleIncomingKvDocs([{docId:op.docId,rawData:remote}]);
+        }catch{} }
+        emitSyncStatus(); return;
+      }
       if (isQuotaExceededError(error)) {
         quotaExceededFlag = true;
         hadTransientError = true;
@@ -1326,9 +1399,7 @@ async function flushOfflineQueue(): Promise<void> {
         current.attempts += 1;
         current.permanent = true;
         current.lastError = message;
-        current.nextRetryAtMs = current.attempts >= MAX_PERMANENT_ATTEMPTS
-          ? Number.MAX_SAFE_INTEGER // retry otomatis berhenti; op tetap tersimpan & terlihat gagal
-          : Date.now() + Math.min(RETRY_MAX_MS * 5, RETRY_BASE_MS * 2 ** Math.min(current.attempts, 6));
+        current.nextRetryAtMs = Date.now() + Math.min(5*60_000, RETRY_BASE_MS * 2 ** Math.min(current.attempts, 7)); // tidak pernah berhenti dicoba
       }
     }
   };
@@ -1458,7 +1529,7 @@ function broadcastMessage(msg: BroadcastMessage): void {
 
 function wrappedHashOf(value: unknown, sliceKey: string): string {
   const dummy: QueuedSyncOp[] = [];
-  const wrapped = extractLargeBlobs(stripUndefined(value), sliceKey, 'baseline', 0, dummy);
+  const wrapped = wrapForFirestore(stripUndefined(value), sliceKey, 'baseline', 0, dummy);
   return canonicalHash(wrapped ?? null);
 }
 function captureBaselineFromDb(dbState: LocalErpDatabase): void {
@@ -1555,7 +1626,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
 
     const stampMs = nextSyncStampMs(appliedDocTimestamps.get(`${SLICES_COLLECTION}::${sliceKey}`) ?? 0, nowMs);
     const sanitized = stripUndefined(rawVal);
-    const wrappedVal = extractLargeBlobs(sanitized, sliceKey, 'val', stampMs, blobOps);
+    const wrappedVal = wrapForFirestore(sanitized, sliceKey, 'val', stampMs, blobOps);
     const opKey = `${SLICES_COLLECTION}::${sliceKey}`;
     ops.push({
       opKey,
@@ -1612,7 +1683,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
 
       changedKeys.push(`${sliceKey}:${recId}`);
       const sanitized = stripUndefined(item) as Record<string, unknown>;
-      const dataPayload = extractLargeBlobs(sanitized, sliceKey, sanitizeId(recId), stampMs, blobOps) as Record<string, unknown>;
+      const dataPayload = wrapForFirestore(sanitized, sliceKey, sanitizeId(recId), stampMs, blobOps) as Record<string, unknown>;
 
       ops.push({
         opKey,
@@ -1687,7 +1758,7 @@ export function notifyLocalDbSaved(dbState: LocalErpDatabase, source: string): v
     const opKey = `${RECORDS_COLLECTION}::${docId}`;
     const stampMs = nextSyncStampMs(appliedDocTimestamps.get(opKey) ?? 0, nowMs);
     const sanitized = stripUndefined(att) as unknown as Record<string, unknown>;
-    const dataPayload = extractLargeBlobs(sanitized, 'attachments', sanitizeId(attId), stampMs, blobOps) as Record<string, unknown>;
+    const dataPayload = wrapForFirestore(sanitized, 'attachments', sanitizeId(attId), stampMs, blobOps) as Record<string, unknown>;
     ops.push({
       opKey,
       kind: 'record',
@@ -1808,7 +1879,7 @@ export function syncKvRecordsToCloud(
     const stampMs = nextSyncStampMs(Math.max(prev?.docMs ?? 0, appliedDocTimestamps.get(opKey) ?? 0), nowMs);
     baseline.set(recId, { hash, arrivedMs: nowMs, remote: false, docMs: stampMs });
     const sanitized = stripUndefined(record) as Record<string, unknown>;
-    const wrapped = extractLargeBlobs(sanitized, 'kv', docId, stampMs, blobOps);
+    const wrapped = wrapForFirestore(sanitized, 'kv', docId, stampMs, blobOps);
     ops.push({
       opKey,
       kind: 'kv',
@@ -1894,7 +1965,7 @@ export function syncKvValueToCloud(key: string, value: unknown, source = 'kv-pan
   const stampMs = nextSyncStampMs(appliedDocTimestamps.get(opKey) ?? 0, nowMs);
   const blobOps: QueuedSyncOp[] = [];
   const sanitized = stripUndefined(value);
-  const wrappedVal = extractLargeBlobs(sanitized, 'kv', docId, stampMs, blobOps);
+  const wrappedVal = wrapForFirestore(sanitized, 'kv', docId, stampMs, blobOps);
 
   broadcastMessage({
     type: 'kv-updated',
@@ -1989,12 +2060,13 @@ async function handleIncomingSliceDoc(docId: string, rawData: Record<string, unk
   }
 
   const sliceStripped = loadStrippedRecordKeys().has(`slice:${sliceKey}`);
-  dbAdapter.applyRemoteDbPatch((draft) => {
+  const persistedSlice = dbAdapter.applyRemoteDbPatch((draft) => {
     const cur=(draft as unknown as Record<string, unknown>)[sliceKey];
-    if (Array.isArray(hydratedVal) && hydratedVal.length===0 && Array.isArray(cur) && cur.length>0) return false;
+    // Kosong yang disengaja berlaku antarperangkat.
     (draft as unknown as Record<string, unknown>)[sliceKey] = preserveLocalRichFields(hydratedVal, cur, sliceStripped);
     return true;
   }, 'firestore-remote');
+  if (persistedSlice === false) { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
   // Marker stripped tidak dihapus di sini: persistLocalDb menghitung ulang
   // berdasarkan versi yang benar-benar muat disimpan lokal.
 }
@@ -2047,7 +2119,7 @@ async function handleIncomingRecordBatch(
 
   if (resolvedOps.length === 0) return;
 
-  dbAdapter.applyRemoteDbPatch((draft) => {
+  const persistedBatch = dbAdapter.applyRemoteDbPatch((draft) => {
     let changed = false;
     for (const op of resolvedOps) {
       if (!op.unresolvedBlob) appliedDocTimestamps.set(op.opKey, op.incomingMs);
@@ -2107,6 +2179,10 @@ async function handleIncomingRecordBatch(
     }
     return changed;
   }, 'firestore-remote');
+  if (persistedBatch === false) {
+    for (const op of resolvedOps) appliedDocTimestamps.delete(op.opKey);
+    scheduleRehydrationRestart();
+  }
   // Marker stripped record yang masih ada dihitung ulang persistLocalDb;
   // hanya marker record terhapus yang dibersihkan agar tidak bocor.
   const stripped = loadStrippedRecordKeys();
@@ -2188,7 +2264,7 @@ async function handleIncomingKvDocs(
             window.localStorage.setItem(key, JSON.stringify(next));
           }
           window.localStorage.setItem(`${key}__deletedIds`, JSON.stringify(deletedIds));
-        } catch { /* kuota */ }
+        } catch { scheduleRehydrationRestart(); }
         appliedDocTimestamps.set(opKey, incomingMs);
         kvRecordBaselines.set(key, baseline);
         persistKvBaselines();
@@ -2257,7 +2333,7 @@ async function handleIncomingKvDocs(
           const stripped = loadStrippedRecordKeys();
           stripped.add(`kv:${key}:${recordId}`);
           saveStrippedRecordKeys(stripped);
-        } catch { /* tetap tampil dari memori panel */ }
+        } catch { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
       }
       updatedKeys.push(key);
       continue;
@@ -2296,7 +2372,7 @@ async function handleIncomingKvDocs(
         window.localStorage.setItem(key, JSON.stringify(Array.from(byId.values())));
         if (incomingMs) window.localStorage.setItem(`${key}__updatedAtMs`, String(Math.max(localMs, incomingMs)));
         updatedKeys.push(key);
-      } catch { /* kuota: pertahankan lokal */ }
+      } catch { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
       continue;
     }
 
@@ -2317,7 +2393,7 @@ async function handleIncomingKvDocs(
         window.localStorage.setItem(key, JSON.stringify(mergedObj));
         if (incomingMs) window.localStorage.setItem(`${key}__updatedAtMs`, String(Math.max(localMs, incomingMs)));
         updatedKeys.push(key);
-      } catch { /* kuota */ }
+      } catch { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
       continue;
     }
 
@@ -2331,7 +2407,7 @@ async function handleIncomingKvDocs(
       window.localStorage.setItem(key, JSON.stringify(hydratedVal));
       if (incomingMs) window.localStorage.setItem(`${key}__updatedAtMs`, String(incomingMs));
       updatedKeys.push(key);
-    } catch { /* kuota */ }
+    } catch { appliedDocTimestamps.delete(opKey); scheduleRehydrationRestart(); }
   }
 
   if (updatedKeys.length > 0) {

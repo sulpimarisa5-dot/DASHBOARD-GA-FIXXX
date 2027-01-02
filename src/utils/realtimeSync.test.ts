@@ -8,6 +8,7 @@ import {
   isPreClearRecord,
   listenerRetryDelayMs,
   mapWithConcurrency,
+  wrapForFirestore,
   type SnapshotSourceState,
 } from './realtimeSync';
 import {
@@ -157,4 +158,10 @@ test('merge fleet mempertahankan record lokal di luar jendela tanpa reupload mem
     reComplete.map((r) => r.record.id).sort(),
     ['di-luar-jendela', 'edit-lokal-baru'],
   );
+});
+
+test('banyak foto sedang diekstrak agar dokumen di bawah batas',()=>{
+ const ops:any[]=[]; const rec={id:'x',photos:Array.from({length:30},(_,i)=>`data:image/jpeg;base64,${String(i).padStart(2,'0')}${'a'.repeat(40000)}`)};
+ const wrapped=wrapForFirestore(rec,'vehicleWash','x',1,ops) as any;
+ assert.ok(JSON.stringify(wrapped).length<=850000); assert.ok(ops.length>=30);
 });

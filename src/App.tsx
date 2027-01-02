@@ -80,7 +80,9 @@ import {
   REMOTE_SYNC_EVENT,
   startRealtimeSync,
   stopRealtimeSync,
+  waitForInitialSync,
 } from './utils/realtimeSync';
+import { startFleetPendingSync } from './utils/fleetFirestoreSync';
 import { jakartaTodayIso } from './utils/jakartaDate';
 import { isRemoteStorageKey } from './utils/useRemoteRefresh';
 
@@ -206,6 +208,7 @@ function validateRestoredSession(
   ) {
     return null;
   }
+  if ((user as ErpUser).status==='Nonaktif') { clearActiveSession(); return null; }
   return {
     ...session,
     permissions: sanitizePermissions(session.permissions),
@@ -376,6 +379,7 @@ export default function App() {
   const [gaAiOpen, setGaAiOpen] = useState(false);
   const [syncRefreshKey, setSyncRefreshKey] = useState(0);
   const [newVersionAvailable, setNewVersionAvailable] = useState(false);
+  const [localPersistWarning, setLocalPersistWarning] = useState<string | null>(()=>{try{return window.localStorage.getItem('mhkn_ga_local_persist_error_v1')?'Penyimpanan perangkat penuh: perubahan belum tersimpan lokal dan ditahan di antrean sinkronisasi.':null;}catch{return null;}});
   const autoPullAttemptedRef = useRef(false);
   const sessionRefreshMountRef = useRef<string | null>(null);
 
@@ -450,6 +454,9 @@ export default function App() {
         }
         if (!Array.isArray(usersRes.users)) return;
         const fresh = usersRes.users.find((u) => u.id === user.id);
+        if ((!fresh && !user.pinProfileKey && usersRes.users.length>0) || fresh?.status==='Nonaktif') {
+          clearActiveSession(); setToken(null); setUser(null); setPermissions([]); return;
+        }
         if (!fresh || typeof fresh.roleCode !== 'string' || !fresh.roleCode.trim()) return;
         const nextUser: ErpUser = {
           ...fresh,
@@ -535,7 +542,11 @@ export default function App() {
   // Start global Firestore onSnapshot + BroadcastChannel realtime sync once on mount
   useEffect(() => {
     startRealtimeSync();
+    startFleetPendingSync();
+    const onPersistError=(e:Event)=>setLocalPersistWarning((e as CustomEvent<{message?:string}>).detail?.message||'Penyimpanan perangkat penuh.');
+    window.addEventListener('mhkn-ga-local-persist-error',onPersistError);
     return () => {
+      window.removeEventListener('mhkn-ga-local-persist-error',onPersistError);
       stopRealtimeSync();
     };
   }, []);
@@ -636,11 +647,11 @@ export default function App() {
     const cfg = loadGoogleSheetsConfig();
     if (!cfg.autoSync || !isValidAppsScriptUrl(cfg.scriptUrl)) return;
     autoPullAttemptedRef.current = true;
-    pullAllDataFromGoogleSheets(cfg.scriptUrl, {
+    void waitForInitialSync().then(() => pullAllDataFromGoogleSheets(cfg.scriptUrl, {
       forceAntiCache: false,
       actionTitle: 'Auto-Pull Awal Sesi',
       autoPull: true,
-    })
+    }))
       .then((res) => {
         if (res.ok) {
           handleDataSynced();
@@ -926,6 +937,14 @@ export default function App() {
       );
     }
     return (
+      <>
+      {newVersionAvailable && (
+        <div className="fixed top-3 left-3 right-3 z-50 p-4 rounded-xl bg-blue-50 border border-blue-300 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-blue-950"><p className="font-bold">Versi baru dashboard tersedia</p><p>Perangkat ini masih menjalankan versi lama.</p></div>
+          <button type="button" onClick={() => window.location.reload()} className="px-3 py-1.5 rounded-lg bg-blue-600 text-[11px] font-bold text-white">Muat Ulang Sekarang</button>
+        </div>
+      )}
+      {localPersistWarning && <div className="fixed bottom-3 left-3 right-3 z-50 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">{localPersistWarning}</div>}
       <ErpLoginView
         authStatus={authStatus}
         onAuthenticated={handleAuthenticated}
@@ -933,6 +952,7 @@ export default function App() {
         onOpenPublicVehicleChecklist={() => setPublicQrTarget({ initialTab: 'operational' })}
         onRefreshAuthStatus={refreshAuthStatus}
       />
+      </>
     );
   }
 
@@ -1475,6 +1495,7 @@ export default function App() {
               </div>
             </div>
           )}
+          {localPersistWarning && <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">{localPersistWarning}</div>}
           {recoveryKeyBanner && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5">

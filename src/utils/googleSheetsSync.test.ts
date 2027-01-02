@@ -23,7 +23,7 @@ test('merge union mempertahankan record lokal dan menambah record Sheets', () =>
   );
 });
 
-test('auto-pull: lokal menang saat timestamp seri, versi lebih baru tetap menang', () => {
+test('auto-pull: lokal selalu menang untuk id yang sudah ada', () => {
   const local = [{ id: 'a', v: 'lokal', updatedAt: '2027-01-02T00:00:00.000Z' }];
   assert.equal(
     mergePulledRecords(local, [{ id: 'a', v: 'sheet' }], false)[0].v,
@@ -35,7 +35,7 @@ test('auto-pull: lokal menang saat timestamp seri, versi lebih baru tetap menang
       [{ id: 'a', v: 'sheet-baru', updatedAt: '2027-01-03T00:00:00.000Z' }],
       false,
     )[0].v,
-    'sheet-baru',
+    'lokal',
   );
   assert.equal(
     mergePulledRecords(
@@ -101,4 +101,9 @@ test('checklist merge union per shift/item, lokal menang pada auto-pull', () => 
   assert.equal(merged.officers.siang, 'Citra');
   assert.equal(merged.answers.pagi['sec-a-1'].status, 'sesuai');
   assert.equal(merged.answers.siang['sec-a-2'].status, 'sesuai');
+});
+
+test('pull manual mempertahankan field lokal yang tidak ada di sel sheet', () => {
+  const merged=mergePulledRecords([{id:'a',v:'lokal',foto:'data:x',checklist:[1]}],[{id:'a',v:'sheet',foto:''}],true)[0] as any;
+  assert.equal(merged.v,'sheet'); assert.equal(merged.foto,'data:x'); assert.deepEqual(merged.checklist,[1]);
 });
