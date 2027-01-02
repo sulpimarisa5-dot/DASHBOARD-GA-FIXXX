@@ -158,6 +158,7 @@ export const RECORD_SLICE_KEYS = [
   'securityCctvOpenings',
   'securityCctvCompliance',
   'securitySlaEvaluations',
+  'securityPatrolLogs',
   'linenStockCards',
   'linenCleanroomChecklists',
   'linenVendorChecklists',
@@ -2756,7 +2757,7 @@ export function startRealtimeSync(): void {
     },
   );
 
-  // 2. Listen to per-record delta updates (bounded newest 20000 docs)
+  // 2. Listen to per-record delta updates (bounded to Firestore max 10000 newest docs)
   const subscribeRecords = (makeQuery: () => Query, source: string, maxDocs: number): void => {
     subscribeManaged(
       source,
@@ -2780,23 +2781,23 @@ export function startRealtimeSync(): void {
   };
   // Jendela live & tombstone terpisah: tombstone lama tidak menghabiskan
   // kuota record aktif. Query global di bawah tetap fallback.
-  subscribeRecords(() => query(collection(db, RECORDS_COLLECTION), where('deleted', '==', false), orderBy('updatedAtMs', 'desc'), limit(20000)), 'records-live', 20000);
+  subscribeRecords(() => query(collection(db, RECORDS_COLLECTION), where('deleted', '==', false), orderBy('updatedAtMs', 'desc'), limit(10000)), 'records-live', 10000);
   subscribeRecords(() => query(collection(db, RECORDS_COLLECTION), where('deleted', '==', true), orderBy('updatedAtMs', 'desc'), limit(3000)), 'records-tombstone', 3000);
   subscribeManaged(
     'records-global',
     () => query(
       collection(db, RECORDS_COLLECTION),
       orderBy('updatedAtMs', 'desc'),
-      // Batas dinaikkan + terurut terbaru: record lama di luar jendela tidak
+      // Batas maksimal Firestore (10000) + terurut terbaru: record lama di luar jendela tidak
       // dihapus lokal (removed diabaikan), hanya belum terunduh di device baru.
-      limit(20000),
+      limit(10000),
     ),
     (snapshot) => {
       const batch = snapshot
         .docChanges()
         .filter((ch) => ch.type !== 'removed')
         .map((ch) => ({ docId: ch.doc.id, rawData: ch.doc.data() as Record<string, unknown> }));
-      enqueueAppliedSnapshot('records-global', snapshot, snapshot.size >= 20000, () => handleIncomingRecordBatch(batch));
+      enqueueAppliedSnapshot('records-global', snapshot, snapshot.size >= 10000, () => handleIncomingRecordBatch(batch));
     },
     (error) => {
       if (!isOfflineOrTransientFirestoreError(error)) {

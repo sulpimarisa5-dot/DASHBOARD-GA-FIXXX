@@ -1,4 +1,4 @@
-import { CheckCircle2, Info, KeyRound, Lock, Plus, RotateCcw, Save, Shield, ShieldCheck, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Eye, EyeOff, Info, KeyRound, Lock, Plus, RotateCcw, Save, Search, Shield, ShieldCheck, Trash2, UserPlus, X, XCircle } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActivityLogRecord,
@@ -25,6 +25,7 @@ import {
   ROLE_MATRIX_TREE,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { normalizeFullName } from '../../../utils/localErpStore';
 import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   ROLE_MATRIX_LOGIC_RULES,
@@ -286,22 +287,6 @@ const ROLE_DISPLAY_LABEL: Record<ErpRoleCode, string> = {
   VIEWER: 'Viewer',
 };
 
-const SIDEBAR_BAGIAN_OPTIONS = [
-  'Dashboard',
-  'Pengelolaan Kamar Jenazah (Mortuary)',
-  'Aset Non Medis',
-  'Pengelolaan Parkir',
-  'SLA',
-  'Perizinan',
-  'Budget',
-  'Security',
-  'Cleaning Service',
-  'Driver & Transport',
-  'Hygiene',
-  'Report Center',
-  'Settings',
-] as const;
-
 function collectSubItemLeafKeys(items: RoleMatrixSubItem[]): string[] {
   return items.flatMap((item) =>
     item.subItems && item.subItems.length > 0 ? collectSubItemLeafKeys(item.subItems) : [item.key],
@@ -348,6 +333,330 @@ function IndeterminateCheckbox({
   );
 }
 
+function RoleMatrixRuleBanner({ activeRoleRule }: { activeRoleRule: (typeof ROLE_MATRIX_LOGIC_RULES)[ErpRoleCode] }) {
+  return (
+    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-3.5 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${activeRoleRule.badgeClass}`}
+          >
+            {activeRoleRule.lockedFullAccess ? (
+              <Lock className="w-3 h-3" />
+            ) : (
+              <ShieldCheck className="w-3 h-3" />
+            )}
+            Role Aktif: {activeRoleRule.label}
+          </span>
+          <span className="text-[11px] text-slate-600 dark:text-slate-300">
+            {activeRoleRule.summary}
+          </span>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+        <span className="inline-flex items-center gap-1">
+          <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <strong className="text-slate-700 dark:text-slate-200">Aturan Otomatis:</strong> Mengaktifkan{' '}
+          <em>Create / Edit / Delete / Approval</em> otomatis mengaktifkan <em>View</em>; menonaktifkan{' '}
+          <em>View</em> menonaktifkan seluruh aksi pada modul tersebut.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function RolePermissionMatrixTable({
+  roleCode,
+  activeRoleRule,
+  permByKey,
+  canModify,
+  onTogglePerm,
+  onToggleGroup,
+  onToggleColumn,
+}: {
+  roleCode: ErpRoleCode;
+  activeRoleRule: (typeof ROLE_MATRIX_LOGIC_RULES)[ErpRoleCode];
+  permByKey: Map<string, RolePermissionEntry>;
+  canModify: boolean;
+  onTogglePerm: (moduleKey: string, flag: PermissionFlagKey) => void;
+  onToggleGroup: (childKeys: string[], flag: PermissionFlagKey) => void;
+  onToggleColumn: (flag: PermissionFlagKey) => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+      <table className="w-full text-left text-xs">
+        <thead className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800">
+          <tr>
+            <th className="px-4 py-3 font-bold text-slate-800 dark:text-slate-100 min-w-[280px]">
+              Modul &amp; Sub-Modul ({ROLE_MATRIX_TREE.length} Grup)
+            </th>
+            {PERMISSION_COLUMNS.map((col) => {
+              const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+              const checkedCount = ROLE_MATRIX_ALL_KEYS.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
+              const allChecked = checkedCount === ROLE_MATRIX_ALL_KEYS.length;
+              const someChecked = checkedCount > 0 && !allChecked;
+              const lockedOff = !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+              return (
+                <th key={col.key} className="px-3 py-2.5 font-bold text-center min-w-[92px]">
+                  <div className="flex flex-col items-center gap-1">
+                    <span className="inline-flex items-center gap-1 text-slate-800 dark:text-slate-100">
+                      {col.label}
+                      {(activeRoleRule.lockedFullAccess || lockedOff) && (
+                        <Lock
+                          className="w-3 h-3 text-slate-400"
+                          aria-label={`Kolom ${col.label} terkunci untuk ${activeRoleRule.label}`}
+                        />
+                      )}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <IndeterminateCheckbox
+                        checked={allChecked}
+                        indeterminate={someChecked}
+                        disabled={!editable}
+                        onChange={() => onToggleColumn(col.key)}
+                        ariaLabel={`Pilih semua ${col.label} untuk role ${activeRoleRule.label}`}
+                        title={
+                          activeRoleRule.lockedFullAccess
+                            ? 'Super Admin selalu memiliki akses penuh.'
+                            : lockedOff
+                              ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                              : `Pilih / batalkan semua ${col.label}`
+                        }
+                      />
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                        {checkedCount}/{ROLE_MATRIX_ALL_KEYS.length}
+                      </span>
+                    </div>
+                  </div>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          {ROLE_MATRIX_TREE.map((group) => {
+            if (group.children && group.children.length > 0) {
+              const childKeys = collectSubItemLeafKeys(group.children);
+              return (
+                <Fragment key={group.id}>
+                  <tr className="bg-slate-50/90 dark:bg-slate-900/50">
+                    <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-sky-300 text-[11px] font-bold shrink-0">
+                          {group.number}
+                        </span>
+                        <span>{group.label}</span>
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          ({group.children.length} sub-modul)
+                        </span>
+                      </div>
+                    </td>
+                    {PERMISSION_COLUMNS.map((col) => {
+                      const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+                      const count = childKeys.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
+                      const allChecked = count === childKeys.length;
+                      const someChecked = count > 0 && !allChecked;
+                      const lockedOff =
+                        !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+                      return (
+                        <td key={col.key} className="px-3 py-2.5 text-center">
+                          <IndeterminateCheckbox
+                            checked={allChecked}
+                            indeterminate={someChecked}
+                            disabled={!editable}
+                            onChange={() => onToggleGroup(childKeys, col.key)}
+                            ariaLabel={`Toggle ${col.label} untuk seluruh grup ${group.label}`}
+                            title={
+                              activeRoleRule.lockedFullAccess
+                                ? 'Super Admin selalu memiliki akses penuh.'
+                                : lockedOff
+                                  ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                  : `Aktifkan / nonaktifkan ${col.label} untuk seluruh ${group.label}`
+                            }
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+
+                  {group.children.map((child) => {
+                    if (child.subItems && child.subItems.length > 0) {
+                      const subKeys = collectSubItemLeafKeys(child.subItems);
+                      return (
+                        <Fragment key={child.key}>
+                          <tr className="bg-slate-50/50 dark:bg-slate-900/30 hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors">
+                            <td className="pl-11 pr-4 py-2 text-slate-800 dark:text-slate-100 font-semibold">
+                              <div className="flex items-center gap-2">
+                                <span className="text-slate-400 select-none">·</span>
+                                <span>{child.label}</span>
+                                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  ({child.subItems.length} item)
+                                </span>
+                              </div>
+                            </td>
+                            {PERMISSION_COLUMNS.map((col) => {
+                              const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+                              const count = subKeys.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
+                              const allChecked = count === subKeys.length;
+                              const someChecked = count > 0 && !allChecked;
+                              const lockedOff =
+                                !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+                              return (
+                                <td key={col.key} className="px-3 py-2 text-center">
+                                  <IndeterminateCheckbox
+                                    checked={allChecked}
+                                    indeterminate={someChecked}
+                                    disabled={!editable}
+                                    onChange={() => onToggleGroup(subKeys, col.key)}
+                                    ariaLabel={`Toggle ${col.label} untuk seluruh ${child.label}`}
+                                    title={
+                                      activeRoleRule.lockedFullAccess
+                                        ? 'Super Admin selalu memiliki akses penuh.'
+                                        : lockedOff
+                                          ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                          : `Aktifkan / nonaktifkan ${col.label} untuk seluruh ${child.label}`
+                                    }
+                                  />
+                                </td>
+                              );
+                            })}
+                          </tr>
+                          {child.subItems.map((sub) => {
+                            const subEntry =
+                              permByKey.get(sub.key) ?? getDefaultPermissionForRoleModule(roleCode, sub.key);
+                            return (
+                              <tr
+                                key={sub.key}
+                                className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                <td className="pl-16 pr-4 py-1.5 text-slate-600 dark:text-slate-300 font-medium">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-slate-400 select-none">-</span>
+                                    <span>{sub.label}</span>
+                                  </div>
+                                </td>
+                                {PERMISSION_COLUMNS.map((col) => {
+                                  const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+                                  const lockedOff =
+                                    !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+                                  return (
+                                    <td key={col.key} className="px-3 py-1.5 text-center">
+                                      <IndeterminateCheckbox
+                                        checked={Boolean(subEntry[col.key])}
+                                        disabled={!editable}
+                                        onChange={() => onTogglePerm(sub.key, col.key)}
+                                        ariaLabel={`${col.label} untuk ${child.label} - ${sub.label}`}
+                                        title={
+                                          activeRoleRule.lockedFullAccess
+                                            ? 'Super Admin selalu memiliki akses penuh.'
+                                            : lockedOff
+                                              ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                              : `${col.label} · ${sub.label}`
+                                        }
+                                      />
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </Fragment>
+                      );
+                    }
+
+                    const entry = permByKey.get(child.key) ?? getDefaultPermissionForRoleModule(roleCode, child.key);
+                    return (
+                      <tr
+                        key={child.key}
+                        className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="pl-11 pr-4 py-2 text-slate-700 dark:text-slate-200 font-medium">
+                          <div className="flex items-center gap-2">
+                            <span className="text-slate-400 select-none">
+                              {group.number === 1 ? '–' : '·'}
+                            </span>
+                            <span>{child.label}</span>
+                          </div>
+                        </td>
+                        {PERMISSION_COLUMNS.map((col) => {
+                          const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+                          const lockedOff =
+                            !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+                          return (
+                            <td key={col.key} className="px-3 py-2 text-center">
+                              <IndeterminateCheckbox
+                                checked={Boolean(entry[col.key])}
+                                disabled={!editable}
+                                onChange={() => onTogglePerm(child.key, col.key)}
+                                ariaLabel={`${col.label} untuk ${group.label} - ${child.label}`}
+                                title={
+                                  activeRoleRule.lockedFullAccess
+                                    ? 'Super Admin selalu memiliki akses penuh.'
+                                    : lockedOff
+                                      ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                                      : `${col.label} · ${child.label}`
+                                }
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </Fragment>
+              );
+            }
+
+            const mKey = group.moduleKey ?? group.id;
+            const entry = permByKey.get(mKey) ?? getDefaultPermissionForRoleModule(roleCode, mKey);
+
+            return (
+              <tr key={group.id} className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors">
+                <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold shrink-0">
+                      {group.number}
+                    </span>
+                    <span>{group.label}</span>
+                  </div>
+                </td>
+                {PERMISSION_COLUMNS.map((col) => {
+                  const editable = canModify && isFlagEditableForRole(roleCode, col.key);
+                  const lockedOff =
+                    !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(roleCode, col.key);
+
+                  return (
+                    <td key={col.key} className="px-3 py-2.5 text-center">
+                      <IndeterminateCheckbox
+                        checked={Boolean(entry[col.key])}
+                        disabled={!editable}
+                        onChange={() => onTogglePerm(mKey, col.key)}
+                        ariaLabel={`${col.label} untuk ${group.label}`}
+                        title={
+                          activeRoleRule.lockedFullAccess
+                            ? 'Super Admin selalu memiliki akses penuh.'
+                            : lockedOff
+                              ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
+                              : `${col.label} · ${group.label}`
+                        }
+                      />
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function UserManagementModule({
   token,
   roleCode,
@@ -366,15 +675,37 @@ export function UserManagementModule({
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Create user state
-  const [uName, setUName] = useState('');
-  const [uEmail, setUEmail] = useState('');
-  const [uEmpId, setUEmpId] = useState('');
-  const [uRoleId, setURoleId] = useState('role-user');
-  const [uBagian, setUBagian] = useState<string>(SIDEBAR_BAGIAN_OPTIONS[0]);
-  const [uDivScope, setUDivScope] = useState('Driver & Transport');
-  const [uPin, setUPin] = useState('');
+  // Admin View: Password/PIN visibility, copy feedback, search & filter
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [revealedPending, setRevealedPending] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [userSearch, setUserSearch] = useState('');
+  const [divisionFilter, setDivisionFilter] = useState('Semua Bagian');
 
+  // Reset Password / PIN modal
+  const [resetTarget, setResetTarget] = useState<ErpUser | null>(null);
+  const [resetValue, setResetValue] = useState('');
+  const [resetShowValue, setResetShowValue] = useState(true);
+  const [resetSaving, setResetSaving] = useState(false);
+
+  // Approve & assign unit modal with Role Permission Matrix popup
+  const [approveTarget, setApproveTarget] = useState<GoogleAccountRequestRecord | null>(null);
+  const [approveRoleId, setApproveRoleId] = useState('role-user');
+  const [approveDivScope, setApproveDivScope] = useState('Driver & Transport');
+  const [approveSubScope, setApproveSubScope] = useState('Seluruh Sub-Bagian');
+  const [approveRolePerms, setApproveRolePerms] = useState<RolePermissionEntry[]>([]);
+  const [approvePermsLoading, setApprovePermsLoading] = useState(false);
+  const [approveSaving, setApproveSaving] = useState(false);
+
+  // Minimalist Create User state (Nama Lengkap, Password/PIN, Role, Bagian, Sub-Bagian)
+  const [uName, setUName] = useState('');
+  const [uPassword, setUPassword] = useState('');
+  const [uShowPassword, setUShowPassword] = useState(false);
+  const [uRoleId, setURoleId] = useState('role-user');
+  const [uDivScope, setUDivScope] = useState('Driver & Transport');
+  const [uSubDivScope, setUSubDivScope] = useState('Seluruh Sub-Bagian');
+
+  const isAdminViewer = roleCode === 'SUPER_ADMIN' || roleCode === 'ADMIN';
   const canCreate = hasModulePermission(roleCode, permissions, 'users', 'create');
   const canEdit = hasModulePermission(roleCode, permissions, 'users', 'edit');
 
@@ -414,6 +745,32 @@ export function UserManagementModule({
     loadPerms(selectedRoleId);
   }, [selectedRoleId, loadPerms]);
 
+  useEffect(() => {
+    if (!approveTarget) return;
+    let cancelled = false;
+    setApprovePermsLoading(true);
+    erpApi
+      .getRolePermissions(token, approveRoleId)
+      .then((res) => {
+        if (!cancelled) {
+          setApproveRolePerms(res.permissions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setApproveRolePerms([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setApprovePermsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [approveTarget, approveRoleId, token]);
+
   // User/role/permintaan Google/hak akses dari perangkat lain; ditunda
   // selama form buat user terbuka atau editan hak akses belum disimpan.
   useRemoteRefresh(
@@ -424,47 +781,114 @@ export function UserManagementModule({
     {
       canRefresh: () =>
         !createOpen &&
+        !resetTarget &&
+        !approveTarget &&
         !savingPerms &&
         JSON.stringify(rolePerms) === rolePermsBaselineRef.current,
     },
   );
 
+  const handleCopyText = async (keyId: string, value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedId(keyId);
+      window.setTimeout(() => setCopiedId((prev) => (prev === keyId ? null : prev)), 1600);
+    } catch {
+      // Fallback ignored if clipboard denied
+    }
+  };
+
+  const toggleRevealPassword = (userId: string) => {
+    setRevealedPasswords((prev) => ({ ...prev, [userId]: !prev[userId] }));
+  };
+
+  const toggleRevealPending = (reqId: string) => {
+    setRevealedPending((prev) => ({ ...prev, [reqId]: !prev[reqId] }));
+  };
+
+  const formatWibTimestamp = (iso: string) => {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mi = String(dt.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${mi} WIB`;
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const cleanPin = uPin.trim();
-    if (!/^\d+$/.test(cleanPin)) {
-      setError('PIN wajib berupa angka.');
+    setSavedMsg(null);
+    const normalizedName = normalizeFullName(uName);
+    const cleanCred = uPassword.trim();
+    if (!normalizedName) {
+      setError('Nama Lengkap wajib diisi.');
       return;
     }
-    const matchedDept = departments.find((d) => d.name.toLowerCase() === uBagian.toLowerCase());
+    if (!cleanCred) {
+      setError('Password / PIN wajib diisi.');
+      return;
+    }
     const resolvedScope =
       uRoleId === 'role-user' && uDivScope === 'Semua Bagian' ? 'Driver & Transport' : uDivScope;
+    const matchedDept = departments.find((d) => d.name.toLowerCase() === resolvedScope.toLowerCase());
     try {
       await erpApi.createUser(token, {
-        name: uName,
-        email: uEmail,
-        employeeId: uEmpId,
+        name: normalizedName,
         roleId: uRoleId,
         departmentId: matchedDept?.id ?? '',
-        departmentName: uBagian,
-        bagian: uBagian,
+        departmentName: resolvedScope,
+        bagian: resolvedScope,
         divisionScope: resolvedScope,
-        subDivisionScope: 'Seluruh Sub-Bagian',
-        pin: cleanPin,
-        password: cleanPin,
+        subDivisionScope: uSubDivScope || 'Seluruh Sub-Bagian',
+        pin: cleanCred,
+        password: cleanCred,
       });
       setCreateOpen(false);
       setUName('');
-      setUEmail('');
-      setUEmpId('');
+      setUPassword('');
+      setUShowPassword(false);
       setURoleId('role-user');
-      setUBagian(SIDEBAR_BAGIAN_OPTIONS[0]);
       setUDivScope('Driver & Transport');
-      setUPin('');
+      setUSubDivScope('Seluruh Sub-Bagian');
+      setSavedMsg(`Pengguna ${normalizedName} berhasil ditambahkan.`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menambahkan pengguna.');
+    }
+  };
+
+  const handleOpenResetModal = (u: ErpUser) => {
+    setResetTarget(u);
+    setResetValue(u.password ?? u.pin ?? '');
+    setResetShowValue(true);
+    setError(null);
+  };
+
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    const clean = resetValue.trim();
+    if (!clean) {
+      setError('Password / PIN baru tidak boleh kosong.');
+      return;
+    }
+    setResetSaving(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      await erpApi.resetUserPassword(token, resetTarget.id, clean);
+      setSavedMsg(`Password / PIN untuk ${resetTarget.name} berhasil diperbarui.`);
+      setResetTarget(null);
+      setResetValue('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal me-reset Password / PIN.');
+    } finally {
+      setResetSaving(false);
     }
   };
 
@@ -624,18 +1048,160 @@ export function UserManagementModule({
     }
   };
 
-  const handleApproveGoogleRequest = async (reqItem: GoogleAccountRequestRecord) => {
+  const approveSelectedRoleCode: ErpRoleCode = useMemo(() => {
+    const found = availableRoles.find((r) => r.id === approveRoleId);
+    if (found) return found.code;
+    if (approveRoleId === 'role-super-admin') return 'SUPER_ADMIN';
+    if (approveRoleId === 'role-user') return 'USER';
+    if (approveRoleId === 'role-viewer') return 'VIEWER';
+    return 'ADMIN';
+  }, [availableRoles, approveRoleId]);
+
+  const approveActiveRoleRule = ROLE_MATRIX_LOGIC_RULES[approveSelectedRoleCode];
+  const canModifyApproveRole =
+    canEdit &&
+    !approveActiveRoleRule.lockedFullAccess &&
+    (approveSelectedRoleCode !== 'SUPER_ADMIN' || roleCode === 'SUPER_ADMIN');
+
+  const approvePermByKey = useMemo(() => {
+    const map = new Map<string, RolePermissionEntry>();
+    for (const p of approveRolePerms) {
+      map.set(p.moduleKey, p);
+    }
+    for (const key of ROLE_MATRIX_ALL_KEYS) {
+      if (!map.has(key)) {
+        map.set(key, getDefaultPermissionForRoleModule(approveSelectedRoleCode, key));
+      }
+    }
+    return map;
+  }, [approveRolePerms, approveSelectedRoleCode]);
+
+  const updateApproveMatrixEntries = (updater: (currentMap: Map<string, RolePermissionEntry>) => void) => {
+    setApproveRolePerms((prev) => {
+      const map = new Map<string, RolePermissionEntry>();
+      for (const p of prev) map.set(p.moduleKey, p);
+      for (const key of ROLE_MATRIX_ALL_KEYS) {
+        if (!map.has(key)) {
+          map.set(key, getDefaultPermissionForRoleModule(approveSelectedRoleCode, key));
+        }
+      }
+      updater(map);
+      return syncDerivedModulePermissions(approveSelectedRoleCode, Array.from(map.values()));
+    });
+  };
+
+  const toggleApprovePermFlag = (moduleKey: string, flag: PermissionFlagKey) => {
+    if (!canModifyApproveRole || !isFlagEditableForRole(approveSelectedRoleCode, flag)) return;
+    updateApproveMatrixEntries((map) => {
+      const current = map.get(moduleKey) ?? getDefaultPermissionForRoleModule(approveSelectedRoleCode, moduleKey);
+      map.set(moduleKey, applyPermissionToggle(approveSelectedRoleCode, current, flag));
+    });
+  };
+
+  const toggleApproveGroupFlag = (childKeys: string[], flag: PermissionFlagKey) => {
+    if (!canModifyApproveRole || !isFlagEditableForRole(approveSelectedRoleCode, flag)) return;
+    const allChecked = childKeys.every((k) => Boolean(approvePermByKey.get(k)?.[flag]));
+    const nextVal = !allChecked;
+    updateApproveMatrixEntries((map) => {
+      for (const k of childKeys) {
+        const current = map.get(k) ?? getDefaultPermissionForRoleModule(approveSelectedRoleCode, k);
+        map.set(k, applyPermissionToggle(approveSelectedRoleCode, current, flag, nextVal));
+      }
+    });
+  };
+
+  const toggleApproveColumnFlag = (flag: PermissionFlagKey) => {
+    if (!canModifyApproveRole || !isFlagEditableForRole(approveSelectedRoleCode, flag)) return;
+    const allChecked = ROLE_MATRIX_ALL_KEYS.every((k) => Boolean(approvePermByKey.get(k)?.[flag]));
+    const nextVal = !allChecked;
+    updateApproveMatrixEntries((map) => {
+      for (const k of ROLE_MATRIX_ALL_KEYS) {
+        const current = map.get(k) ?? getDefaultPermissionForRoleModule(approveSelectedRoleCode, k);
+        map.set(k, applyPermissionToggle(approveSelectedRoleCode, current, flag, nextVal));
+      }
+    });
+  };
+
+  const handleResetApproveRoleDefaults = () => {
+    if (!canModifyApproveRole) return;
+    setApproveRolePerms((prev) => {
+      const map = new Map<string, RolePermissionEntry>();
+      for (const p of prev) map.set(p.moduleKey, p);
+      for (const key of ROLE_MATRIX_ALL_KEYS) {
+        map.set(key, getDefaultPermissionForRoleModule(approveSelectedRoleCode, key));
+      }
+      return syncDerivedModulePermissions(approveSelectedRoleCode, Array.from(map.values()));
+    });
+  };
+
+  const openApproveModal = (reqItem: GoogleAccountRequestRecord) => {
+    setApproveTarget(reqItem);
+    setApproveRoleId('role-user');
+    setApproveDivScope('Semua Bagian');
+    setApproveSubScope('Seluruh Sub-Bagian');
+    setError(null);
+  };
+
+  const handleConfirmApproveRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approveTarget) return;
+    setApproveSaving(true);
     setError(null);
     setSavedMsg(null);
     try {
-      const res = await erpApi.approveGoogleRequest(token, reqItem.id);
+      if (canModifyApproveRole) {
+        const normalizedPayload = syncDerivedModulePermissions(
+          approveSelectedRoleCode,
+          Array.from(approvePermByKey.values()),
+        );
+        await erpApi.saveRolePermissions(token, approveRoleId, normalizedPayload);
+      }
+      const res = await erpApi.approveGoogleRequest(token, approveTarget.id, {
+        roleId: approveRoleId,
+        divisionScope: approveDivScope,
+        subDivisionScope: approveSubScope,
+      });
       setIssuedOtpBanner({ email: res.email, name: res.name, otp: res.otp });
-      setSavedMsg(`Pengajuan ${res.email} disetujui. Kode OTP 6 digit telah diterbitkan.`);
+      setSavedMsg(
+        `Matriks akses role ${approveActiveRoleRule.label} disimpan dan pendaftaran ${approveTarget.name} disetujui (${approveDivScope}).`,
+      );
+      const approvedRoleId = approveRoleId;
+      setApproveTarget(null);
       await load();
+      if (selectedRoleId === approvedRoleId) {
+        await loadPerms(approvedRoleId);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyetujui pengajuan akun Google.');
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan matriks akses dan menyetujui pengajuan.');
+    } finally {
+      setApproveSaving(false);
     }
   };
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      const div = u.divisionScope || 'Semua Bagian';
+      if (divisionFilter !== 'Semua Bagian' && div !== divisionFilter) return false;
+      if (!q) return true;
+      return [u.name, u.employeeId, u.email, u.roleName, div, u.subDivisionScope || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [users, userSearch, divisionFilter]);
+
+  const pendingQueueCount = googleRequests.filter((r) => r.adminStatus === 'Menunggu Persetujuan').length;
+
+  const footerNow = useMemo(() => {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${hh}:${mi} | ${dd}/${mm}/${yyyy}`;
+  }, [users.length, googleRequests.length]);
 
   const handleRejectGoogleRequest = async (reqItem: GoogleAccountRequestRecord) => {
     setError(null);
@@ -663,19 +1229,22 @@ export function UserManagementModule({
 
   return (
     <div className="space-y-6">
+      {/* Page Title & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">User Management &amp; Hak Akses</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Kelola akun pengguna dan matriks izin akses per modul.
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#0A366C] dark:text-white">
+            User Management &amp; Hak Akses
+          </h1>
+          <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+            Kelola akun pengguna, persetujuan pendaftaran, dan akses kredensial/PIN
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {roleCode === 'SUPER_ADMIN' && (
             <button
               type="button"
               onClick={handleRotateRecoveryKey}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 backdrop-blur-md text-amber-900 dark:text-amber-200 text-xs font-semibold shadow-sm transition-all cursor-pointer active:translate-y-0.5"
             >
               <KeyRound className="w-3.5 h-3.5" />
               Kode Pemulihan Super Admin
@@ -684,8 +1253,11 @@ export function UserManagementModule({
           {canCreate && (
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+              onClick={() => {
+                setError(null);
+                setCreateOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A366C] to-[#00A859] hover:brightness-110 text-white text-xs font-bold shadow-[0_8px_18px_-6px_rgba(10,54,108,0.45),inset_0_1px_1px_rgba(255,255,255,0.55)] transition-all cursor-pointer active:translate-y-0.5"
             >
               <UserPlus className="w-3.5 h-3.5" />
               Tambah Pengguna
@@ -694,25 +1266,33 @@ export function UserManagementModule({
         </div>
       </div>
 
-      {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">{error}</div>}
-      {savedMsg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-700">{savedMsg}</div>}
+      {error && (
+        <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 backdrop-blur-md text-xs font-semibold text-rose-700 dark:text-rose-200">
+          {error}
+        </div>
+      )}
+      {savedMsg && (
+        <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 backdrop-blur-md text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          {savedMsg}
+        </div>
+      )}
 
       {rotatedRecoveryKey && (
-        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-amber-500/12 dark:bg-amber-950/40 backdrop-blur-md border border-amber-500/30 flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div className="text-xs text-amber-950 dark:text-amber-100">
             <p className="font-bold">Kode Pemulihan Darurat Super Admin</p>
             <p className="text-[11px] text-amber-800 dark:text-amber-300">
-              Simpan kode ini untuk memulihkan akun Super Admin melalui menu &ldquo;Lupa Akun Super Admin?&rdquo; di halaman login.
+              Simpan kode ini untuk memulihkan akun Super Admin jika akses lupa.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-3.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 font-mono text-sm font-bold text-amber-900 dark:text-amber-200">
+            <span className="px-3.5 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900 border border-amber-300 font-mono tabular-nums text-sm font-bold text-amber-900 dark:text-amber-200">
               {rotatedRecoveryKey}
             </span>
             <button
               type="button"
               onClick={() => setRotatedRecoveryKey(null)}
-              className="px-2.5 py-1.5 rounded-lg border border-amber-300 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              className="px-2.5 py-1.5 rounded-lg border border-amber-300 text-[11px] font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100/50 cursor-pointer"
             >
               Tutup
             </button>
@@ -721,29 +1301,29 @@ export function UserManagementModule({
       )}
 
       {issuedOtpBanner && (
-        <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-sky-500/10 dark:bg-blue-950/40 backdrop-blur-md border border-sky-400/30 flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div className="flex items-start gap-2.5">
-            <KeyRound className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
-            <div className="text-xs text-blue-950 dark:text-blue-100 space-y-0.5">
+            <KeyRound className="w-4 h-4 text-[#0A366C] dark:text-sky-300 mt-0.5 shrink-0" />
+            <div className="text-xs text-slate-900 dark:text-blue-100 space-y-0.5">
               <p className="font-bold">
-                Kode OTP Akun Google untuk {issuedOtpBanner.name} ({issuedOtpBanner.email})
+                Pendaftaran Disetujui untuk {issuedOtpBanner.name} ({issuedOtpBanner.email})
               </p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                Berikan kode OTP 6 digit ini kepada pengguna untuk verifikasi masuk pertama kali melalui menu MASUK AKUN GOOGLE.
+              <p className="text-[11px] text-slate-600 dark:text-blue-300">
+                Kode verifikasi 6 digit diterbitkan sebagai referensi aktivasi akun.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span
               data-testid="issued-google-otp"
-              className="px-3.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-blue-300 font-mono text-base font-bold tracking-[0.25em] text-blue-700 dark:text-blue-300"
+              className="px-3.5 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900 border border-sky-300 font-mono tabular-nums text-base font-bold tracking-[0.22em] text-[#0A366C] dark:text-sky-300"
             >
               {issuedOtpBanner.otp}
             </span>
             <button
               type="button"
               onClick={() => setIssuedOtpBanner(null)}
-              className="px-2.5 py-1.5 rounded-lg border border-blue-200 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+              className="px-2.5 py-1.5 rounded-lg border border-sky-300 text-[11px] font-semibold text-[#0A366C] dark:text-sky-200 hover:bg-sky-100/60 cursor-pointer"
             >
               Tutup
             </button>
@@ -751,214 +1331,384 @@ export function UserManagementModule({
         </div>
       )}
 
-      {/* Pending Google Account Requests */}
-      <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Persetujuan Pendaftaran Akun Google &amp; Kode OTP
+      {/* Upper Card — Persetujuan Pendaftaran Akun Baru (Nama & Password/PIN) */}
+      <div className="rounded-2xl bg-white/80 dark:bg-white/10 backdrop-blur-xl border border-white/70 dark:border-white/25 shadow-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display text-sm sm:text-base font-bold text-[#0A366C] dark:text-white">
+              Persetujuan Pendaftaran Akun Baru (Nama &amp; Password/PIN)
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pendaftar akun Google / manual baru wajib disetujui Admin / Super Admin sebelum dapat masuk.
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Pendaftar baru hanya mengisi Nama Lengkap &amp; Password. Password/PIN hanya terlihat oleh Admin untuk verifikasi sebelum disetujui.
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-            Menunggu: {googleRequests.filter((r) => r.adminStatus === 'Menunggu Persetujuan').length}
+          <span className="inline-flex items-center px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-[11px] font-bold text-rose-700 dark:text-rose-200 whitespace-nowrap shrink-0">
+            Menunggu Persetujuan: {pendingQueueCount} Antrean
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-xl border border-slate-200/70 dark:border-white/15 bg-white/55 dark:bg-slate-950/35 shadow-[inset_0_2px_5px_rgba(10,54,108,0.1)]">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
+            <thead className="bg-[#0A366C]/6 dark:bg-white/10 border-b border-slate-200/80 dark:border-white/15 text-[#0A366C] dark:text-slate-100">
               <tr>
-                <th className="px-3 py-2.5 font-semibold">Nama Pendaftar</th>
-                <th className="px-3 py-2.5 font-semibold">Alamat Gmail</th>
-                <th className="px-3 py-2.5 font-semibold">Departemen</th>
-                <th className="px-3 py-2.5 font-semibold">Status Persetujuan</th>
-                <th className="px-3 py-2.5 font-semibold">Verifikasi OTP</th>
-                <th className="px-3 py-2.5 font-semibold text-right">Aksi Admin</th>
+                <th className="px-3.5 py-2.5 font-bold whitespace-nowrap">Nama Pendaftar</th>
+                {isAdminViewer && (
+                  <th className="px-3.5 py-2.5 font-bold whitespace-nowrap">
+                    Kredensial / Password Terdaftar (Khusus Admin)
+                  </th>
+                )}
+                <th className="px-3.5 py-2.5 font-bold whitespace-nowrap">Tanggal Daftar</th>
+                <th className="px-3.5 py-2.5 font-bold whitespace-nowrap">Status Persetujuan</th>
+                <th className="px-3.5 py-2.5 font-bold text-right whitespace-nowrap">Aksi Admin</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-slate-200/60 dark:divide-white/10">
               {googleRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-400">
-                    Belum ada pengajuan pendaftaran akun Google.
+                  <td colSpan={isAdminViewer ? 5 : 4} className="px-3.5 py-6 text-center text-slate-500 dark:text-slate-400">
+                    Belum ada antrean pendaftaran akun baru saat ini.
                   </td>
                 </tr>
               ) : (
-                googleRequests.map((reqItem) => (
-                  <tr key={reqItem.id}>
-                    <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-white">{reqItem.name}</td>
-                    <td className="px-3 py-2.5 font-mono">{reqItem.email}</td>
-                    <td className="px-3 py-2.5">{reqItem.departmentName ?? 'General Affairs'}</td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          reqItem.adminStatus === 'Disetujui'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : reqItem.adminStatus === 'Ditolak'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {reqItem.adminStatus}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
-                      {reqItem.otpVerified
-                        ? 'Terverifikasi & Aktif'
-                        : reqItem.adminStatus === 'Disetujui'
-                          ? 'Menunggu Input OTP User'
-                          : 'Belum Diterbitkan'}
-                    </td>
-                    <td className="px-3 py-2.5 text-right space-x-1.5">
-                      {canEdit && !reqItem.otpVerified && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleApproveGoogleRequest(reqItem)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            {reqItem.adminStatus === 'Disetujui' ? 'Terbitkan Ulang OTP' : 'Setujui & Terbitkan OTP'}
-                          </button>
-                          {reqItem.adminStatus !== 'Ditolak' && (
+                googleRequests.map((reqItem) => {
+                  const rawCred = reqItem.rawPassword ?? reqItem.pin ?? '';
+                  const isRevealed = Boolean(revealedPending[reqItem.id]);
+                  const isCopied = copiedId === `req-${reqItem.id}`;
+                  return (
+                    <tr key={reqItem.id} className="hover:bg-white/60 dark:hover:bg-white/5 transition-colors">
+                      <td className="px-3.5 py-3">
+                        <div className="font-bold text-[#0A366C] dark:text-white">{reqItem.name}</div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{reqItem.email}</div>
+                      </td>
+                      {isAdminViewer && (
+                        <td className="px-3.5 py-3">
+                          {rawCred ? (
+                            <div className="inline-flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0A366C]/6 dark:bg-slate-900/70 border border-[#0A366C]/15 dark:border-white/20 shadow-[inset_0_1px_3px_rgba(10,54,108,0.14)] font-mono tabular-nums text-[11px] font-bold text-[#0A366C] dark:text-amber-200">
+                                <KeyRound className="w-3 h-3 text-[#00A859] shrink-0" />
+                                {isRevealed ? rawCred : '••••••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleRevealPending(reqItem.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/75 dark:bg-white/10 border border-slate-200/80 dark:border-white/20 text-[11px] font-semibold text-[#0A366C] dark:text-slate-100 hover:bg-white cursor-pointer"
+                              >
+                                {isRevealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                {isRevealed ? 'Tutup' : 'Lihat'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(`req-${reqItem.id}`, rawCred)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/75 dark:bg-white/10 border border-slate-200/80 dark:border-white/20 text-[11px] font-semibold text-[#0A366C] dark:text-slate-100 hover:bg-white cursor-pointer"
+                              >
+                                {isCopied ? <Check className="w-3 h-3 text-[#00A859]" /> : <Copy className="w-3 h-3" />}
+                                {isCopied ? 'Disalin' : 'Salin'}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Tidak tersedia</span>
+                          )}
+                        </td>
+                      )}
+                      <td className="px-3.5 py-3 font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {formatWibTimestamp(reqItem.createdAt)}
+                      </td>
+                      <td className="px-3.5 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                            reqItem.adminStatus === 'Disetujui'
+                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                              : reqItem.adminStatus === 'Ditolak'
+                                ? 'bg-rose-500/15 border-rose-500/30 text-rose-700 dark:text-rose-200'
+                                : 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200'
+                          }`}
+                        >
+                          {reqItem.adminStatus}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-3 text-right whitespace-nowrap space-x-1.5">
+                        {canEdit && reqItem.adminStatus === 'Menunggu Persetujuan' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openApproveModal(reqItem)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-600 text-white text-[11px] font-bold shadow-sm cursor-pointer transition-colors"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              Setujui &amp; Atur Unit
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleRejectGoogleRequest(reqItem)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-semibold"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-400/60 text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 text-[11px] font-semibold cursor-pointer transition-colors"
                             >
                               <XCircle className="w-3 h-3" />
                               Tolak
                             </button>
-                          )}
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Users Table */}
-      <div className="rounded-xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
-            <tr>
-              <th className="px-4 py-3 font-semibold">Nama & ID</th>
-              <th className="px-4 py-3 font-semibold">Email</th>
-              <th className="px-4 py-3 font-semibold">Role</th>
-              <th className="px-4 py-3 font-semibold">Bagian (Division)</th>
-              <th className="px-4 py-3 font-semibold">Sub-Bagian</th>
-              <th className="px-4 py-3 font-semibold">Status</th>
-              <th className="px-4 py-3 font-semibold text-right">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {users.map((u) => {
-              const curDiv = u.divisionScope || 'Semua Bagian';
-              const subOpts = GA_DIVISION_CATALOG.find((d) => d.division === curDiv)?.subDivisions ?? ['Seluruh Sub-Bagian'];
-              return (
-                <tr key={u.id}>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900 dark:text-white">{u.name}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{u.employeeId}</div>
-                  </td>
-                  <td className="px-4 py-3 font-mono">{u.email}</td>
-                  <td className="px-4 py-3">
-                    {canEdit ? (
-                      <select
-                        aria-label={`Role ${u.name}`}
-                        value={u.roleId ?? ''}
-                        onChange={(e) => handleChangeUserRole(u, e.target.value)}
-                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                      >
-                        {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                      </select>
-                    ) : (
-                      u.roleName
+      {/* Lower Card — Daftar Pengguna Terdaftar & Manajemen Kredensial */}
+      <div className="rounded-2xl bg-white/80 dark:bg-white/10 backdrop-blur-xl border border-white/70 dark:border-white/25 shadow-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-sm sm:text-base font-bold text-[#0A366C] dark:text-white">
+              Daftar Pengguna Terdaftar &amp; Manajemen Kredensial
+            </h2>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              {filteredUsers.length} dari {users.length} akun terdaftar
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Cari Pengguna..."
+                className="pl-8 pr-3 py-1.5 rounded-xl bg-white/75 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/20 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00A859]/40 w-48 sm:w-56"
+              />
+            </div>
+            <select
+              aria-label="Filter bagian pengguna"
+              value={divisionFilter}
+              onChange={(e) => setDivisionFilter(e.target.value)}
+              className="px-3 py-1.5 rounded-xl bg-white/75 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/20 text-xs font-semibold text-[#0A366C] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00A859]/40 cursor-pointer"
+            >
+              <option value="Semua Bagian">Semua Bagian</option>
+              {GA_DIVISION_CATALOG.filter((d) => d.division !== 'Semua Bagian').map((d) => (
+                <option key={d.division} value={d.division}>
+                  {d.division}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Amber Lock Notice — Admin Only */}
+        {isAdminViewer && (
+          <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/10 text-amber-900 dark:text-amber-200 border border-amber-500/25 text-xs font-medium">
+            <Lock className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+            <span>
+              <strong>Hak Akses Admin:</strong> Hanya Admin yang dapat melihat dan me-reset Password/PIN pengguna demi kebutuhan verifikasi operasional lapangan.
+            </span>
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200/70 dark:border-white/15 bg-white/55 dark:bg-slate-950/35">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#0A366C]/6 dark:bg-white/10 border-b border-slate-200/80 dark:border-white/15 text-[#0A366C] dark:text-slate-100">
+              <tr>
+                <th className="px-4 py-3 font-bold whitespace-nowrap">Nama &amp; ID</th>
+                {isAdminViewer && (
+                  <th className="px-4 py-3 font-bold whitespace-nowrap">
+                    Password / PIN (Khusus Admin)
+                  </th>
+                )}
+                <th className="px-4 py-3 font-bold whitespace-nowrap">Role</th>
+                <th className="px-4 py-3 font-bold whitespace-nowrap">Bagian (Division)</th>
+                <th className="px-4 py-3 font-bold whitespace-nowrap">Sub-Bagian</th>
+                <th className="px-4 py-3 font-bold whitespace-nowrap">Status</th>
+                <th className="px-4 py-3 font-bold text-right whitespace-nowrap">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/60 dark:divide-white/10">
+              {filteredUsers.map((u) => {
+                const curDiv = u.divisionScope || 'Semua Bagian';
+                const subOpts =
+                  GA_DIVISION_CATALOG.find((d) => d.division === curDiv)?.subDivisions ?? [
+                    'Seluruh Sub-Bagian',
+                  ];
+                const secret = (u.password ?? u.pin ?? '').trim();
+                const showPass = Boolean(revealedPasswords[u.id]);
+                const isCopied = copiedId === `usr-${u.id}`;
+
+                return (
+                  <tr key={u.id} className="hover:bg-white/60 dark:hover:bg-white/5 transition-colors">
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-[#0A366C] dark:text-white">{u.name}</div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {u.employeeId}
+                      </div>
+                    </td>
+
+                    {isAdminViewer && (
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {secret ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono tabular-nums font-bold ${
+                                showPass
+                                  ? 'bg-amber-500/12 border-amber-500/30 text-amber-900 dark:text-amber-200'
+                                  : 'bg-[#0A366C]/6 dark:bg-slate-900/70 border-[#0A366C]/15 dark:border-white/20 text-[#0A366C] dark:text-slate-200'
+                              }`}
+                            >
+                              <Lock className="w-3 h-3 shrink-0 opacity-75" />
+                              {showPass ? `Lihat: ${secret}` : '••••••••'}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={showPass ? `Sembunyikan password ${u.name}` : `Lihat password ${u.name}`}
+                              onClick={() => toggleRevealPassword(u.id)}
+                              className="p-1.5 rounded-lg bg-white/75 dark:bg-white/10 border border-slate-200/80 dark:border-white/20 text-[#0A366C] dark:text-slate-200 hover:bg-white cursor-pointer"
+                            >
+                              {showPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Salin password ${u.name}`}
+                              onClick={() => handleCopyText(`usr-${u.id}`, secret)}
+                              className="p-1.5 rounded-lg bg-white/75 dark:bg-white/10 border border-slate-200/80 dark:border-white/20 text-[#0A366C] dark:text-slate-200 hover:bg-white cursor-pointer"
+                            >
+                              {isCopied ? (
+                                <Check className="w-3.5 h-3.5 text-[#00A859]" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Belum diatur</span>
+                        )}
+                      </td>
                     )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {canEdit && u.roleCode !== 'SUPER_ADMIN' ? (
-                      <select
-                        aria-label={`Bagian ${u.name}`}
-                        value={
-                          u.roleCode === 'USER' && curDiv === 'Semua Bagian'
-                            ? 'Driver & Transport'
-                            : curDiv
-                        }
-                        onChange={(e) => handleChangeUserDivisionScope(u, e.target.value)}
-                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs max-w-[180px]"
-                      >
-                        {GA_DIVISION_CATALOG.filter(
-                          (d) => u.roleCode !== 'USER' || d.division !== 'Semua Bagian',
-                        ).map((d) => (
-                          <option key={d.division} value={d.division}>
-                            {d.division}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-slate-600 dark:text-slate-300">
-                        {u.roleCode === 'SUPER_ADMIN' ? 'Semua Bagian' : curDiv}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {canEdit && u.roleCode === 'USER' ? (
-                      <select
-                        aria-label={`Sub-Bagian ${u.name}`}
-                        value={u.subDivisionScope || 'Seluruh Sub-Bagian'}
-                        onChange={(e) => handleChangeUserSubDivisionScope(u, e.target.value)}
-                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs max-w-[180px]"
-                      >
-                        <option value="Seluruh Sub-Bagian">Seluruh Sub-Bagian</option>
-                        {subOpts
-                          .filter((s) => s !== 'Seluruh Sub-Bagian')
-                          .map((sub) => (
-                            <option key={sub} value={sub}>
-                              {sub}
+
+                    <td className="px-4 py-3">
+                      {canEdit ? (
+                        <select
+                          aria-label={`Role ${u.name}`}
+                          value={u.roleId ?? ''}
+                          onChange={(e) => handleChangeUserRole(u, e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/20 bg-white/80 dark:bg-slate-900/70 text-xs font-medium text-[#0A366C] dark:text-white cursor-pointer"
+                        >
+                          {roles.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
                             </option>
                           ))}
-                      </select>
-                    ) : (
-                      <span className="text-slate-500 dark:text-slate-400">
-                        {u.roleCode === 'SUPER_ADMIN'
-                          ? 'Seluruh Sub-Bagian'
-                          : u.roleCode === 'ADMIN'
-                            ? 'Semua Sub-Bagian di Bagiannya'
-                            : u.roleCode === 'VIEWER'
-                              ? 'Seluruh Sub-Bagian (Read-Only)'
-                              : u.subDivisionScope || 'Seluruh Sub-Bagian'}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${u.status === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
-                      {u.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleUserStatus(u)}
-                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50"
+                        </select>
+                      ) : (
+                        u.roleName
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {canEdit && u.roleCode !== 'SUPER_ADMIN' ? (
+                        <select
+                          aria-label={`Bagian ${u.name}`}
+                          value={
+                            u.roleCode === 'USER' && curDiv === 'Semua Bagian'
+                              ? 'Driver & Transport'
+                              : curDiv
+                          }
+                          onChange={(e) => handleChangeUserDivisionScope(u, e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/20 bg-white/80 dark:bg-slate-900/70 text-xs text-slate-800 dark:text-white max-w-[190px] cursor-pointer"
+                        >
+                          {GA_DIVISION_CATALOG.filter(
+                            (d) => u.roleCode !== 'USER' || d.division !== 'Semua Bagian',
+                          ).map((d) => (
+                            <option key={d.division} value={d.division}>
+                              {d.division}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-slate-700 dark:text-slate-200 font-medium">
+                          {u.roleCode === 'SUPER_ADMIN' ? 'Semua Bagian' : curDiv}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {canEdit && u.roleCode === 'USER' ? (
+                        <select
+                          aria-label={`Sub-Bagian ${u.name}`}
+                          value={u.subDivisionScope || 'Seluruh Sub-Bagian'}
+                          onChange={(e) => handleChangeUserSubDivisionScope(u, e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/20 bg-white/80 dark:bg-slate-900/70 text-xs text-slate-800 dark:text-white max-w-[190px] cursor-pointer"
+                        >
+                          <option value="Seluruh Sub-Bagian">Seluruh Sub-Bagian</option>
+                          {subOpts
+                            .filter((s) => s !== 'Seluruh Sub-Bagian')
+                            .map((sub) => (
+                              <option key={sub} value={sub}>
+                                {sub}
+                              </option>
+                            ))}
+                        </select>
+                      ) : (
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {u.roleCode === 'SUPER_ADMIN'
+                            ? 'Seluruh Sub-Bagian'
+                            : u.roleCode === 'ADMIN'
+                              ? 'Semua Sub-Bagian di Bagiannya'
+                              : u.roleCode === 'VIEWER'
+                                ? 'Seluruh Sub-Bagian (Read-Only)'
+                                : u.subDivisionScope || 'Seluruh Sub-Bagian'}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
+                          u.status === 'Aktif'
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-rose-700 dark:text-rose-300'
+                        }`}
                       >
-                        {u.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
-                      </button>
-                    )}
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full ${
+                            u.status === 'Aktif' ? 'bg-[#00A859]' : 'bg-rose-500'
+                          }`}
+                        />
+                        {u.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      {isAdminViewer && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResetModal(u)}
+                          className="px-2.5 py-1 rounded-lg border border-amber-400/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-900 dark:text-amber-200 text-[11px] font-semibold cursor-pointer transition-colors"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleUserStatus(u)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-300/80 dark:border-white/20 bg-white/75 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                        >
+                          {u.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredUsers.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={isAdminViewer ? 7 : 6}
+                    className="px-4 py-6 text-center text-slate-500 dark:text-slate-400"
+                  >
+                    Tidak ada pengguna yang sesuai dengan pencarian atau filter bagian.
                   </td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Role Permission Matrix */}
@@ -1019,378 +1769,97 @@ export function UserManagementModule({
           </div>
         </div>
 
-        {/* Active Role Logic Guardrail Summary */}
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-3.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${activeRoleRule.badgeClass}`}
-              >
-                {activeRoleRule.lockedFullAccess ? (
-                  <Lock className="w-3 h-3" />
-                ) : (
-                  <ShieldCheck className="w-3 h-3" />
-                )}
-                Role Aktif: {activeRoleRule.label}
-              </span>
-              <span className="text-[11px] text-slate-600 dark:text-slate-300">
-                {activeRoleRule.summary}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-800">
-            <span className="inline-flex items-center gap-1">
-              <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <strong className="text-slate-700 dark:text-slate-200">Aturan Otomatis:</strong> Mengaktifkan{' '}
-              <em>Create / Edit / Delete / Approval</em> otomatis mengaktifkan <em>View</em>; menonaktifkan{' '}
-              <em>View</em> menonaktifkan seluruh aksi pada modul tersebut.
-            </span>
-          </div>
-        </div>
+        <RoleMatrixRuleBanner activeRoleRule={activeRoleRule} />
 
-        {/* Hierarchical 12-Section Matrix Table */}
-        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="px-4 py-3 font-bold text-slate-800 dark:text-slate-100 min-w-[280px]">
-                  Modul &amp; Sub-Modul ({ROLE_MATRIX_TREE.length} Grup)
-                </th>
-                {PERMISSION_COLUMNS.map((col) => {
-                  const editable = canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                  const checkedCount = ROLE_MATRIX_ALL_KEYS.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
-                  const allChecked = checkedCount === ROLE_MATRIX_ALL_KEYS.length;
-                  const someChecked = checkedCount > 0 && !allChecked;
-                  const lockedOff = !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                  return (
-                    <th key={col.key} className="px-3 py-2.5 font-bold text-center min-w-[92px]">
-                      <div className="flex flex-col items-center gap-1">
-                        <span className="inline-flex items-center gap-1 text-slate-800 dark:text-slate-100">
-                          {col.label}
-                          {(activeRoleRule.lockedFullAccess || lockedOff) && (
-                            <Lock
-                              className="w-3 h-3 text-slate-400"
-                              aria-label={`Kolom ${col.label} terkunci untuk ${activeRoleRule.label}`}
-                            />
-                          )}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <IndeterminateCheckbox
-                            checked={allChecked}
-                            indeterminate={someChecked}
-                            disabled={!editable}
-                            onChange={() => toggleColumnFlag(col.key)}
-                            ariaLabel={`Pilih semua ${col.label} untuk role ${activeRoleRule.label}`}
-                            title={
-                              activeRoleRule.lockedFullAccess
-                                ? 'Super Admin selalu memiliki akses penuh.'
-                                : lockedOff
-                                  ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                  : `Pilih / batalkan semua ${col.label}`
-                            }
-                          />
-                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                            {checkedCount}/{ROLE_MATRIX_ALL_KEYS.length}
-                          </span>
-                        </div>
-                      </div>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {ROLE_MATRIX_TREE.map((group) => {
-                if (group.children && group.children.length > 0) {
-                  const childKeys = collectSubItemLeafKeys(group.children);
-                  return (
-                    <Fragment key={group.id}>
-                      {/* Parent Group Header Row */}
-                      <tr className="bg-slate-50/90 dark:bg-slate-900/50">
-                        <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-sky-300 text-[11px] font-bold shrink-0">
-                              {group.number}
-                            </span>
-                            <span>{group.label}</span>
-                            <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                              ({group.children.length} sub-modul)
-                            </span>
-                          </div>
-                        </td>
-                        {PERMISSION_COLUMNS.map((col) => {
-                          const editable = canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                          const count = childKeys.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
-                          const allChecked = count === childKeys.length;
-                          const someChecked = count > 0 && !allChecked;
-                          const lockedOff =
-                            !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                          return (
-                            <td key={col.key} className="px-3 py-2.5 text-center">
-                              <IndeterminateCheckbox
-                                checked={allChecked}
-                                indeterminate={someChecked}
-                                disabled={!editable}
-                                onChange={() => toggleGroupFlag(childKeys, col.key)}
-                                ariaLabel={`Toggle ${col.label} untuk seluruh grup ${group.label}`}
-                                title={
-                                  activeRoleRule.lockedFullAccess
-                                    ? 'Super Admin selalu memiliki akses penuh.'
-                                    : lockedOff
-                                      ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                      : `Aktifkan / nonaktifkan ${col.label} untuk seluruh ${group.label}`
-                                }
-                              />
-                            </td>
-                          );
-                        })}
-                      </tr>
-
-                      {/* Child Sub-Module Rows */}
-                      {group.children.map((child) => {
-                        if (child.subItems && child.subItems.length > 0) {
-                          const subKeys = collectSubItemLeafKeys(child.subItems);
-                          return (
-                            <Fragment key={child.key}>
-                              <tr className="bg-slate-50/50 dark:bg-slate-900/30 hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors">
-                                <td className="pl-11 pr-4 py-2 text-slate-800 dark:text-slate-100 font-semibold">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-slate-400 select-none">·</span>
-                                    <span>{child.label}</span>
-                                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                      ({child.subItems.length} item)
-                                    </span>
-                                  </div>
-                                </td>
-                                {PERMISSION_COLUMNS.map((col) => {
-                                  const editable =
-                                    canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                                  const count = subKeys.filter((k) => Boolean(permByKey.get(k)?.[col.key])).length;
-                                  const allChecked = count === subKeys.length;
-                                  const someChecked = count > 0 && !allChecked;
-                                  const lockedOff =
-                                    !activeRoleRule.lockedFullAccess &&
-                                    !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                                  return (
-                                    <td key={col.key} className="px-3 py-2 text-center">
-                                      <IndeterminateCheckbox
-                                        checked={allChecked}
-                                        indeterminate={someChecked}
-                                        disabled={!editable}
-                                        onChange={() => toggleGroupFlag(subKeys, col.key)}
-                                        ariaLabel={`Toggle ${col.label} untuk seluruh ${child.label}`}
-                                        title={
-                                          activeRoleRule.lockedFullAccess
-                                            ? 'Super Admin selalu memiliki akses penuh.'
-                                            : lockedOff
-                                              ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                              : `Aktifkan / nonaktifkan ${col.label} untuk seluruh ${child.label}`
-                                        }
-                                      />
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                              {child.subItems.map((sub) => {
-                                const subEntry =
-                                  permByKey.get(sub.key) ??
-                                  getDefaultPermissionForRoleModule(selectedRoleCode, sub.key);
-                                return (
-                                  <tr
-                                    key={sub.key}
-                                    className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors"
-                                  >
-                                    <td className="pl-16 pr-4 py-1.5 text-slate-600 dark:text-slate-300 font-medium">
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-slate-400 select-none">-</span>
-                                        <span>{sub.label}</span>
-                                      </div>
-                                    </td>
-                                    {PERMISSION_COLUMNS.map((col) => {
-                                      const editable =
-                                        canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                                      const lockedOff =
-                                        !activeRoleRule.lockedFullAccess &&
-                                        !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                                      return (
-                                        <td key={col.key} className="px-3 py-1.5 text-center">
-                                          <IndeterminateCheckbox
-                                            checked={Boolean(subEntry[col.key])}
-                                            disabled={!editable}
-                                            onChange={() => togglePermFlag(sub.key, col.key)}
-                                            ariaLabel={`${col.label} untuk ${child.label} - ${sub.label}`}
-                                            title={
-                                              activeRoleRule.lockedFullAccess
-                                                ? 'Super Admin selalu memiliki akses penuh.'
-                                                : lockedOff
-                                                  ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                                  : `${col.label} · ${sub.label}`
-                                            }
-                                          />
-                                        </td>
-                                      );
-                                    })}
-                                  </tr>
-                                );
-                              })}
-                            </Fragment>
-                          );
-                        }
-
-                        const entry =
-                          permByKey.get(child.key) ?? getDefaultPermissionForRoleModule(selectedRoleCode, child.key);
-                        return (
-                          <tr
-                            key={child.key}
-                            className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors"
-                          >
-                            <td className="pl-11 pr-4 py-2 text-slate-700 dark:text-slate-200 font-medium">
-                              <div className="flex items-center gap-2">
-                                <span className="text-slate-400 select-none">
-                                  {group.number === 1 ? '–' : '·'}
-                                </span>
-                                <span>{child.label}</span>
-                              </div>
-                            </td>
-                            {PERMISSION_COLUMNS.map((col) => {
-                              const editable =
-                                canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                              const lockedOff =
-                                !activeRoleRule.lockedFullAccess &&
-                                !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                              return (
-                                <td key={col.key} className="px-3 py-2 text-center">
-                                  <IndeterminateCheckbox
-                                    checked={Boolean(entry[col.key])}
-                                    disabled={!editable}
-                                    onChange={() => togglePermFlag(child.key, col.key)}
-                                    ariaLabel={`${col.label} untuk ${group.label} - ${child.label}`}
-                                    title={
-                                      activeRoleRule.lockedFullAccess
-                                        ? 'Super Admin selalu memiliki akses penuh.'
-                                        : lockedOff
-                                          ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                          : `${col.label} · ${child.label}`
-                                    }
-                                  />
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        );
-                      })}
-                    </Fragment>
-                  );
-                }
-
-                // Standalone Module Row (2, 3, 6, 7, 8, 9, 10, 11, 12)
-                const mKey = group.moduleKey ?? group.id;
-                const entry = permByKey.get(mKey) ?? getDefaultPermissionForRoleModule(selectedRoleCode, mKey);
-
-                return (
-                  <tr key={group.id} className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold shrink-0">
-                          {group.number}
-                        </span>
-                        <span>{group.label}</span>
-                      </div>
-                    </td>
-                    {PERMISSION_COLUMNS.map((col) => {
-                      const editable = canModifySelectedRole && isFlagEditableForRole(selectedRoleCode, col.key);
-                      const lockedOff =
-                        !activeRoleRule.lockedFullAccess && !isFlagEditableForRole(selectedRoleCode, col.key);
-
-                      return (
-                        <td key={col.key} className="px-3 py-2.5 text-center">
-                          <IndeterminateCheckbox
-                            checked={Boolean(entry[col.key])}
-                            disabled={!editable}
-                            onChange={() => togglePermFlag(mKey, col.key)}
-                            ariaLabel={`${col.label} untuk ${group.label}`}
-                            title={
-                              activeRoleRule.lockedFullAccess
-                                ? 'Super Admin selalu memiliki akses penuh.'
-                                : lockedOff
-                                  ? `Izin ${col.label} dikunci nonaktif untuk role ${activeRoleRule.label}.`
-                                  : `${col.label} · ${group.label}`
-                            }
-                          />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <RolePermissionMatrixTable
+          roleCode={selectedRoleCode}
+          activeRoleRule={activeRoleRule}
+          permByKey={permByKey}
+          canModify={canModifySelectedRole}
+          onTogglePerm={togglePermFlag}
+          onToggleGroup={toggleGroupFlag}
+          onToggleColumn={toggleColumnFlag}
+        />
       </div>
 
-      {/* Create User Modal */}
+      {/* Footer Metadata */}
+      <div className="flex justify-end text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+        {footerNow} · Mayapada Hospital Kuningan · GA Operations Center
+      </div>
+
+      {/* Minimalist Create User Modal (Nama Lengkap, Password/PIN, Role, Bagian, Sub-Bagian) */}
       {createOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
+          aria-label="Tambah Akun Pengguna GA"
         >
           <form
             onSubmit={handleCreateUser}
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#0B1528] border border-slate-200 dark:border-slate-800 shadow-2xl p-4 sm:p-5 space-y-3.5"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white/95 dark:bg-[#0B1528]/95 backdrop-blur-xl border border-white/60 dark:border-white/20 shadow-2xl p-5 space-y-4"
           >
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Tambah Akun Pengguna GA
-            </h2>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                Nama Lengkap
-              </label>
-              <input
-                type="text"
-                required
-                value={uName}
-                onChange={(e) => setUName(e.target.value)}
-                placeholder="Masukkan nama lengkap"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Email
+                <h2 className="font-display text-base font-extrabold text-[#0A366C] dark:text-white">
+                  Tambah Pengguna Baru
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Isi Nama Lengkap, Password/PIN, serta penugasan Role dan Unit.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                aria-label="Tutup modal"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
+                  Nama Lengkap
                 </label>
                 <input
                   type="text"
-                  inputMode="email"
                   required
-                  value={uEmail}
-                  onChange={(e) => setUEmail(e.target.value)}
-                  placeholder="nama@mayapadahospital.com"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  value={uName}
+                  onChange={(e) => setUName(e.target.value)}
+                  onBlur={() => setUName((prev) => normalizeFullName(prev))}
+                  placeholder="Contoh: Ahmad Subagja"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00A859]/40"
                 />
               </div>
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  ID Pegawai
+                <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
+                  Password / PIN
                 </label>
-                <input
-                  type="text"
-                  value={uEmpId}
-                  onChange={(e) => setUEmpId(e.target.value)}
-                  placeholder="Contoh: GA-101"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                />
+                <div className="relative">
+                  <input
+                    type={uShowPassword ? 'text' : 'password'}
+                    required
+                    value={uPassword}
+                    onChange={(e) => setUPassword(e.target.value)}
+                    placeholder="Masukkan Password atau PIN"
+                    className="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00A859]/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setUShowPassword((prev) => !prev)}
+                    aria-label={uShowPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-[#0A366C] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    {uShowPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
                   Role
                 </label>
                 <select
@@ -1400,9 +1869,10 @@ export function UserManagementModule({
                     setURoleId(nextRole);
                     if (nextRole === 'role-user' && uDivScope === 'Semua Bagian') {
                       setUDivScope('Driver & Transport');
+                      setUSubDivScope('Seluruh Sub-Bagian');
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                 >
                   {availableRoles.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -1411,78 +1881,319 @@ export function UserManagementModule({
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Bagian
-                </label>
-                <select
-                  value={uBagian}
-                  onChange={(e) => setUBagian(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                >
-                  {SIDEBAR_BAGIAN_OPTIONS.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
+                    Bagian (Division)
+                  </label>
+                  <select
+                    value={
+                      uRoleId === 'role-user' && uDivScope === 'Semua Bagian'
+                        ? 'Driver & Transport'
+                        : uDivScope
+                    }
+                    onChange={(e) => {
+                      setUDivScope(e.target.value);
+                      setUSubDivScope('Seluruh Sub-Bagian');
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  >
+                    {GA_DIVISION_CATALOG.filter(
+                      (d) => uRoleId !== 'role-user' || d.division !== 'Semua Bagian',
+                    ).map((d) => (
+                      <option key={d.division} value={d.division}>
+                        {d.division}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
+                    Sub-Bagian
+                  </label>
+                  <select
+                    value={uSubDivScope}
+                    onChange={(e) => setUSubDivScope(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="Seluruh Sub-Bagian">Seluruh Sub-Bagian</option>
+                    {(GA_DIVISION_CATALOG.find((d) => d.division === uDivScope)?.subDivisions ?? [])
+                      .filter((s) => s !== 'Seluruh Sub-Bagian')
+                      .map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  Cakupan Bagian
-                </label>
-                <select
-                  value={
-                    uRoleId === 'role-user' && uDivScope === 'Semua Bagian'
-                      ? 'Driver & Transport'
-                      : uDivScope
-                  }
-                  onChange={(e) => setUDivScope(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                >
-                  {GA_DIVISION_CATALOG.filter(
-                    (d) => uRoleId !== 'role-user' || d.division !== 'Semua Bagian',
-                  ).map((d) => (
-                    <option key={d.division} value={d.division}>
-                      {d.division}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                  PIN
-                </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  required
-                  value={uPin}
-                  onKeyDown={(e) => {
-                    if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
-                  }}
-                  onChange={(e) => setUPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Masukkan PIN angka"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                />
-              </div>
-            </div>
+
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-white/20 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A366C] to-[#00A859] hover:brightness-110 text-white text-xs font-bold shadow-md cursor-pointer"
               >
                 Simpan Pengguna
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reset Password / PIN Modal (Admin Only) */}
+      {resetTarget && isAdminViewer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reset Password atau PIN Pengguna"
+        >
+          <form
+            onSubmit={handleConfirmResetPassword}
+            className="w-full max-w-md rounded-2xl bg-white/95 dark:bg-[#0B1528]/95 backdrop-blur-xl border border-white/60 dark:border-white/20 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-extrabold text-[#0A366C] dark:text-white">
+                  Reset Password / PIN
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {resetTarget.name} · <span className="font-mono">{resetTarget.employeeId}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                aria-label="Tutup modal reset"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#0A366C] dark:text-slate-200 mb-1">
+                Password / PIN Baru
+              </label>
+              <div className="relative">
+                <input
+                  type={resetShowValue ? 'text' : 'password'}
+                  required
+                  value={resetValue}
+                  onChange={(e) => setResetValue(e.target.value)}
+                  placeholder="Masukkan Password / PIN baru"
+                  className="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-300/80 dark:border-white/20 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00A859]/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => setResetShowValue((prev) => !prev)}
+                  aria-label={resetShowValue ? 'Sembunyikan' : 'Tampilkan'}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#0A366C] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  {resetShowValue ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-white/20 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={resetSaving}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A366C] to-[#00A859] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {resetSaving ? 'Menyimpan...' : 'Simpan Password/PIN'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Approve & Assign Unit — Pop Up Kartu ATURAN LOGIKA MATRIKS AKSES PER ROLE */}
+      {approveTarget && isAdminViewer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-2.5 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Aturan Logika Matriks Akses Per Role"
+        >
+          <form
+            onSubmit={handleConfirmApproveRequest}
+            className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-white/95 dark:bg-[#0B1528]/95 backdrop-blur-xl border border-white/70 dark:border-white/20 shadow-2xl overflow-hidden"
+          >
+            {/* Sticky Modal Header */}
+            <div className="shrink-0 flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 bg-gradient-to-r from-[#0A366C]/6 via-white to-[#00A859]/6 dark:from-slate-900 dark:via-[#0B1528] dark:to-slate-900">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-blue-600 shrink-0" />
+                  <h2 className="text-sm sm:text-base font-extrabold text-[#0A366C] dark:text-white tracking-tight">
+                    ATURAN LOGIKA MATRIKS AKSES PER ROLE
+                  </h2>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Persetujuan akun pendaftar{' '}
+                  <strong className="text-[#0A366C] dark:text-white">{approveTarget.name}</strong>{' '}
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                    ({approveTarget.email})
+                  </span>{' '}
+                  — atur role, unit, serta ceklist izin akses lalu klik <strong>Simpan</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApproveTarget(null)}
+                aria-label="Tutup pop up matriks akses"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {(approveTarget.rawPassword || approveTarget.pin) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+                    Kredensial Pendaftar (Khusus Admin):
+                  </span>
+                  <span className="font-mono font-bold text-[#0A366C] dark:text-amber-100">
+                    {approveTarget.rawPassword ?? approveTarget.pin}
+                  </span>
+                </div>
+              )}
+
+              {/* Role Switcher Tabs moved directly above Modul & Sub-Modul card */}
+              <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60 p-3.5 space-y-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <span className="block text-[11px] font-extrabold uppercase tracking-wider text-[#0A366C] dark:text-sky-300">
+                      Pilih Role Matriks Akses
+                    </span>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {approvePermsLoading
+                        ? 'Memuat matriks hak akses role...'
+                        : `Atur ceklist izin View, Create, Edit, Delete, serta Approval untuk ${ROLE_MATRIX_TREE.length} modul utama & sub-modul.`}
+                    </p>
+                  </div>
+                  {canModifyApproveRole && (
+                    <button
+                      type="button"
+                      onClick={handleResetApproveRoleDefaults}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Standar
+                    </button>
+                  )}
+                </div>
+
+                {/* Role Tabs: Admin GA | Koordinator GA | Pengguna Operasional Bagian */}
+                <div
+                  role="tablist"
+                  aria-label="Pilih role akses untuk persetujuan"
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl bg-slate-100/90 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 shadow-[inset_0_2px_4px_rgba(10,54,108,0.08)]"
+                >
+                  {(
+                    [
+                      { id: 'role-admin', label: 'Admin GA', desc: 'Pengelola operasional GA' },
+                      { id: 'role-user', label: 'Koordinator GA', desc: 'Koordinasi & input laporan' },
+                      { id: 'role-viewer', label: 'Pengguna Operasional Bagian', desc: 'Akses pantau operasional' },
+                    ] as const
+                  ).map((roleTab) => {
+                    const isActive = approveRoleId === roleTab.id;
+                    return (
+                      <button
+                        key={roleTab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => {
+                          setApproveRoleId(roleTab.id);
+                          setApproveDivScope('Semua Bagian');
+                          setApproveSubScope('Seluruh Sub-Bagian');
+                        }}
+                        className={`px-3.5 py-2.5 rounded-lg text-left transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-gradient-to-r from-[#0A366C] to-[#00A859] text-white shadow-[0_6px_14px_-4px_rgba(10,54,108,0.45),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                            : 'text-[#0A366C] dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold leading-tight">{roleTab.label}</div>
+                        <div
+                          className={`text-[10px] mt-0.5 leading-tight ${
+                            isActive ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {roleTab.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Full Hierarchical Matrix Table */}
+                <RolePermissionMatrixTable
+                  roleCode={approveSelectedRoleCode}
+                  activeRoleRule={approveActiveRoleRule}
+                  permByKey={approvePermByKey}
+                  canModify={canModifyApproveRole && !approvePermsLoading}
+                  onTogglePerm={toggleApprovePermFlag}
+                  onToggleGroup={toggleApproveGroupFlag}
+                  onToggleColumn={toggleApproveColumnFlag}
+                />
+              </div>
+            </div>
+
+            {/* Sticky Footer with Simpan Button */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/80">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Menyimpan aturan matriks akses role{' '}
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {approveRoleId === 'role-admin'
+                    ? 'Admin GA'
+                    : approveRoleId === 'role-user'
+                      ? 'Koordinator GA'
+                      : approveRoleId === 'role-viewer'
+                        ? 'Pengguna Operasional Bagian'
+                        : approveActiveRoleRule.label}
+                </strong>{' '}
+                sekaligus menyetujui &amp; mengaktifkan akun{' '}
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {approveTarget.name}
+                </strong>
+                .
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setApproveTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={approveSaving || approvePermsLoading}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-[#0A366C] to-[#00A859] hover:brightness-110 disabled:opacity-60 text-white text-xs font-bold shadow-[0_6px_16px_-6px_rgba(10,54,108,0.45)] cursor-pointer transition-all"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {approveSaving ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
             </div>
           </form>
         </div>

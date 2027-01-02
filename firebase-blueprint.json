@@ -62,17 +62,19 @@
     },
     "KvDoc": {
       "title": "KvDoc",
-      "description": "Dokumen panel mandiri (Log Kendaraan, Man Power Driver, Kartu Kulkas, Checklist Divisi, Pengaturan TTD PDF)",
+      "description": "Dokumen panel mandiri (Log Kendaraan, Man Power Driver, Linen, Kartu Kulkas, Checklist Divisi, Pengaturan TTD PDF)",
       "type": "object",
       "properties": {
         "key": { "type": "string", "maxLength": 180 },
+        "recordId": { "type": "string", "maxLength": 128 },
         "value": { "type": "object" },
+        "deleted": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedAtMs": { "type": "number" },
         "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "source": { "type": "string", "maxLength": 128 }
       },
-      "required": ["key", "value", "updatedAt", "updatedAtMs", "deviceId"]
+      "required": ["key", "updatedAt", "updatedAtMs", "deviceId"]
     }
   },
   "firestore": {

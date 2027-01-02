@@ -4755,7 +4755,7 @@ erpCoreRouter.get('/vehicle-hygiene', requireErpAuth, (req, res) => {
       return true;
     })
     .map((r) => {
-      let items = [];
+      let items: unknown[] = [];
       try {
         const parsed = JSON.parse(r.items_json || '[]');
         if (Array.isArray(parsed)) items = parsed;
@@ -4994,7 +4994,7 @@ erpCoreRouter.get('/fleet-operational-checklists', requireErpAuth, (req, res) =>
       return true;
     })
     .map((r) => {
-      let items = [];
+      let items: unknown[] = [];
       try {
         const parsed = JSON.parse(r.items_json || '[]');
         if (Array.isArray(parsed)) items = parsed;

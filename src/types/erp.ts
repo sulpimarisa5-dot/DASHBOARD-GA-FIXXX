@@ -291,6 +291,8 @@ export interface ErpUser {
   divisionScope?: string | null;
   subDivisionScope?: string | null;
   pinProfileKey?: PinRoleProfileKey;
+  password?: string;
+  pin?: string;
   status: 'Aktif' | 'Nonaktif';
   createdAt: string;
 }
@@ -1497,6 +1499,8 @@ export interface GoogleAccountRequestRecord {
   id: string;
   name: string;
   email: string;
+  rawPassword?: string;
+  pin?: string;
   departmentId: string | null;
   departmentName: string | null;
   adminStatus: 'Menunggu Persetujuan' | 'Disetujui' | 'Ditolak';
@@ -1777,3 +1781,51 @@ export interface LinenSlaEvaluationRecord {
   createdAt: string;
 }
 
+export type SecurityPatrolSession = 'P1' | 'P2' | 'M1' | 'M2';
+
+export type SecurityPatrolAreaCategory =
+  | 'Area Publik'
+  | 'Area Pelayanan'
+  | 'Area Berbahaya'
+  | 'Area Beresiko'
+  | 'Area Terbatas';
+
+export interface SecurityPatrolPhotoItem {
+  id: string;
+  name: string;
+  dataUrl: string;
+  capturedAt: string;
+}
+
+export interface SecurityPatrolItemEntry {
+  key: string;
+  section: 'A' | 'B';
+  label: string;
+  value: string;
+  isFinding: boolean;
+  note: string;
+  followUp: string;
+  photos: SecurityPatrolPhotoItem[];
+}
+
+export interface SecurityPatrolLogRecord {
+  id: string;
+  logDate: string;
+  areaId: string;
+  areaName: string;
+  sessionCode: SecurityPatrolSession;
+  officerName: string;
+  generalNotes: string;
+  items: SecurityPatrolItemEntry[];
+  signatureDataUrl: string;
+  signatureName: string;
+  signedAt: string;
+  status: 'Terisi' | 'Temuan' | 'Draft';
+  findingsCount: number;
+  filledCount: number;
+  totalRequiredCount: number;
+  completenessPct: number;
+  createdAt: string;
+  updatedAt: string;
+  updatedAtMs?: number;
+}

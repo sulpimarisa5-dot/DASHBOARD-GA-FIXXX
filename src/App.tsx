@@ -233,7 +233,15 @@ function resolveQrVehicleFromLocation(): SelectedChecklistVehicle | null {
 
 function resolveQrMenuFromLocation(): ErpMenuId | null {
   if (typeof window === 'undefined') return null;
-  const slug = new URLSearchParams(window.location.search).get('qrChecklist');
+  const params = new URLSearchParams(window.location.search);
+  const slug = params.get('qrChecklist');
+  if (
+    slug === 'patroli-keamanan' ||
+    params.get('patrolArea') ||
+    params.get('floorCode')
+  ) {
+    return 'div-security-patrol';
+  }
   switch (slug) {
     case 'operasional-kendaraan':
     case 'operasional-ambulance':
@@ -347,9 +355,11 @@ export default function App() {
   );
   const [recoveryKeyBanner, setRecoveryKeyBanner] = useState<string | null>(null);
 
-  const [activeMenu, setActiveMenu] = useState<ErpMenuId>(
-    () => initialSession?.targetMenu ?? 'dashboard',
-  );
+  const [activeMenu, setActiveMenu] = useState<ErpMenuId>(() => {
+    const deepLink = resolveQrMenuFromLocation();
+    if (deepLink === 'div-security-patrol') return 'div-security-patrol';
+    return initialSession?.targetMenu ?? 'dashboard';
+  });
   const [menuHistory, setMenuHistory] = useState<ErpMenuId[]>([]);
   const [selectedChecklistVehicle, setSelectedChecklistVehicle] =
     useState<SelectedChecklistVehicle | null>(() => resolveQrVehicleFromLocation());
@@ -1448,7 +1458,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         <ErpTopBar
           activeMenu={activeMenu}
-          breadcrumb={BREADCRUMBS[activeMenu]}
+          breadcrumb={BREADCRUMBS[activeMenu] ?? 'Dashboard'}
           notifications={dashboardData?.notifications ?? []}
           datePreset={datePreset}
           dateFrom={dateFrom}
@@ -1719,7 +1729,7 @@ export default function App() {
         userName={user.name}
         contextSummary={(() => {
           const lines: string[] = [
-            `Menu aktif: ${BREADCRUMBS[activeMenu]}`,
+            `Menu aktif: ${BREADCRUMBS[activeMenu] ?? 'Dashboard'}`,
             `Pengguna: ${user.name} (${user.roleName || user.roleCode})`,
           ];
           const notifs = dashboardData?.notifications ?? [];

@@ -1,6 +1,14 @@
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export enum OperationType {
@@ -56,8 +64,20 @@ export function getFirebaseAuthInstance(): Auth {
 
 export function getFirestoreInstance(): Firestore {
   if (!cachedDb) {
+    const app = getOrInitApp();
     const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-    cachedDb = dbId ? getFirestore(getOrInitApp(), dbId) : getFirestore(getOrInitApp());
+    try {
+      const settings = {
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      };
+      cachedDb = dbId ? initializeFirestore(app, settings, dbId) : initializeFirestore(app, settings);
+    } catch {
+      // Fallback safely if Firestore was already initialized or persistent cache is unavailable
+      cachedDb = dbId ? getFirestore(app, dbId) : getFirestore(app);
+    }
   }
   return cachedDb;
 }

@@ -245,6 +245,7 @@ var APP_ID = 'DASHBOARD_GA_MHKN';
 var APP_VERSION = '2.0';
 var SHEET_NAMES = [
   'Checklist_Security',
+  'Checklist_Patroli_Keamanan',
   'Checklist_Linen',
   'Checklist_Cleaning',
   'Data_9_Bagian',

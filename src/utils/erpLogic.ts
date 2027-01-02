@@ -529,8 +529,8 @@ export const ROLE_MATRIX_LOGIC_RULES: Record<ErpRoleCode, RoleMatrixLogicMeta> =
     label: 'User',
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
     summary:
-      'Pelaksana operasional lapangan: izin View, Create, dan Edit dapat diatur per modul. Delete dan Approval dikunci nonaktif (khusus Admin / Super Admin).',
-    allowedFlags: ['canView', 'canCreate', 'canEdit'],
+      'Koordinator operasional GA: seluruh izin (View, Create, Edit, Delete, Approval) dapat diatur bebas per modul tanpa kunci otomatis.',
+    allowedFlags: ['canView', 'canCreate', 'canEdit', 'canDelete', 'canApprove'],
     lockedFullAccess: false,
   },
   VIEWER: {
@@ -538,8 +538,8 @@ export const ROLE_MATRIX_LOGIC_RULES: Record<ErpRoleCode, RoleMatrixLogicMeta> =
     label: 'Viewer',
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
     summary:
-      'Akses baca saja (Read-Only): hanya izin View yang dapat diaktifkan per modul. Create, Edit, Delete, dan Approval otomatis dikunci nonaktif.',
-    allowedFlags: ['canView'],
+      'Pengguna operasional bagian: seluruh izin (View, Create, Edit, Delete, Approval) dapat diatur bebas per modul tanpa kunci otomatis.',
+    allowedFlags: ['canView', 'canCreate', 'canEdit', 'canDelete', 'canApprove'],
     lockedFullAccess: false,
   },
 };
@@ -564,20 +564,10 @@ export function normalizePermissionEntryForRole(
       canApprove: true,
     };
   }
-  if (roleCode === 'VIEWER') {
-    return {
-      moduleKey: entry.moduleKey,
-      canView: Boolean(entry.canView),
-      canCreate: false,
-      canEdit: false,
-      canDelete: false,
-      canApprove: false,
-    };
-  }
   const canCreate = Boolean(entry.canCreate);
   const canEdit = Boolean(entry.canEdit);
-  const canDelete = roleCode === 'ADMIN' ? Boolean(entry.canDelete) : false;
-  const canApprove = roleCode === 'ADMIN' ? Boolean(entry.canApprove) : false;
+  const canDelete = Boolean(entry.canDelete);
+  const canApprove = Boolean(entry.canApprove);
   const hasAnyAction = canCreate || canEdit || canDelete || canApprove;
   const canView = Boolean(entry.canView) || hasAnyAction;
   return {
@@ -776,8 +766,6 @@ export function hasModulePermission(
   action: PermissionAction,
 ): boolean {
   if (roleCode === 'SUPER_ADMIN') return true;
-  if (roleCode === 'VIEWER' && action !== 'view') return false;
-  if (roleCode === 'USER' && (action === 'delete' || action === 'approve')) return false;
   const entry = permissions.find((p) => p.moduleKey === moduleKey);
   if (!entry) return false;
   switch (action) {
@@ -1182,8 +1170,12 @@ export function canMutateDashboardSubMenu(
   permissions?: RolePermissionEntry[],
 ): boolean {
   if (roleCode === 'SUPER_ADMIN') return true;
-  if (roleCode === 'VIEWER') return false;
   if (!canAccessDashboardSubMenu(roleCode, userId, subMenu, rules, permissions)) return false;
+  if (roleCode === 'VIEWER') {
+    if (!permissions || !permissions.some((p) => p.moduleKey === subMenu)) return false;
+    const permAction: PermissionAction = action === 'create' ? 'create' : 'edit';
+    return hasModulePermission(roleCode, permissions, subMenu, permAction);
+  }
   if (permissions && permissions.some((p) => p.moduleKey === subMenu)) {
     const permAction: PermissionAction = action === 'create' ? 'create' : 'edit';
     if (!hasModulePermission(roleCode, permissions, subMenu, permAction)) {

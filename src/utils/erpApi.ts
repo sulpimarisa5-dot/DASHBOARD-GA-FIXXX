@@ -60,6 +60,7 @@ import type {
   SecurityCctvComplianceRecord,
   SecurityCctvOpeningRecord,
   SecuritySlaEvaluationRecord,
+  SecurityPatrolLogRecord,
   SlaRecord,
   VehicleCardUsageRecord,
   VehicleHygieneCategory,
@@ -89,6 +90,7 @@ import {
   normalizeFacilityTourDivisionScope,
 } from './erpLogic';
 import {
+  DEFAULT_PIN_BY_PROFILE_KEY,
   appendActivityLog,
   buildDashboardSummaryFromLocalDb,
   buildPermissionsForRole,
@@ -96,6 +98,8 @@ import {
   getPublicVehicleCatalog,
   loadActiveSession,
   loadLocalErpDb,
+  normalizeFullName,
+  normalizeFullNameKey,
   resolvePinProfile,
   saveLocalErpDb,
   uid,
@@ -121,7 +125,42 @@ function getActorFromToken(db: LocalErpDatabase, token?: string | null): ErpUser
   if (token.includes('linen')) return db.users.find((u) => u.pinProfileKey === 'linen') ?? null;
   if (token.includes('cleaning')) return db.users.find((u) => u.pinProfileKey === 'cleaning') ?? null;
   if (token.includes('all-input')) return db.users.find((u) => u.pinProfileKey === 'all_input') ?? null;
+  if (token.startsWith('local-user-')) {
+    const uidPart = token.slice('local-user-'.length);
+    return db.users.find((u) => u.id === uidPart) ?? null;
+  }
   return db.users[0] ?? null;
+}
+
+function isAdminRole(actor: ErpUser | null): boolean {
+  return actor?.roleCode === 'SUPER_ADMIN' || actor?.roleCode === 'ADMIN';
+}
+
+function resolveUserSecret(u: ErpUser): string {
+  const explicit = (u.password ?? u.pin ?? '').trim();
+  if (explicit) return explicit;
+  if (u.pinProfileKey && DEFAULT_PIN_BY_PROFILE_KEY[u.pinProfileKey]) {
+    return DEFAULT_PIN_BY_PROFILE_KEY[u.pinProfileKey];
+  }
+  return '';
+}
+
+function sanitizeUserForCaller(u: ErpUser, includeSecrets: boolean): ErpUser {
+  if (includeSecrets) {
+    const secret = resolveUserSecret(u);
+    return secret ? { ...u, password: secret, pin: secret } : { ...u };
+  }
+  const { password: _pw, pin: _pin, ...safe } = u;
+  return safe;
+}
+
+function sanitizeRequestForCaller(
+  r: GoogleAccountRequestRecord,
+  includeSecrets: boolean,
+): GoogleAccountRequestRecord {
+  if (includeSecrets) return { ...r };
+  const { rawPassword: _raw, pin: _pin, ...safe } = r;
+  return safe;
 }
 
 function ok<T>(value: T): Promise<T> {
@@ -189,21 +228,73 @@ export const erpApi = {
   },
 
   pinLogin: (body: { pin: string; officerName?: string }) => {
-    const resolved = resolvePinProfile(body.pin, body.officerName);
-    if (!resolved) {
-      return Promise.reject(
-        new ErpApiError(
-          'PIN 4-digit tidak sesuai. Gunakan 0000 (User Semua Bagian), 1111 (Security), 2222 (Linen), 3333 (Cleaning Service), atau 6666 (Admin GA).',
-          401,
-        ),
-      );
+    const cleanPin = (body.pin || '').trim();
+    const db = loadLocalErpDb();
+    // 1. Check custom credentials / reset passwords stored on active users (prefer exact normalized name match first)
+    const cleanOfficerKey = normalizeFullNameKey(body.officerName || '');
+    const matchedUserByName = cleanOfficerKey
+      ? db.users.find((u) => {
+          if (u.status === 'Nonaktif') return false;
+          if (normalizeFullNameKey(u.name) !== cleanOfficerKey) return false;
+          const secret = resolveUserSecret(u);
+          return Boolean(secret) && secret === cleanPin;
+        })
+      : undefined;
+    const matchedUser =
+      matchedUserByName ??
+      db.users.find((u) => {
+        if (u.status === 'Nonaktif') return false;
+        const secret = resolveUserSecret(u);
+        return Boolean(secret) && secret === cleanPin;
+      });
+    if (matchedUser && !matchedUser.pinProfileKey) {
+      const permissions =
+        db.rolePermissions[matchedUser.roleId] ?? buildPermissionsForRole(matchedUser.roleCode);
+      const userWithName = body.officerName?.trim()
+        ? { ...matchedUser, name: normalizeFullName(body.officerName) }
+        : matchedUser;
+      return ok({
+        token: `local-user-${matchedUser.id}`,
+        user: sanitizeUserForCaller(userWithName, false),
+        permissions,
+        targetMenu: 'dashboard',
+      });
     }
-    return ok({
-      token: resolved.token,
-      user: resolved.user,
-      permissions: resolved.permissions,
-      targetMenu: resolved.targetMenu,
-    });
+    if (matchedUser && matchedUser.pinProfileKey) {
+      const fallbackDefault = DEFAULT_PIN_BY_PROFILE_KEY[matchedUser.pinProfileKey];
+      const baseResolved = resolvePinProfile(fallbackDefault, body.officerName);
+      if (baseResolved) {
+        return ok({
+          token: baseResolved.token,
+          user: sanitizeUserForCaller({ ...baseResolved.user, name: body.officerName?.trim() ? normalizeFullName(body.officerName) : matchedUser.name }, false),
+          permissions: baseResolved.permissions,
+          targetMenu: baseResolved.targetMenu,
+        });
+      }
+    }
+    const resolved = resolvePinProfile(cleanPin, body.officerName);
+    // Block old default PIN if the seeded account's password/PIN was explicitly changed
+    if (resolved) {
+      const profileRec = db.users.find((u) => u.pinProfileKey === resolved.user.pinProfileKey);
+      const activeSecret = profileRec ? resolveUserSecret(profileRec) : '';
+      if (profileRec && activeSecret && activeSecret !== cleanPin) {
+        return Promise.reject(
+          new ErpApiError('Password / PIN sudah diperbarui oleh Admin. Silakan gunakan kredensial terbaru.', 401),
+        );
+      }
+      return ok({
+        token: resolved.token,
+        user: sanitizeUserForCaller(resolved.user, false),
+        permissions: resolved.permissions,
+        targetMenu: resolved.targetMenu,
+      });
+    }
+    return Promise.reject(
+      new ErpApiError(
+        'PIN / Password tidak sesuai. Gunakan kredensial resmi unit Anda atau hubungi Admin GA.',
+        401,
+      ),
+    );
   },
 
   updateProfileName: (token: string, name: string) => {
@@ -244,12 +335,58 @@ export const erpApi = {
     return ok({ token: res.token, user: res.user, permissions: res.permissions });
   },
 
-  googleRegister: (body: { name: string; email: string; pin: string; departmentId?: string }) => {
+  googleRegister: (body: { name: string; email?: string; pin: string; departmentId?: string }) => {
     const db = loadLocalErpDb();
+    const displayName = normalizeFullName(body.name);
+    const nameKey = normalizeFullNameKey(body.name);
+    const rawPassword = String(body.pin || '').trim();
+
+    if (!displayName || !nameKey) {
+      return Promise.reject(
+        new ErpApiError('Silakan masukkan Nama Lengkap Anda terlebih dahulu.', 400),
+      );
+    }
+    if (displayName.length < 3) {
+      return Promise.reject(
+        new ErpApiError('Nama Lengkap minimal 3 karakter.', 400),
+      );
+    }
+    if (!rawPassword || rawPassword.length < 4) {
+      return Promise.reject(
+        new ErpApiError('Password / PIN Akun minimal 4 karakter.', 400),
+      );
+    }
+
+    const existsInUsers = db.users.some((u) => normalizeFullNameKey(u.name) === nameKey);
+    const existsInRequests = db.googleRequests.some(
+      (r) =>
+        normalizeFullNameKey(r.name) === nameKey &&
+        r.adminStatus !== 'Ditolak',
+    );
+    if (existsInUsers || existsInRequests) {
+      return Promise.reject(
+        new ErpApiError(
+          'Nama lengkap ini sudah terdaftar atau sedang menunggu persetujuan Admin.',
+          409,
+        ),
+      );
+    }
+
+    const generatedSlug =
+      nameKey
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/^\.+|\.+$/g, '')
+        .slice(0, 40) || 'petugas';
+    const resolvedEmail = body.email?.trim()
+      ? body.email.trim().toLowerCase()
+      : `${generatedSlug}@mhkn.local`;
+
     const reqRec: GoogleAccountRequestRecord = {
       id: uid('greq'),
-      name: body.name,
-      email: body.email,
+      name: displayName,
+      email: resolvedEmail,
+      rawPassword,
+      pin: rawPassword,
       departmentId: body.departmentId ?? null,
       departmentName: db.departments.find((d) => d.id === body.departmentId)?.name ?? null,
       adminStatus: 'Menunggu Persetujuan',
@@ -264,9 +401,11 @@ export const erpApi = {
     return ok({
       registered: true,
       requestId: reqRec.id,
-      email: body.email,
+      name: displayName,
+      email: resolvedEmail,
       adminStatus: reqRec.adminStatus,
-      message: 'Permintaan registrasi disimpan secara lokal.',
+      message:
+        'Pendaftaran berhasil dikirim dan masuk ke antrean persetujuan Admin/Super Admin.',
     });
   },
 
@@ -1611,6 +1750,55 @@ export const erpApi = {
     return ok({ deleted: true });
   },
 
+  // Security — Patroli Keamanan (P1, P2, M1, M2 terpisah per tanggal + area + sesi)
+  getSecurityPatrolLogs: (_token: string) => {
+    const db = loadLocalErpDb();
+    return ok({ records: db.securityPatrolLogs ?? [] });
+  },
+
+  saveSecurityPatrolLog: (token: string, record: SecurityPatrolLogRecord) => {
+    const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!Array.isArray(db.securityPatrolLogs)) db.securityPatrolLogs = [];
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nextRecord: SecurityPatrolLogRecord = {
+      ...record,
+      officerName: (record.officerName || actor?.name || 'Petugas Security').trim(),
+      updatedAt: nowIso,
+      updatedAtMs: nowMs,
+      createdAt: record.createdAt || nowIso,
+    };
+    const idx = db.securityPatrolLogs.findIndex((r) => r.id === nextRecord.id);
+    if (idx >= 0) {
+      db.securityPatrolLogs[idx] = nextRecord;
+    } else {
+      db.securityPatrolLogs.unshift(nextRecord);
+    }
+    appendActivityLog(
+      db,
+      actor,
+      'security_patrol',
+      idx >= 0 ? 'UPDATE' : 'CREATE',
+      'security_patrol_log',
+      nextRecord.id,
+      `Checklist Patroli Keamanan ${nextRecord.areaName} (${nextRecord.logDate} · Sesi ${nextRecord.sessionCode}) — ${nextRecord.status}`,
+    );
+    saveLocalErpDb(db, 'security-patrol-save');
+    return ok({ saved: true, record: nextRecord });
+  },
+
+  deleteSecurityPatrolLog: (token: string, id: string) => {
+    const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat menghapus log patroli.', 403));
+    }
+    db.securityPatrolLogs = (db.securityPatrolLogs ?? []).filter((r) => r.id !== id);
+    saveLocalErpDb(db, 'security-patrol-delete');
+    return ok({ deleted: true });
+  },
+
   // Vehicle Tax
   getVehicleTax: (_token: string) => ok({ records: loadLocalErpDb().vehicleTax }),
 
@@ -2003,25 +2191,43 @@ export const erpApi = {
   },
 
   // Users & RBAC
-  getUsersAndRoles: (_token: string) => {
+  getUsersAndRoles: (token: string) => {
     const db = loadLocalErpDb();
-    return ok({ users: db.users, roles: db.roles });
+    const actor = getActorFromToken(db, token);
+    const includeSecrets = isAdminRole(actor);
+    return ok({
+      users: db.users.map((u) => sanitizeUserForCaller(u, includeSecrets)),
+      roles: db.roles,
+    });
   },
 
-  createUser: (_token: string, body: Record<string, unknown>) => {
+  createUser: (token: string, body: Record<string, unknown>) => {
     const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat menambahkan pengguna.', 403));
+    }
     const id = uid('usr');
     const role = db.roles.find((r) => r.id === body.roleId || r.code === body.roleCode) ?? db.roles[2];
-    const requestedBagian = String(body.departmentName || body.bagian || '').trim();
+    const requestedBagian = String(body.departmentName || body.divisionScope || body.bagian || '').trim();
     const dept = db.departments.find(
       (d) => d.id === body.departmentId || (requestedBagian && d.name.toLowerCase() === requestedBagian.toLowerCase()),
     );
     const savedBagian = requestedBagian || dept?.name || null;
+    const normalizedName = normalizeFullName(String(body.name || 'User Baru')) || 'User Baru';
+    const rawCredential = String(body.password ?? body.pin ?? '').trim();
+    if (!rawCredential) {
+      return Promise.reject(new ErpApiError('Password / PIN wajib diisi.', 400));
+    }
+    const slug = normalizedName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') || 'user';
+    const empSuffix = String(Math.floor(1000 + Math.random() * 9000));
+    const employeeId = String(body.employeeId || '').trim() || `GA-${empSuffix}`;
+    const email = String(body.email || '').trim() || `${slug}@mhkn.local`;
     db.users.push({
       id,
-      name: String(body.name || 'User Baru'),
-      email: String(body.email || 'user@mhkn.local'),
-      employeeId: String(body.employeeId || `GA-${Math.floor(100 + Math.random() * 900)}`),
+      name: normalizedName,
+      email,
+      employeeId,
       roleId: role.id,
       roleCode: role.code,
       roleName: role.name,
@@ -2029,18 +2235,33 @@ export const erpApi = {
       departmentName: savedBagian,
       divisionScope: String(body.divisionScope || savedBagian || 'Semua Bagian'),
       subDivisionScope: String(body.subDivisionScope || 'Seluruh Sub-Bagian'),
+      password: rawCredential,
+      pin: rawCredential,
       status: 'Aktif',
       createdAt: new Date().toISOString(),
     });
+    appendActivityLog(db, actor, 'users', 'CREATE', 'user', id, `Menambahkan akun pengguna ${normalizedName}`);
     saveLocalErpDb(db, 'user-create');
     return ok({ id });
   },
 
-  updateUser: (_token: string, id: string, body: Record<string, unknown>) => {
+  updateUser: (token: string, id: string, body: Record<string, unknown>) => {
     const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat mengubah data pengguna.', 403));
+    }
     const idx = db.users.findIndex((u) => u.id === id);
     if (idx >= 0) {
-      db.users[idx] = { ...db.users[idx], ...body } as ErpUser;
+      const nextPatch: Record<string, unknown> = { ...body };
+      if (typeof body.roleId === 'string') {
+        const role = db.roles.find((r) => r.id === body.roleId);
+        if (role) {
+          nextPatch.roleCode = role.code;
+          nextPatch.roleName = role.name;
+        }
+      }
+      db.users[idx] = { ...db.users[idx], ...nextPatch } as ErpUser;
       saveLocalErpDb(db, 'user-update');
     }
     return ok({ updated: true });
@@ -2049,31 +2270,97 @@ export const erpApi = {
   rotateSuperAdminRecoveryKey: (_token: string) =>
     ok({ recoveryKey: `MHKN-GA-${Math.random().toString(36).slice(2, 8).toUpperCase()}` }),
 
-  getGoogleRequests: (_token: string) => ok({ requests: loadLocalErpDb().googleRequests }),
-
-  approveGoogleRequest: (_token: string, id: string) => {
+  getGoogleRequests: (token: string) => {
     const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    const includeSecrets = isAdminRole(actor);
+    return ok({
+      requests: db.googleRequests.map((r) => sanitizeRequestForCaller(r, includeSecrets)),
+    });
+  },
+
+  approveGoogleRequest: (
+    token: string,
+    id: string,
+    assignment?: { roleId?: string; divisionScope?: string; subDivisionScope?: string },
+  ) => {
+    const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat menyetujui pendaftaran.', 403));
+    }
     const rec = db.googleRequests.find((r) => r.id === id);
     if (rec) {
       rec.adminStatus = 'Disetujui';
+      rec.reviewedBy = actor?.name ?? 'Admin GA';
       rec.reviewedAt = new Date().toISOString();
+
+      const role =
+        db.roles.find((r) => r.id === assignment?.roleId) ??
+        db.roles.find((r) => r.code === 'USER') ??
+        db.roles[2];
+      const divScope = assignment?.divisionScope || rec.departmentName || 'General Affairs';
+      const subScope = assignment?.subDivisionScope || 'Seluruh Sub-Bagian';
+      const credential = (rec.rawPassword || rec.pin || '').trim();
+      const normalizedName = normalizeFullName(rec.name) || rec.name;
+
+      const existing = db.users.find(
+        (u) => u.email.toLowerCase() === rec.email.toLowerCase() || u.name.toLowerCase() === normalizedName.toLowerCase(),
+      );
+      if (!existing && credential) {
+        db.users.push({
+          id: uid('usr'),
+          name: normalizedName,
+          email: rec.email,
+          employeeId: `GA-${Math.floor(1000 + Math.random() * 9000)}`,
+          roleId: role.id,
+          roleCode: role.code,
+          roleName: role.name,
+          departmentId: rec.departmentId,
+          departmentName: divScope,
+          divisionScope: divScope,
+          subDivisionScope: subScope,
+          password: credential,
+          pin: credential,
+          status: 'Aktif',
+          createdAt: new Date().toISOString(),
+        });
+      } else if (existing) {
+        existing.roleId = role.id;
+        existing.roleCode = role.code;
+        existing.roleName = role.name;
+        existing.divisionScope = divScope;
+        existing.subDivisionScope = subScope;
+        existing.status = 'Aktif';
+        if (credential) {
+          existing.password = credential;
+          existing.pin = credential;
+        }
+      }
+      appendActivityLog(db, actor, 'users', 'APPROVE', 'user_request', id, `Menyetujui pendaftaran ${normalizedName} (${divScope})`);
       saveLocalErpDb(db, 'google-req-approve');
     }
     return ok({
       approved: true,
-      otp: '666600',
+      otp: String(Math.floor(100000 + Math.random() * 900000)),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       email: rec?.email || '',
       name: rec?.name || '',
     });
   },
 
-  rejectGoogleRequest: (_token: string, id: string) => {
+  rejectGoogleRequest: (token: string, id: string) => {
     const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat menolak pendaftaran.', 403));
+    }
     const rec = db.googleRequests.find((r) => r.id === id);
     if (rec) {
       rec.adminStatus = 'Ditolak';
+      rec.reviewedBy = actor?.name ?? 'Admin GA';
       rec.reviewedAt = new Date().toISOString();
+      appendActivityLog(db, actor, 'users', 'REJECT', 'user_request', id, `Menolak pendaftaran ${rec.name}`);
       saveLocalErpDb(db, 'google-req-reject');
     }
     return ok({ rejected: true });
@@ -2086,9 +2373,23 @@ export const erpApi = {
     return ok({ permissions: perms });
   },
 
-  saveRolePermissions: (_token: string, roleId: string, permissions: RolePermissionEntry[]) => {
+  saveRolePermissions: (token: string, roleId: string, permissions: RolePermissionEntry[]) => {
     const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat mengubah matriks hak akses role.', 403));
+    }
+    const role = db.roles.find((r) => r.id === roleId);
     db.rolePermissions[roleId] = permissions;
+    appendActivityLog(
+      db,
+      actor,
+      'users',
+      'UPDATE',
+      'role_permissions',
+      roleId,
+      `Memperbarui matriks hak akses role ${role?.name ?? roleId}`,
+    );
     saveLocalErpDb(db, 'role-permissions-save');
     return ok({ updated: true, permissions });
   },
@@ -2266,7 +2567,25 @@ export const erpApi = {
   },
 
   // Super Admin Database Worksheet Explorer (LocalStorage)
-  resetUserPassword: (_token: string, _id: string, _newPin: string) => ok({ updated: true }),
+  resetUserPassword: (token: string, id: string, newPin: string) => {
+    const db = loadLocalErpDb();
+    const actor = getActorFromToken(db, token);
+    if (!isAdminRole(actor)) {
+      return Promise.reject(new ErpApiError('Hanya Admin yang dapat me-reset Password/PIN pengguna.', 403));
+    }
+    const clean = (newPin || '').trim();
+    if (!clean) {
+      return Promise.reject(new ErpApiError('Password / PIN baru tidak boleh kosong.', 400));
+    }
+    const idx = db.users.findIndex((u) => u.id === id);
+    if (idx < 0) {
+      return Promise.reject(new ErpApiError('Pengguna tidak ditemukan.', 404));
+    }
+    db.users[idx] = { ...db.users[idx], password: clean, pin: clean };
+    appendActivityLog(db, actor, 'users', 'UPDATE', 'user', id, `Reset Password/PIN untuk ${db.users[idx].name}`);
+    saveLocalErpDb(db, 'user-reset-password');
+    return ok({ updated: true });
+  },
 
   getDatabaseWorksheetOverview: (_token: string): Promise<DatabaseWorksheetOverview> => {
     const db = loadLocalErpDb();

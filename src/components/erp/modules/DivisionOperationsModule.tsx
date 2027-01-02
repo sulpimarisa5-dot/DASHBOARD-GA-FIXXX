@@ -27,10 +27,17 @@ import { erpApi } from '../../../utils/erpApi';
 import { diffDaysFromDate, formatIdr, hasGranularModulePermission } from '../../../utils/erpLogic';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import type { ChecklistDivisionId } from '../../../utils/divisionChecklistTemplates';
+import {
+  resolvePatrolAreaByParam,
+  type SecurityPatrolAreaDefinition,
+} from '../../../utils/securityPatrolTemplates';
+import type { SecurityPatrolSession } from '../../../types/erp';
 import { DivisionChecklistWorkspace } from '../DivisionChecklistWorkspace';
 import { FacilityTourHistoryPanel } from '../FacilityTourHistoryPanel';
 import { MonthlyHygieneFormPanel } from '../MonthlyHygieneFormPanel';
 import { OperationalChecklistPanel } from '../OperationalChecklistPanel';
+import { SecurityPatrolChecklistPanel } from '../SecurityPatrolChecklistPanel';
+import { SecurityPatrolFloorSelectView } from '../SecurityPatrolFloorSelectView';
 import { CardsModule } from './CardsModule';
 
 interface DivisionOperationsModuleProps {
@@ -273,6 +280,54 @@ export function DivisionOperationsModule({
   const [viewMode, setViewMode] = useState<'checklist' | 'logs'>('checklist');
   const [kartuAksesSection, setKartuAksesSection] = useState<'registrasi' | 'audit'>('registrasi');
   const [visitorCardTab, setVisitorCardTab] = useState<'akses' | 'visitor'>('akses');
+  const [selectedPatrolFloor, setSelectedPatrolFloor] = useState<{
+    areaId: string;
+    floorCode: string;
+    initialSession?: SecurityPatrolSession;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const areaParam =
+      params.get('patrolArea') || params.get('floorCode') || params.get('areaId') || params.get('floor');
+    const resolved = resolvePatrolAreaByParam(areaParam);
+    if (!resolved) return null;
+    const sessParam = (params.get('session') || '').toUpperCase();
+    const validSess: SecurityPatrolSession | undefined =
+      sessParam === 'P1' || sessParam === 'P2' || sessParam === 'M1' || sessParam === 'M2'
+        ? sessParam
+        : undefined;
+    return { areaId: resolved.id, floorCode: resolved.qrCode, initialSession: validSess };
+  });
+
+  const handleSelectPatrolFloor = useCallback(
+    (area: SecurityPatrolAreaDefinition, initialSession?: SecurityPatrolSession) => {
+      setSelectedPatrolFloor({ areaId: area.id, floorCode: area.qrCode, initialSession });
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('patrolArea', area.id);
+        url.searchParams.set('floorCode', area.qrCode);
+        if (initialSession) url.searchParams.set('session', initialSession);
+        window.history.replaceState({}, '', url.toString());
+      }
+    },
+    [],
+  );
+
+  const handleResetPatrolFloor = useCallback(() => {
+    setSelectedPatrolFloor(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('patrolArea');
+      url.searchParams.delete('floorCode');
+      url.searchParams.delete('areaId');
+      url.searchParams.delete('floor');
+      url.searchParams.delete('session');
+      if (url.searchParams.get('qrChecklist') === 'patroli-keamanan') {
+        url.searchParams.delete('qrChecklist');
+      }
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
 
   const checklistDivisionScope =
     cfg.mode === 'perizinan'
@@ -526,7 +581,12 @@ export function DivisionOperationsModule({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => onSelectMenu(tab.id)}
+                  onClick={() => {
+                    if (tab.id === 'div-security-patrol' && menuId === 'div-security-patrol') {
+                      handleResetPatrolFloor();
+                    }
+                    onSelectMenu(tab.id);
+                  }}
                   className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                     active
                       ? 'glass-pill-active text-white'
@@ -596,7 +656,23 @@ export function DivisionOperationsModule({
           className="space-y-4"
         >
       {menuId === 'div-security-patrol' ? (
-        <div />
+        selectedPatrolFloor ? (
+          <SecurityPatrolChecklistPanel
+            token={token}
+            userName={userName}
+            onSaved={onChecklistChanged}
+            lockedAreaId={selectedPatrolFloor.areaId}
+            lockedFloorCode={selectedPatrolFloor.floorCode}
+            initialSession={selectedPatrolFloor.initialSession}
+            onBackToFloors={handleResetPatrolFloor}
+          />
+        ) : (
+          <SecurityPatrolFloorSelectView
+            token={token}
+            onSelectFloor={handleSelectPatrolFloor}
+            onResetPatrolMenu={handleResetPatrolFloor}
+          />
+        )
       ) : menuId === 'div-security-visitor' ? (
         <CardsModule kind="access" variant={visitorCardTab} section={kartuAksesSection} token={token} roleCode={roleCode} permissions={permissions} userName={userName} departments={departments} masterItems={masterItems} onChecklistChanged={onChecklistChanged} />
       ) : menuId === 'div-hygiene-kulkas' ||

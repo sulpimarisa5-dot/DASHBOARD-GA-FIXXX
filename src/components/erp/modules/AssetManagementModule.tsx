@@ -2152,9 +2152,9 @@ export function AssetManagementModule({
                         ['lantai', 'Lantai', 'Masukkan lantai'],
                         ['unit', 'Unit', 'Masukkan unit'],
                         ...(title === 'Pihak Yang Menerima'
-                          ? ([['ruang', 'Ruang', 'Masukkan ruang penerima (opsional)']] as const)
+                          ? [['ruang', 'Ruang', 'Masukkan ruang penerima (opsional)']]
                           : []),
-                      ] as const
+                      ] as Array<[keyof SerahTerimaParty, string, string]>
                     ).map(([key, label, placeholder]) => (
                       <div key={key} className="grid grid-cols-[110px_1fr] items-center gap-2">
                         <label className="text-xs font-semibold">{label}</label>

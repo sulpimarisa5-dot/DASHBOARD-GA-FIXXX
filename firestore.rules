@@ -83,11 +83,14 @@ service cloud.firestore {
     }
 
     function isValidKvDoc(data) {
-      return data.keys().hasAll(['key', 'value', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
-        data.keys().hasOnly(['key', 'value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']) &&
+      return data.keys().hasAll(['key', 'updatedAt', 'updatedAtMs', 'deviceId']) &&
+        data.keys().hasOnly(['key', 'recordId', 'value', 'deleted', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']) &&
         isValidShortString(data.key, 180) &&
         data.key.size() >= 1 &&
-        data.value is map &&
+        (!('recordId' in data) || (isValidShortString(data.recordId, 128) && data.recordId.size() >= 1)) &&
+        (!('deleted' in data) || data.deleted is bool) &&
+        (!('value' in data) || data.value is map) &&
+        ((('deleted' in data) && data.deleted == true) || ('value' in data)) &&
         isValidServerUpdatedAt(data) &&
         isValidEpochMs(data.updatedAtMs) &&
         isValidId(data.deviceId) &&
@@ -159,7 +162,8 @@ service cloud.firestore {
       allow update: if isValidId(docKey) &&
         isValidKvDoc(incoming()) &&
         incoming().key == existing().key &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']);
+        (!('recordId' in existing()) || incoming().recordId == existing().recordId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['value', 'deleted', 'updatedAt', 'updatedAtMs', 'deviceId', 'source']);
       allow delete: if isValidId(docKey);
     }
   }

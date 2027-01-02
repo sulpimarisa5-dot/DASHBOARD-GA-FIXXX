@@ -56,6 +56,7 @@ import {
   type SecurityCctvComplianceRecord,
   type SecurityCctvOpeningRecord,
   type SecuritySlaEvaluationRecord,
+  type SecurityPatrolLogRecord,
   type SimRenewalAlertItem,
   type SlaRecord,
   type VehicleCardUsageRecord,
@@ -448,6 +449,7 @@ export interface LocalErpDatabase {
   securityCctvOpenings: SecurityCctvOpeningRecord[];
   securityCctvCompliance: SecurityCctvComplianceRecord[];
   securitySlaEvaluations: SecuritySlaEvaluationRecord[];
+  securityPatrolLogs: SecurityPatrolLogRecord[];
   linenStockCards: LinenStockCardRecord[];
   linenCleanroomChecklists: LinenCleanroomChecklistRecord[];
   linenVendorChecklists: LinenVendorChecklistRecord[];
@@ -642,6 +644,8 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Semua Bagian',
       subDivisionScope: 'Seluruh Sub-Bagian',
       pinProfileKey: 'admin_ga',
+      pin: '6666',
+      password: '6666',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -658,6 +662,8 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Security',
       subDivisionScope: 'Patroli, Visitor & Pos',
       pinProfileKey: 'security',
+      pin: '1111',
+      password: '1111',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -674,6 +680,8 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Linen & Laundry',
       subDivisionScope: 'Pemilahan, Cuci & Distribusi',
       pinProfileKey: 'linen',
+      pin: '2222',
+      password: '2222',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -690,6 +698,8 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Cleaning Service',
       subDivisionScope: 'Kebersihan & Sweeping',
       pinProfileKey: 'cleaning',
+      pin: '3333',
+      password: '3333',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -706,6 +716,8 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
       divisionScope: 'Semua Bagian',
       subDivisionScope: 'Hanya Isi Data (Tanpa Edit & Hapus)',
       pinProfileKey: 'all_input',
+      pin: '0000',
+      password: '0000',
       status: 'Aktif',
       createdAt: nowIso,
     },
@@ -1137,6 +1149,7 @@ export function createSeedLocalErpDatabase(): LocalErpDatabase {
     securityCctvOpenings: [],
     securityCctvCompliance: [],
     securitySlaEvaluations: [],
+    securityPatrolLogs: [],
     linenStockCards: [],
     linenCleanroomChecklists: [],
     linenVendorChecklists: [],
@@ -1237,6 +1250,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       securityCctvOpenings: Array.isArray(parsed.securityCctvOpenings) ? parsed.securityCctvOpenings : [],
       securityCctvCompliance: Array.isArray(parsed.securityCctvCompliance) ? parsed.securityCctvCompliance : [],
       securitySlaEvaluations: Array.isArray(parsed.securitySlaEvaluations) ? parsed.securitySlaEvaluations : [],
+      securityPatrolLogs: Array.isArray(parsed.securityPatrolLogs) ? parsed.securityPatrolLogs : [],
       linenStockCards: Array.isArray(parsed.linenStockCards) ? parsed.linenStockCards : [],
       linenCleanroomChecklists: Array.isArray(parsed.linenCleanroomChecklists) ? parsed.linenCleanroomChecklists : [],
       linenVendorChecklists: Array.isArray(parsed.linenVendorChecklists) ? parsed.linenVendorChecklists : [],
@@ -1345,6 +1359,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.securityCctvOpenings = keepPostCutoffRecords('securityCctvOpenings', merged.securityCctvOpenings);
       merged.securityCctvCompliance = keepPostCutoffRecords('securityCctvCompliance', merged.securityCctvCompliance);
       merged.securitySlaEvaluations = keepPostCutoffRecords('securitySlaEvaluations', merged.securitySlaEvaluations);
+      merged.securityPatrolLogs = keepPostCutoffRecords('securityPatrolLogs', merged.securityPatrolLogs);
       merged.linenStockCards = keepPostCutoffRecords('linenStockCards', merged.linenStockCards);
       merged.linenCleanroomChecklists = keepPostCutoffRecords('linenCleanroomChecklists', merged.linenCleanroomChecklists);
       merged.linenVendorChecklists = keepPostCutoffRecords('linenVendorChecklists', merged.linenVendorChecklists);
@@ -1441,6 +1456,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       merged.securityCctvOpenings = keepPostCutoffRecords('securityCctvOpenings', merged.securityCctvOpenings);
       merged.securityCctvCompliance = keepPostCutoffRecords('securityCctvCompliance', merged.securityCctvCompliance);
       merged.securitySlaEvaluations = keepPostCutoffRecords('securitySlaEvaluations', merged.securitySlaEvaluations);
+      merged.securityPatrolLogs = keepPostCutoffRecords('securityPatrolLogs', merged.securityPatrolLogs);
       merged.linenStockCards = keepPostCutoffRecords('linenStockCards', merged.linenStockCards);
       merged.linenCleanroomChecklists = keepPostCutoffRecords('linenCleanroomChecklists', merged.linenCleanroomChecklists);
       merged.linenVendorChecklists = keepPostCutoffRecords('linenVendorChecklists', merged.linenVendorChecklists);
@@ -1762,6 +1778,36 @@ export function loadActiveSession(): ActiveSessionPayload | null {
 export function clearActiveSession(): void {
   if (typeof window === 'undefined') return;
   window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+}
+
+export const DEFAULT_PIN_BY_PROFILE_KEY: Record<PinRoleProfileKey, string> = {
+  admin_ga: '6666',
+  security: '1111',
+  linen: '2222',
+  cleaning: '3333',
+  all_input: '0000',
+};
+
+export function normalizeFullName(raw: string): string {
+  return (raw || '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      if (/^[A-Z0-9]{2,4}$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+export function normalizeFullNameKey(raw: string): string {
+  return (raw || '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase('id-ID');
 }
 
 export function resolvePinProfile(pin: string, officerName?: string): {

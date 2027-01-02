@@ -489,33 +489,35 @@ test('Role Access Matrix rules enforce 4-role guardrails and View dependency', (
   assert.equal(adminCleared.canView, false);
   assert.equal(adminCleared.canApprove, false);
 
-  // User can edit View/Create/Edit, never Delete/Approval
+  // User (Koordinator GA) can toggle all 5 flags freely without auto-lock
   assert.equal(isFlagEditableForRole('USER', 'canEdit'), true);
-  assert.equal(isFlagEditableForRole('USER', 'canDelete'), false);
-  assert.equal(isFlagEditableForRole('USER', 'canApprove'), false);
-  const userTriedDelete = applyPermissionToggle(
+  assert.equal(isFlagEditableForRole('USER', 'canDelete'), true);
+  assert.equal(isFlagEditableForRole('USER', 'canApprove'), true);
+  const userWithDelete = applyPermissionToggle(
     'USER',
     getDefaultPermissionForRoleModule('USER', 'security'),
     'canDelete',
     true,
   );
-  assert.equal(userTriedDelete.canDelete, false);
-  assert.equal(userTriedDelete.canApprove, false);
+  assert.equal(userWithDelete.canDelete, true);
+  assert.equal(hasModulePermission('USER', [userWithDelete], 'security', 'delete'), true);
 
-  // Viewer is strictly read-only (only canView editable)
+  // Viewer (Pengguna Operasional Bagian) can toggle all 5 flags freely without auto-lock
   assert.equal(isFlagEditableForRole('VIEWER', 'canView'), true);
-  assert.equal(isFlagEditableForRole('VIEWER', 'canCreate'), false);
-  assert.equal(isFlagEditableForRole('VIEWER', 'canEdit'), false);
-  const viewerTriedCreate = applyPermissionToggle(
+  assert.equal(isFlagEditableForRole('VIEWER', 'canCreate'), true);
+  assert.equal(isFlagEditableForRole('VIEWER', 'canEdit'), true);
+  assert.equal(isFlagEditableForRole('VIEWER', 'canDelete'), true);
+  assert.equal(isFlagEditableForRole('VIEWER', 'canApprove'), true);
+  const viewerWithCreate = applyPermissionToggle(
     'VIEWER',
     getDefaultPermissionForRoleModule('VIEWER', 'budget'),
     'canCreate',
     true,
   );
-  assert.equal(viewerTriedCreate.canView, true);
-  assert.equal(viewerTriedCreate.canCreate, false);
-  assert.equal(hasModulePermission('VIEWER', [viewerTriedCreate], 'budget', 'view'), true);
-  assert.equal(hasModulePermission('VIEWER', [viewerTriedCreate], 'budget', 'create'), false);
+  assert.equal(viewerWithCreate.canView, true);
+  assert.equal(viewerWithCreate.canCreate, true);
+  assert.equal(hasModulePermission('VIEWER', [viewerWithCreate], 'budget', 'view'), true);
+  assert.equal(hasModulePermission('VIEWER', [viewerWithCreate], 'budget', 'create'), true);
 });
 
 test('syncDerivedModulePermissions and granular dashboard/division checks stay consistent', () => {

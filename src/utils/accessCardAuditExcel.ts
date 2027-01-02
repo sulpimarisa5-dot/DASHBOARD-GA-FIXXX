@@ -171,6 +171,41 @@ export function resolveAccessCardAuditState(entries: AccessCardAuditEntry[], opt
   return state;
 }
 
+export function formatAccessUnit(floor: AccessFloor | string): string {
+  const f = String(floor || '').trim();
+  if (f === '5' || f === '7' || f === '8') return `IPD ${f}`;
+  return f || '-';
+}
+
+export function summarizeAccessCardAudit(
+  allEntries: AccessCardAuditEntry[],
+  from?: string,
+  to?: string,
+): {
+  rowEntries: AccessCardAuditEntry[];
+  adaDiRegistCount: number;
+  adaDiPasienCount: number;
+  rusakHilangCount: number;
+} {
+  const asOfEntries = allEntries.filter((e) => {
+    const d = accessAuditDateOf(e);
+    return Boolean(d) && (!to || d <= to);
+  });
+  const rowEntries = asOfEntries
+    .filter((e) => {
+      const d = accessAuditDateOf(e);
+      return Boolean(d) && (!from || d >= from);
+    })
+    .sort((a, b) => accessAuditSortKey(b).localeCompare(accessAuditSortKey(a)));
+  const state = resolveAccessCardAuditState(asOfEntries, { asOf: to });
+  return {
+    rowEntries,
+    adaDiRegistCount: state.adaDiPos,
+    adaDiPasienCount: state.diPasien,
+    rusakHilangCount: state.rusakHilang,
+  };
+}
+
 export async function exportAccessCardAuditExcel(opts: {
   entries: AccessCardAuditEntry[];
   userName?: string;
