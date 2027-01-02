@@ -1,19 +1,18 @@
 import { jsPDF } from 'jspdf';
+import { formatJakartaLongDate, jakartaTodayIso } from './jakartaDate';
 import autoTable from 'jspdf-autotable';
 import type { VehicleCardUsageRecord } from '../types/erp';
 import { drawMayapadaHeaderBanner, withMayapadaLogo } from './pdfBrandLogo';
-import { compareUsageChronological, normalizeUsageDateIso } from './vehicleUsageExcel';
 
 const idr = (n: number) => `Rp ${Math.round(n || 0).toLocaleString('id-ID')}`;
 const fmtDate = (iso: string) => {
-  const m = normalizeUsageDateIso(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m = (iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || '-';
 };
 const spend = (r: VehicleCardUsageRecord) =>
   typeof r.fuelCost === 'number' && r.fuelCost > 0 ? r.fuelCost : Math.max(0, (Number(r.initialBalance) || 0) - (Number(r.balanceAfter) || 0)) || Number(r.amount) || 0;
 
 export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabel: string): void {
-  const sortedRecords = [...records].sort(compareUsageChronological);
   withMayapadaLogo((logoDataUrl) => {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
     const W = doc.internal.pageSize.getWidth();
@@ -28,10 +27,10 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
     doc.setTextColor(71, 85, 105); doc.setFontSize(8.5); doc.setFont('helvetica', 'italic');
     doc.text('Jl. H. R. Rasuna Said Kav C-18, Jakarta Selatan • Unit: General Affair', W / 2, 76, { align: 'center' });
 
-    const totalLiters = sortedRecords.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0);
-    const totalCost = sortedRecords.reduce((s, r) => s + spend(r), 0);
+    const totalLiters = records.reduce((s, r) => s + (Number(r.fuelLiters) || 0), 0);
+    const totalCost = records.reduce((s, r) => s + spend(r), 0);
     const kpis: Array<[string, string, [number, number, number]]> = [
-      ['TOTAL TRANSAKSI RFID', `${sortedRecords.length} Transaksi`, [13, 59, 122]],
+      ['TOTAL TRANSAKSI RFID', `${records.length} Transaksi`, [13, 59, 122]],
       ['TOTAL VOLUME BBM', `${totalLiters.toFixed(2).replace('.', ',')} L`, [29, 99, 184]],
       ['TOTAL BIAYA RFID (BBM)', idr(totalCost), [22, 128, 60]],
     ];
@@ -46,7 +45,7 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
       doc.text(value, x + kw / 2, 120, { align: 'center' });
     });
 
-    const body = sortedRecords.map((r) => [
+    const body = records.map((r) => [
       fmtDate(r.usageDate),
       `${r.plateNumber} - ${r.vehicleName}`,
       (Number(r.topUp) || 0) > 0 ? idr(Number(r.topUp)) : '',
@@ -57,8 +56,8 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
       [r.purpose, r.notes].filter(Boolean).join(' • ') || '-',
       r.portal || '-',
     ]);
-    const last = sortedRecords[sortedRecords.length - 1];
-    body.push(['', 'TOTAL', idr(sortedRecords.reduce((s, r) => s + (Number(r.topUp) || 0), 0)), idr(totalCost),
+    const last = records[records.length - 1];
+    body.push(['', 'TOTAL', idr(records.reduce((s, r) => s + (Number(r.topUp) || 0), 0)), idr(totalCost),
       last ? idr((Number(last.topUp) || 0) > 0 ? (Number(last.initialBalance) || 0) + (Number(last.topUp) || 0) : Number(last.balanceAfter) || 0) : idr(0),
       totalLiters.toFixed(2).replace('.', ','), '', '', '', '']);
 
@@ -73,7 +72,7 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
 
     let y = (doc as any).lastAutoTable.finalY + 16;
     const map = new Map<string, { vehicle: string; count: number; liters: number; cost: number }>();
-    for (const r of sortedRecords) {
+    for (const r of records) {
       const k = r.cardNumber || '-'; const prev = map.get(k);
       if (prev) { prev.count++; prev.liters += Number(r.fuelLiters) || 0; prev.cost += spend(r); }
       else map.set(k, { vehicle: `${r.plateNumber} - ${r.vehicleName}`, count: 1, liters: Number(r.fuelLiters) || 0, cost: spend(r) });
@@ -82,7 +81,7 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
     doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     doc.text('REKAP PER NOMOR KARTU RFID', 38, y + 13);
     const rows = Array.from(map.entries()).map(([card, s], i) => [String(i + 1), card, s.vehicle, String(s.count), s.liters.toFixed(2).replace('.', ','), idr(s.cost)]);
-    rows.push(['', '', 'TOTAL REKAP', String(sortedRecords.length), totalLiters.toFixed(2).replace('.', ','), idr(totalCost)]);
+    rows.push(['', '', 'TOTAL REKAP', String(records.length), totalLiters.toFixed(2).replace('.', ','), idr(totalCost)]);
     autoTable(doc, {
       startY: y + 18,
       head: [['NO', 'NO. KARTU RFID', 'KENDARAAN', 'JML TRANSAKSI', 'TOTAL BBM (L)', 'TOTAL BBM (Rp)']],
@@ -93,7 +92,7 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
       tableWidth: 430,
     });
     y = (doc as any).lastAutoTable.finalY + 22;
-    const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const today = formatJakartaLongDate();
     doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
     doc.text(`Jakarta, ${today}`, 32, y);
     const sig: Array<[string, string, string]> = [
@@ -108,6 +107,6 @@ export function exportRfidUsagePdf(records: VehicleCardUsageRecord[], periodLabe
       const w = doc.getTextWidth(name); doc.line(cx - w / 2, y + 81, cx + w / 2, y + 81);
       doc.text(role, cx, y + 94, { align: 'center' });
     });
-    doc.save(`Rekap_Pemakaian_Kartu_RFID-${new Date().toISOString().slice(0, 10)}.pdf`);
+    doc.save(`Rekap_Pemakaian_Kartu_RFID-${jakartaTodayIso()}.pdf`);
   });
 }

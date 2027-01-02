@@ -135,7 +135,10 @@ function accessAuditSortKey(e: AccessCardAuditEntry): string {
  * -> Rusak/Hilang; active pasien Ada -> Di Pasien; returned pasien Ada or
  * fisik Ada -> Ada di Pos. Screen KPI/tiles/list and Excel share this.
  */
-export function resolveAccessCardAuditState(entries: AccessCardAuditEntry[]): AccessCardAuditState {
+export function accessAuditDateOf(e: AccessCardAuditEntry): string {
+  return (e.tanggalAudit || e.updatedAt || '').slice(0, 10);
+}
+export function resolveAccessCardAuditState(entries: AccessCardAuditEntry[], opts: { asOf?: string } = {}): AccessCardAuditState {
   const byCard = new Map<string, AccessCardAuditEntry[]>();
   for (const e of entries) {
     if (!e?.cardNumber || (e.kind !== 'fisik' && e.kind !== 'pasien')) continue;
@@ -146,21 +149,23 @@ export function resolveAccessCardAuditState(entries: AccessCardAuditEntry[]): Ac
   for (const [key, list] of byCard) {
     const sorted = [...list].sort((a, b) => accessAuditSortKey(b).localeCompare(accessAuditSortKey(a)));
     let determining = sorted[0];
-    const eventDate = determining.kind === 'pasien' && determining.returned === 'true'
+    const returnedAsOf = (e: AccessCardAuditEntry) => e.returned === 'true' && (!opts.asOf || !(e.tanggalKembali || '').slice(0, 10) || (e.tanggalKembali || '').slice(0, 10) <= opts.asOf);
+    const eventDate = determining.kind === 'pasien' && returnedAsOf(determining)
       ? (determining.tanggalKembali || '').slice(0, 10) || (determining.tanggalAudit || '').slice(0, 10)
       : (determining.tanggalAudit || determining.updatedAt || '').slice(0, 10);
-    const laterLoan = sorted.filter((e) => e.kind === 'pasien' && e.id !== determining.id && e.returned !== 'true' && (e.tanggalPeminjaman || '').slice(0, 10) > eventDate)
+    const laterLoan = sorted.filter((e) => e.kind === 'pasien' && e.id !== determining.id && !returnedAsOf(e) && (e.tanggalPeminjaman || '').slice(0, 10) > eventDate)
       .sort((a, b) => `${(b.tanggalPeminjaman || '').slice(0, 10)}|${accessAuditSortKey(b)}`.localeCompare(`${(a.tanggalPeminjaman || '').slice(0, 10)}|${accessAuditSortKey(a)}`))[0];
-    if (laterLoan) determining = laterLoan;
+    // Rusak/Hilang precedence: only a newer Ada audit clears it.
+    if (laterLoan && determining.statusFisik !== 'Rusak' && determining.statusFisik !== 'Hilang') determining = laterLoan;
     let category: AccessCardAuditCategory;
     if (determining.statusFisik === 'Rusak' || determining.statusFisik === 'Hilang') category = 'rusakHilang';
-    else if (determining.kind === 'pasien' && determining.returned !== 'true') category = 'pasien';
+    else if (determining.kind === 'pasien' && !returnedAsOf(determining)) category = 'pasien';
     else category = 'regist';
     state.categoryMap.set(key, category);
     state.determiningMap.set(key, determining);
     if (category === 'regist') state.adaDiPos += 1;
     else if (category === 'pasien') { state.diPasien += 1; state.activeLoans.push(determining); }
-    else { state.rusakHilang += 1; if (determining.kind === 'pasien' && determining.returned !== 'true') state.activeLoans.push(determining); }
+    else { state.rusakHilang += 1; if (determining.kind === 'pasien' && !(determining.returned === 'true' && (!opts.asOf || !(determining.tanggalKembali || '').slice(0, 10) || (determining.tanggalKembali || '').slice(0, 10) <= opts.asOf))) state.activeLoans.push(determining); }
   }
   state.activeLoans.sort((a, b) => accessAuditSortKey(b).localeCompare(accessAuditSortKey(a)));
   return state;
@@ -170,12 +175,18 @@ export async function exportAccessCardAuditExcel(opts: {
   entries: AccessCardAuditEntry[];
   userName?: string;
   variant?: 'akses' | 'visitor';
+  from?: string;
+  to?: string;
 }): Promise<void> {
-  const { entries, userName } = opts;
+  const { userName, from, to } = opts;
+  if (from && to && from > to) throw new Error('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.');
+  // State as of period end (prior unreturned/rusak/hilang stays visible),
+  // identical to the screen period filter.
+  const entries = opts.entries.filter((e) => { const d = accessAuditDateOf(e); return Boolean(d) && (!to || d <= to); });
   const isVisitor = opts.variant === 'visitor';
   const cardLabel = isVisitor ? 'Visitor' : 'Akses';
   // One category per card, shared with the screen.
-  const auditState = resolveAccessCardAuditState(entries);
+  const auditState = resolveAccessCardAuditState(entries, { asOf: to });
   const extraCards = [...auditState.determiningMap.keys()]
     .filter((num) => !ALL_ACCESS_CARDS.some((c) => c.cardNumber === num))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
@@ -265,7 +276,7 @@ export async function exportAccessCardAuditExcel(opts: {
   // Row 3: Meta subtitle strip
   ws.mergeCells('A3:M3');
   const r3 = ws.getCell('A3');
-  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Lantai 5: ${FLOOR_5_CARDS.length}   |   Lantai 7: ${FLOOR_7_CARDS.length}   |   Lantai 8: ${FLOOR_8_CARDS.length}`;
+  r3.value = `Dicetak: ${fmtNowTimestamp()}   |   Petugas: ${userName || 'GA Operations'}   |   Periode: ${fmtDdMmYyyy(from)} - ${fmtDdMmYyyy(to)}   |   Total Kartu Terdaftar: ${allCards.length}   |   Lantai 5: ${FLOOR_5_CARDS.length}   |   Lantai 7: ${FLOOR_7_CARDS.length}   |   Lantai 8: ${FLOOR_8_CARDS.length}`;
   r3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   r3.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
   r3.alignment = { horizontal: 'center', vertical: 'middle' };

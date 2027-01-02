@@ -317,7 +317,9 @@ export function resolveParkingCardAuditState(
           `${(a.tanggalPeminjaman || '').slice(0, 10)}|${auditSortKey(a)}`,
         ),
       )[0];
-    if (laterLoan) determining = laterLoan;
+    // Rusak/Hilang precedence: a later loan never resurrects a card whose
+    // determining audit is Rusak/Hilang; only a newer Ada audit clears it.
+    if (laterLoan && determining.statusFisik !== 'Rusak' && determining.statusFisik !== 'Hilang') determining = laterLoan;
 
     let category: ParkingCardAuditCategory;
     if (determining.kind === 'pasien') {
@@ -336,7 +338,7 @@ export function resolveParkingCardAuditState(
     // return event) with no audit loan for that patient yet -> it cannot be
     // Ada di Regist / Rusak-Hilang from the older audit. It is counted
     // nowhere until the Ada di Pasien audit is input.
-    if (category !== 'pasien') {
+    if (category === 'regist') {
       const outInBenefit = (benefitRwiByKey.get(key) || []).some((r) => {
         const start = String(r.tanggal || '').slice(0, 10);
         const audited = cardEntries.some(
@@ -469,10 +471,18 @@ export async function exportParkingCardAuditExcel(opts: {
   }
   // Filter strictly by TANGGAL AUDIT so an old-range export still contains
   // audits performed in that range, even if a newer audit exists outside it.
+  // State as of period end: prior-period entries still determine the card
+  // (e.g. a December loan not yet returned stays Ada di Pasien in January),
+  // identical to the screen. Rows below add the determining row even when
+  // it predates the period, plus every in-period row.
   const entries = allEntries.filter((e) => {
     const d = parkingAuditDateOf(e);
-    return Boolean(d) && (!from || d >= from) && (!to || d <= to);
+    return Boolean(d) && (!to || d <= to);
   });
+  const inPeriod = (e: ParkingCardAuditEntry) => {
+    const d = parkingAuditDateOf(e);
+    return Boolean(d) && (!from || d >= from) && (!to || d <= to);
+  };
   // KPI = keadaan pada periode filter (sama layar Hasil Audit), resolved per card by resolveParkingCardAuditState: a card Ada
   // di Pasien or Rusak/Hilang is never also Ada di Regist, returned loans
   // (manual or Benefit Pulang) are closed, and with registeredCardKeys the
@@ -684,11 +694,17 @@ export async function exportParkingCardAuditExcel(opts: {
   // row never counts Ada di Regist while the card is Ada di Pasien or
   // Rusak/Hilang, and a closed old loan never counts Ada di Pasien again.
   const newestFisikInRange = new Map<string, ParkingCardAuditEntry>();
-  for (const e of [...entries].sort((a, b) => auditSortKey(b).localeCompare(auditSortKey(a)))) {
+  for (const e of [...entries].filter(inPeriod).sort((a, b) => auditSortKey(b).localeCompare(auditSortKey(a)))) {
     if (e.kind === 'fisik' && !newestFisikInRange.has(makeCardKey(e.vehicleType, e.cardNumber))) newestFisikInRange.set(makeCardKey(e.vehicleType, e.cardNumber), e);
   }
   const rowEntries = dedupePasienAuditRows(entries)
-    .filter((e) => (e.kind === 'pasien') || (e.kind === 'fisik' && newestFisikInRange.get(makeCardKey(e.vehicleType, e.cardNumber))?.id === e.id))
+    .filter((e) => {
+      const key = makeCardKey(e.vehicleType, e.cardNumber);
+      const isDetermining = auditState.determiningMap.get(key)?.id === e.id;
+      if (isDetermining) return true; // prior-period unreturned/rusak stays visible
+      if (!inPeriod(e)) return false;
+      return e.kind === 'pasien' || (e.kind === 'fisik' && newestFisikInRange.get(key)?.id === e.id);
+    })
     // One Rusak/Hilang row per card: the determining row. A second rusak
     // row (fisik + pasien) for the same card is not repeated.
     .filter((e) => {

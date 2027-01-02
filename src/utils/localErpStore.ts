@@ -104,6 +104,9 @@ import {
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 const LOCAL_ERP_DB_BACKUP_KEY = 'mhkn_ga_standalone_db_backup_v1';
 const LOCAL_ERP_DB_CORRUPT_KEY = 'mhkn_ga_standalone_db_corrupt_v1';
+// DB lokal ada tetapi tidak terbaca: jangan timpa raw-nya dengan seed
+// kosong; hanya patch remote (cloud) yang boleh menulis ulang.
+let localDbLoadError = false;
 function quarantineRawDb(raw: string | null): void {
   if (!raw) return;
   try {
@@ -112,29 +115,80 @@ function quarantineRawDb(raw: string | null): void {
     }
   } catch { /* abaikan */ }
 }
+function collectRichStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') {
+    if (value.startsWith('data:') && value.length > 100) out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) { value.forEach((v) => collectRichStrings(v, out)); return out; }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      // Lampiran menyimpan base64 polos di dataBase64, bukan data: URL.
+      if (k === 'dataBase64' && typeof v === 'string' && v.length > 100) out.push(v);
+      else collectRichStrings(v, out);
+    }
+  }
+  return out;
+}
+function richMissing(full: unknown, slim: unknown): boolean {
+  // Parsial pun terhitung: satu foto hilang walau foto lain masih ada
+  // tetap harus ditandai stripped, bukan lolos karena masih ada data:.
+  const slimRich = collectRichStrings(slim);
+  const counts = new Map<string, number>();
+  for (const r of slimRich) counts.set(r, (counts.get(r) ?? 0) + 1);
+  for (const r of collectRichStrings(full)) {
+    const c = counts.get(r) ?? 0;
+    if (c === 0) return true;
+    counts.set(r, c - 1);
+  }
+  return false;
+}
 function collectStrippedKeys(full: LocalErpDatabase, slim: LocalErpDatabase): Set<string> {
   const stripped = new Set<string>();
-  const hasRich = (v: unknown): boolean => JSON.stringify(v ?? '').includes('data:');
   for (const [key, value] of Object.entries(full as unknown as Record<string, unknown>)) {
     const slimValue = (slim as unknown as Record<string, unknown>)[key];
     if (Array.isArray(value) && Array.isArray(slimValue)) {
       const slimById = new Map(slimValue.map((r: any) => [String(r?.id || ''), r]));
       for (const rec of value as Array<Record<string, unknown>>) {
         const id = String(rec?.id || '');
-        if (id && hasRich(rec) && !hasRich(slimById.get(id))) stripped.add(`${key}:${id}`);
+        if (id && richMissing(rec, slimById.get(id))) stripped.add(`${key}:${id}`);
       }
     } else if (key === 'attachments' && value && typeof value === 'object') {
       for (const [id, att] of Object.entries(value as Record<string, unknown>)) {
         const slimAtt = (slimValue as Record<string, unknown> | undefined)?.[id];
-        if (hasRich(att) && !hasRich(slimAtt)) stripped.add(`attachments:${id}`);
+        if (richMissing(att, slimAtt)) stripped.add(`attachments:${id}`);
       }
-    } else if (hasRich(value) && !hasRich(slimValue)) {
+    } else if (richMissing(value, slimValue)) {
       stripped.add(`slice:${key}`);
     }
   }
   return stripped;
 }
-function persistLocalDb(db: LocalErpDatabase): boolean {
+const STRIPPED_RICH_META_KEY = 'mhkn_ga_stripped_rich_meta_v1';
+function richHash(value: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i += 1) { h ^= value.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${value.length}:${(h >>> 0).toString(36)}`;
+}
+function loadStrippedRichMeta(): Record<string, string[]> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(STRIPPED_RICH_META_KEY) || '{}') as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string[]>) : {};
+  } catch { return {}; }
+}
+function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fromRemotePatch = false): boolean {
+  if (localDbLoadError && !allowOverwriteCorrupt) {
+    // Raw DB lama tidak terbaca: mempertahankan raw untuk pemulihan lebih
+    // penting daripada menulis seed/snapshot lokal di atasnya. Edit tetap
+    // di memori + antrean sync (baseHash guard menjaga cloud).
+    try {
+      if (window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY)) {
+        console.error('DB lokal tidak terbaca; penulisan lokal ditahan agar data lama tidak tertimpa.');
+        return false;
+      }
+    } catch { /* lanjut */ }
+    localDbLoadError = false;
+  }
   // Backup TIDAK dihapus: simpan raw sebelumnya sebagai backup bila muat,
   // agar DB korup bisa dipulihkan (bukan kembali kosong/seed).
   try {
@@ -156,17 +210,83 @@ function persistLocalDb(db: LocalErpDatabase): boolean {
     () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 30000); },
     () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 0); },
   ];
+  // Marker lama dipertahankan selama record-nya masih ada dan belum
+  // terbukti lengkap kembali (ada isi rich dan persist penuh berhasil).
+  // Versi slim yang muat disimpan TIDAK menghapus marker: setelah refresh
+  // versi slim itu adalah "full" di memori, dan edit berikutnya tidak
+  // boleh meng-upload-nya menimpa foto lengkap di cloud.
+  const richMeta = loadStrippedRichMeta();
+  const markerStillNeeded = (key: string, candidate: LocalErpDatabase, fullPersist: boolean): boolean => {
+    if (key.startsWith('kv:')) return true;
+    const dbObj = candidate as unknown as Record<string, unknown>;
+    let target: unknown;
+    if (key.startsWith('slice:')) {
+      const sliceKey = key.slice('slice:'.length);
+      if (!(sliceKey in dbObj)) return false;
+      target = dbObj[sliceKey];
+    } else {
+      const sep = key.indexOf(':');
+      if (sep <= 0) return false;
+      const sliceKey = key.slice(0, sep);
+      const recId = key.slice(sep + 1);
+      if (sliceKey === 'attachments') {
+        target = (candidate.attachments ?? {})[recId];
+        if (!target) return false;
+      } else {
+        const arr = dbObj[sliceKey];
+        if (!Array.isArray(arr)) return false;
+        target = arr.find((r: any) => String(r?.id || '') === recId);
+        if (!target) return false; // record terhapus: marker tidak bocor
+      }
+    }
+    if (!fullPersist) return true;
+    const expected = richMeta[key];
+    const currentHashes = new Set(collectRichStrings(target).map(richHash));
+    if (Array.isArray(expected) && expected.length > 0) {
+      // Pulih hanya bila semua foto/TTD yang dulu ter-strip benar-benar
+      // kembali (rehidrasi cloud), bukan sekadar ada foto lain.
+      return !expected.every((h) => currentHashes.has(h));
+    }
+    // Marker lama tanpa meta: hanya patch remote yang boleh membersihkan.
+    return !(fromRemotePatch && currentHashes.size > 0);
+  };
   for (const makeDb of attempts) {
     const candidate = makeDb();
+    const fullPersist = candidate === db;
+    const stripped = fullPersist ? new Set<string>() : collectStrippedKeys(db, candidate);
+    const markers = new Set<string>();
+    for (const k of loadStrippedRecordKeys()) {
+      if (markerStillNeeded(k, candidate, fullPersist)) markers.add(k);
+    }
+    for (const k of stripped) {
+      markers.add(k);
+      // Catat hash foto/TTD lengkapnya agar pemulihan bisa dibuktikan.
+      const dbObj = db as unknown as Record<string, unknown>;
+      let target: unknown;
+      if (k.startsWith('slice:')) target = dbObj[k.slice('slice:'.length)];
+      else {
+        const sep = k.indexOf(':');
+        const sliceKey = k.slice(0, sep);
+        const recId = k.slice(sep + 1);
+        target = sliceKey === 'attachments'
+          ? (db.attachments ?? {})[recId]
+          : (Array.isArray(dbObj[sliceKey]) ? (dbObj[sliceKey] as any[]).find((r: any) => String(r?.id || '') === recId) : undefined);
+      }
+      const hashes = collectRichStrings(target).map(richHash);
+      if (hashes.length > 0) richMeta[k] = hashes;
+    }
+    for (const k of Object.keys(richMeta)) if (!markers.has(k)) delete richMeta[k];
+    try { window.localStorage.setItem(STRIPPED_RICH_META_KEY, JSON.stringify(richMeta)); } catch { /* marker tetap pengaman utama */ }
+    // Marker ditulis SEBELUM DB: DB slim yang memenuhi kuota tidak boleh
+    // membuat marker gagal tersimpan. Bila marker tidak muat, coba versi
+    // lebih ramping; versi slim tanpa marker tidak pernah ditulis.
+    if (!saveStrippedRecordKeys(markers)) {
+      try { window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY); } catch { /* abaikan */ }
+      if (!saveStrippedRecordKeys(markers)) continue;
+    }
     try {
       window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
-      // Tandai record yang dikosongkan karena kuota: realtimeSync tidak
-      // akan meng-upload versi kosong ini menimpa cloud yang lengkap.
-      const stripped = candidate === db ? new Set<string>() : collectStrippedKeys(db, candidate);
-      const previous = loadStrippedRecordKeys();
-      for (const k of previous) if (!k.startsWith('kv:')) previous.delete(k);
-      for (const k of stripped) previous.add(k);
-      saveStrippedRecordKeys(previous);
+      if (allowOverwriteCorrupt) localDbLoadError = false;
       return true;
     } catch { /* coba versi lebih ramping */ }
   }
@@ -988,10 +1108,14 @@ export function loadLocalErpDb(): LocalErpDatabase {
       raw = parsed ? backupRaw : null;
     }
     if (!raw || !parsed) {
-      // Device baru / tidak ada data sah: seed. Data korup sudah dikarantina
-      // di atas sehingga save pertama tidak menghancurkan bukti pemulihan.
+      // Ada raw tetapi tidak terbaca (dan backup gagal): tandai load-error
+      // agar seed tidak menimpa raw lama; snapshot cloud akan memulihkan.
+      const hadRaw = Boolean(window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY));
+      if (hadRaw) localDbLoadError = true;
       const seeded = createSeedLocalErpDatabase();
-      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded)); } catch {}
+      if (!hadRaw) {
+        try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(seeded)); } catch {}
+      }
       inMemoryDbCache = seeded;
       return seeded;
     }
@@ -1061,7 +1185,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
         merged.vehicles = defaults.vehicles;
       }
       merged.version = 2;
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Migrate v3: clear legacy dummy non-medical assets and remove Elektronik & Utilitas category
@@ -1072,7 +1196,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
         (c) => c.id !== 'cat-el' && !/elektronik\s*&\s*utilitas/i.test(c.name),
       );
       merged.version = 3;
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Migrate v4: clear legacy dummy parking cards (pc-1, pc-2) while keeping user-created records
@@ -1080,7 +1204,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       const legacyParkingCardIds = new Set(['pc-1', 'pc-2']);
       merged.parkingCards = merged.parkingCards.filter((x) => !legacyParkingCardIds.has(x.id));
       merged.version = 4;
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Migrate v5: update 4 Meeting Room names and floors (MHKN Lt.9 & Binakarsa/Small/Big Lt.6)
@@ -1090,7 +1214,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       );
       merged.meetingRooms = [...defaults.meetingRooms, ...preservedCustomRooms];
       merged.version = 5;
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Migrate v6: clear all user-inputted portal data once (preserve master catalogs, auth/session, settings, and PDF signature config)
@@ -1169,7 +1293,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
         // Ignore storage errors
       }
 
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Migrate v7: kosongkan semua isian data menu Aset Non Medis (27 Des 2026)
@@ -1180,7 +1304,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       (merged as any).assetAudits = [];
       merged.version = 7;
       merged.updatedAt = new Date().toISOString();
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged));
+      try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
     }
 
     // Kosongkan jadwal & realisasi Monitoring Pembersihan (29 Des 2026)
@@ -1292,7 +1416,19 @@ export function loadLocalErpDb(): LocalErpDatabase {
     return merged;
   } catch (error) {
     console.error('Gagal memuat DB lokal, mencoba backup:', error);
-    try { quarantineRawDb(window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY)); } catch {}
+    try {
+      const rawMain = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+      quarantineRawDb(rawMain);
+      const backupRaw = window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY);
+      const backup = backupRaw ? (JSON.parse(backupRaw) as Partial<LocalErpDatabase>) : null;
+      if (backup && typeof backup === 'object' && !Array.isArray(backup)) {
+        const defaults = createSeedLocalErpDatabase();
+        const restored = { ...defaults, ...backup } as LocalErpDatabase;
+        inMemoryDbCache = restored;
+        return restored;
+      }
+      if (rawMain) localDbLoadError = true;
+    } catch { localDbLoadError = true; }
     const seeded = createSeedLocalErpDatabase();
     inMemoryDbCache = seeded;
     return seeded;
@@ -1320,7 +1456,12 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
               if (!id || isPreClearRecord(key, rec)) continue;
               const idx = indexById.get(id);
               if (idx === undefined) {
-                current.push(rec);
+                // Hanya record yang lahir setelah snapshot db ini yang
+                // digabungkan. Record lama yang tidak ada di db = memang
+                // dihapus pengguna; menghidupkannya lagi membuat
+                // penghapusan master tidak pernah berlaku.
+                const recMs = Math.min(recordOwnTimestampMs(rec), Date.now() + 5 * 60_000);
+                if (recMs > dbMs) current.push(rec);
               } else {
                 // Save tab basi tidak menimpa edit record yang sama dari
                 // tab lain: versi tersimpan yang lebih baru menang.
@@ -1364,7 +1505,9 @@ export function applyRemoteDbPatch(
   current.updatedAt = new Date().toISOString();
   inMemoryDbCache = current;
   if (typeof window !== 'undefined') {
-    persistLocalDb(current);
+    // Patch remote = cloud authoritative: boleh menulis ulang DB korup
+    // dan membersihkan marker stripped yang terbukti pulih.
+    persistLocalDb(current, true, true);
   }
   notifyLocalDataMutated(source);
 }

@@ -21,14 +21,18 @@ import type { VehicleCardUsageRecord, VehicleWashScheduleRecord } from '../types
 import { applyRemoteDbPatch, loadLocalErpDb } from './localErpStore';
 import {
   blobIdForContent,
+  canonicalHash,
+  clampFutureMs,
   DATA_CLEAR_CUTOFF_MS,
   hasUploadedBlob,
   hydrateLargeBlobs,
   isPreClearRecord,
   loadStrippedRecordKeys,
   markUploadedBlob,
+  nextSyncStampMs,
   recordOwnTimestampMs,
   registerExternalSyncStatusProvider,
+  serverDocMs,
 } from './realtimeSync';
 
 const RECORDS_COLLECTION = 'ga_sync_records';
@@ -63,6 +67,8 @@ interface FleetPendingOp {
   lastError?: string;
   permanent?: boolean;
   nextRetryAtMs?: number;
+  /** Hash isi server saat edit berangkat; deteksi save basi berbasis isi. */
+  baseHash?: string;
 }
 const fleetPending = new Map<string, FleetPendingOp>();
 let fleetPendingLoaded = false;
@@ -83,6 +89,10 @@ function loadFleetPending(): void {
       }
     }
   } catch { /* antrean korup: overlay memori tetap jalan */ }
+  for (const op of fleetPending.values()) {
+    if (op.attempts >= MAX_FLEET_ATTEMPTS) op.permanent = true;
+  }
+  registerFleetStatusProvider();
   // Pulihkan overlay dari antrean persisten (refresh saat offline).
   for (const op of fleetPending.values()) {
     const overlays = op.sliceKey === 'vehicleWash' ? washOverlays : cardOverlays;
@@ -99,36 +109,53 @@ function persistFleetPending(): void {
   // tetap di memori dan ditampilkan sebagai pending/gagal, bukan hilang.
   const ops = Array.from(fleetPending.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   const capped = ops.slice(0, MAX_FLEET_PENDING);
-  if (ops.length > MAX_FLEET_PENDING) {
+  fleetPersistError = ops.length > MAX_FLEET_PENDING;
+  if (fleetPersistError) {
     fleetLastError = `Antrean wash/RFID sangat besar (${ops.length}); sebagian hanya di memori sampai koneksi pulih.`;
   }
   try {
     window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(capped));
+    if (!fleetPersistError) registerFleetStatusProvider();
   } catch {
     // Kuota: buang data hanya dari op berfoto terbesar satu per satu,
     // bukan semua op; op tanpa data dipulihkan dari cache lokal saat flush.
     const slim = capped.map((op) => ({ ...op }));
     const bySize = [...slim].sort((a, b) => JSON.stringify(b.data ?? '').length - JSON.stringify(a.data ?? '').length);
+    fleetPersistError = true;
     for (const op of bySize) {
       op.data = undefined;
       try {
         window.localStorage.setItem(FLEET_PENDING_KEY, JSON.stringify(slim));
+        fleetPersistError = true;
         fleetLastError = 'Penyimpanan lokal penuh: sebagian antrean wash/RFID hanya di memori sampai koneksi pulih.';
+        registerFleetStatusProvider();
         return;
       } catch { /* lanjut rampingkan op berikutnya */ }
     }
   }
 }
 let fleetLastError: string | null = null;
-function emitFleetSyncError(message: string | null): void {
-  fleetLastError = message;
-  // Status digabung realtimeSync (provider di bawah) agar badge tidak
-  // Live saat antrean wash/RFID gagal; detail parsial tidak dikirim.
+let fleetPersistError = false;
+const fleetIncompleteSources = new Set<string>();
+function fleetFailedCount(): number {
+  return Array.from(fleetPending.values()).filter(
+    (o) => o.permanent || o.attempts >= MAX_FLEET_ATTEMPTS || (o.nextRetryAtMs ?? 0) >= Number.MAX_SAFE_INTEGER,
+  ).length;
+}
+function registerFleetStatusProvider(): void {
   registerExternalSyncStatusProvider(() => ({
     pendingCount: fleetPending.size,
-    failedCount: Array.from(fleetPending.values()).filter((o) => o.permanent).length,
+    failedCount: fleetFailedCount(),
     lastError: fleetLastError,
+    queuePersistError: fleetPersistError,
+    incompleteSources: Array.from(fleetIncompleteSources),
   }));
+}
+function emitFleetSyncError(message: string | null): void {
+  fleetLastError = message;
+  // Status digabung realtimeSync agar badge tidak Live saat antrean
+  // wash/RFID gagal/tertahan; provider terdaftar sejak antrean dimuat.
+  registerFleetStatusProvider();
 }
 function scheduleFleetRetry(delayMs = 3_000): void {
   if (fleetRetryTimer || typeof window === 'undefined') return;
@@ -152,7 +179,12 @@ async function flushFleetPending(): Promise<void> {
   fleetFlushing = true;
   try {
     for (const op of Array.from(fleetPending.values())) {
-      if (op.attempts >= MAX_FLEET_ATTEMPTS) continue; // retry otomatis finite
+      if (op.attempts >= MAX_FLEET_ATTEMPTS) {
+        // Retry otomatis berhenti, tetapi statusnya gagal terlihat,
+        // bukan pending selamanya yang tampil seperti masih syncing.
+        if (!op.permanent) { op.permanent = true; emitFleetSyncError(op.lastError ?? fleetLastError); }
+        continue;
+      }
       if (op.nextRetryAtMs && op.nextRetryAtMs > Date.now()) continue;
       if (fleetInFlight.has(fleetOpKey(op.sliceKey, op.recordId))) continue;
       if (!op.deleted && !op.data) {
@@ -171,9 +203,9 @@ async function flushFleetPending(): Promise<void> {
       }
       try {
         if (op.deleted) {
-          await deleteRecordFromFirestore(op.sliceKey, op.recordId, op.updatedAtMs, 'fleet-retry');
+          await deleteRecordFromFirestore(op.sliceKey, op.recordId, op.updatedAtMs, 'fleet-retry', op.baseHash);
         } else if (op.data) {
-          await writeRecordToFirestore(op.sliceKey, op.data as { id: string }, op.updatedAtMs, 'fleet-retry');
+          await writeRecordToFirestore(op.sliceKey, op.data as { id: string }, op.updatedAtMs, 'fleet-retry', op.baseHash);
         } else {
           op.permanent = true;
           op.lastError = 'Data antrean wash/RFID tidak ditemukan di perangkat ini; simpan ulang record tersebut.';
@@ -223,6 +255,8 @@ function enqueueFleetPending(op: FleetPendingOp): void {
   const key = fleetOpKey(op.sliceKey, op.recordId);
   const existing = fleetPending.get(key);
   if (existing && existing.updatedAtMs >= op.updatedAtMs && existing.deleted === op.deleted && (existing.data || !op.data)) return;
+  // Basis isi paling awal dipertahankan saat edit beruntun digabung.
+  if (!op.baseHash) op.baseHash = existing?.baseHash ?? knownFleetServer.get(key)?.hash;
   fleetPending.set(key, op);
   persistFleetPending();
   emitFleetSyncError(fleetLastError);
@@ -362,8 +396,8 @@ function dedupeById<T extends { id: string; updatedAtMs?: number; createdAtMs?: 
       map.set(record.id, record);
       continue;
     }
-    const existingMs = Number(existing.updatedAtMs ?? existing.createdAtMs ?? 0);
-    const nextMs = Number(record.updatedAtMs ?? record.createdAtMs ?? 0);
+    const existingMs = clampFutureMs(Number(existing.updatedAtMs ?? existing.createdAtMs ?? 0));
+    const nextMs = clampFutureMs(Number(record.updatedAtMs ?? record.createdAtMs ?? 0));
     if (nextMs >= existingMs) {
       map.set(record.id, record);
     }
@@ -407,8 +441,8 @@ function mergeWithOverlays<T extends { id: string }>(
   for (const [id, entry] of serverMap.entries()) {
     const ov = overlays.get(id);
     if (ov) {
-      // Server caught up with or superseded our optimistic write
-      if (entry.updatedAtMs >= ov.updatedAtMs) {
+      // Jam device lain yang jauh di depan tidak menang selamanya.
+      if (clampFutureMs(entry.updatedAtMs) >= clampFutureMs(ov.updatedAtMs)) {
         overlays.delete(id);
         if (!entry.deleted) merged.set(id, entry.data);
       } else if (!ov.deleted && ov.data) {
@@ -427,27 +461,33 @@ function mergeWithOverlays<T extends { id: string }>(
   return sortFn(Array.from(merged.values()));
 }
 
-const knownFleetServer = new Map<string, { updatedAtMs: number; hasRealization: boolean; deleted: boolean }>();
+const knownFleetServer = new Map<string, { updatedAtMs: number; hasRealization: boolean; deleted: boolean; hash?: string; versionMs?: number }>();
 async function writeRecordToFirestore<T extends { id: string }>(
   sliceKey: FleetSliceKey,
   record: T,
   updatedAtMs: number,
   source: string,
-): Promise<void> {
-  if (!hasFirestoreConfig) return;
+  baseHash?: string,
+): Promise<number> {
+  if (!hasFirestoreConfig) return updatedAtMs;
   if (isStrippedEmptyFleetRecord(sliceKey, record.id, record as unknown as Record<string, unknown>)) {
     throw new Error('Foto/TTD record ini kosong karena penyimpanan lokal penuh; ditahan agar tidak menimpa cloud.');
   }
-  // Save realisasi basi tidak menghapus realisasi/TTD yang sudah masuk
-  // dari device lain.
+  // Save basi dinilai dari isi (baseHash), bukan jam: device berjam
+  // tertinggal tetap bisa menyimpan edit yang berangkat dari isi terbaru,
+  // dan device berjam maju tidak mengunci record selamanya.
   const known = knownFleetServer.get(fleetOpKey(sliceKey, record.id));
   const recObj = record as unknown as Record<string, unknown>;
-  if (known && known.updatedAtMs > updatedAtMs) {
-    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+  if (known?.deleted && baseHash && baseHash !== 'deleted') {
+    throw new Error('Data sudah dihapus dari perangkat lain; muat ulang sebelum menyimpan.');
   }
   if (known?.hasRealization && sliceKey === 'vehicleWash' && !recObj.realization) {
     throw new Error('Realisasi sudah terisi dari perangkat lain; data basi tidak disimpan.');
   }
+  // Stempel efektif monotonik di atas dokumen yang dikenal (ter-clamp),
+  // agar urutan merge di device lain menilai edit ini sebagai terbaru.
+  const effectiveMs = known ? nextSyncStampMs(Math.max(known.updatedAtMs, updatedAtMs)) : updatedAtMs;
+  updatedAtMs = effectiveMs;
   fleetInFlight.add(fleetOpKey(sliceKey, record.id));
   try {
   const deviceId = getDeviceId();
@@ -465,6 +505,9 @@ async function writeRecordToFirestore<T extends { id: string }>(
     deviceId,
     blobOps,
   ) as Record<string, unknown>;
+  if (baseHash && known?.hash && known.hash !== baseHash && known.hash !== canonicalHash(dataPayload)) {
+    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+  }
 
   // Write any photo blobs FIRST so listeners never see dangling blob refs
   const writtenBlobIds = new Set<string>();
@@ -515,6 +558,14 @@ async function writeRecordToFirestore<T extends { id: string }>(
         { merge: true },
       );
     } catch { /* abaikan */ }
+    knownFleetServer.set(fleetOpKey(sliceKey, record.id), {
+      updatedAtMs,
+      hasRealization: Boolean((record as unknown as Record<string, unknown>).realization),
+      deleted: false,
+      hash: canonicalHash(dataPayload),
+      versionMs: updatedAtMs,
+    });
+    return updatedAtMs;
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `${RECORDS_COLLECTION}/${docId}`);
     throw error;
@@ -529,8 +580,16 @@ async function deleteRecordFromFirestore(
   recordId: string,
   updatedAtMs: number,
   source: string,
-): Promise<void> {
-  if (!hasFirestoreConfig) return;
+  baseHash?: string,
+): Promise<number> {
+  if (!hasFirestoreConfig) return updatedAtMs;
+  const known = knownFleetServer.get(fleetOpKey(sliceKey, recordId));
+  if (baseHash && known?.hash && !known.deleted && known.hash !== baseHash) {
+    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menghapus.');
+  }
+  // Tombstone harus lebih baru dari dokumen yang dikenal walau jam
+  // device ini tertinggal, agar penghapusan menyebar ke device lain.
+  updatedAtMs = known ? nextSyncStampMs(Math.max(known.updatedAtMs, updatedAtMs)) : updatedAtMs;
   const deviceId = getDeviceId();
   const docId = makeRecordDocId(sliceKey, recordId);
   try {
@@ -561,6 +620,10 @@ async function deleteRecordFromFirestore(
         { merge: true },
       );
     } catch { /* abaikan */ }
+    knownFleetServer.set(fleetOpKey(sliceKey, recordId), {
+      updatedAtMs, hasRealization: false, deleted: true, hash: 'deleted',
+    });
+    return updatedAtMs;
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `${RECORDS_COLLECTION}/${docId}`);
     throw error;
@@ -595,12 +658,14 @@ function subscribeSlice<T extends { id: string }>(
           const recId = String(raw.recordId || '');
           if (!recId) return;
           const deleted = raw.deleted === true;
-          const updatedAtMs = Number(raw.updatedAtMs) || 0;
+          // Waktu server, bukan stempel klien: jam device lain yang maju
+          // tidak menang selamanya, jam tertinggal tidak kalah urutan.
+          const updatedAtMs = serverDocMs(raw);
           const prev = serverState.get(recId);
           if (prev && prev.updatedAtMs > updatedAtMs) return;
           if (deleted) {
             serverState.set(recId, { data: { id: recId } as T, updatedAtMs, deleted: true });
-            knownFleetServer.set(fleetOpKey(sliceKey, recId), { updatedAtMs, hasRealization: false, deleted: true });
+            knownFleetServer.set(fleetOpKey(sliceKey, recId), { updatedAtMs, hasRealization: false, deleted: true, hash: 'deleted' });
             return;
           }
           const hydrated = (await hydrateLargeBlobs(raw.data)) as Record<string, unknown> | undefined;
@@ -618,6 +683,8 @@ function subscribeSlice<T extends { id: string }>(
             updatedAtMs,
             hasRealization: Boolean((hydrated as Record<string, unknown>).realization),
             deleted: false,
+            hash: canonicalHash(raw.data ?? null),
+            versionMs: Number((raw.data as Record<string, unknown> | undefined)?.updatedAtMs) || 0,
           });
         }),
       );
@@ -633,7 +700,7 @@ function subscribeSlice<T extends { id: string }>(
           const id = String(rec?.id || '');
           if (!id) continue;
           if (isPreClearRecord(sliceKey, rec)) continue;
-          const localMs = recordOwnTimestampMs(rec);
+          const localMs = clampFutureMs(recordOwnTimestampMs(rec));
           const server = serverMap.get(id);
           if (server) {
             // Versi slim lokal (kuota) tidak menimpa versi lengkap server
@@ -668,22 +735,33 @@ function subscribeSlice<T extends { id: string }>(
   };
 
   const unsubs: Unsubscribe[] = [];
-  const subscribeQuery = (q: ReturnType<typeof query>, reportError: boolean): void => {
+  const subscribeQuery = (q: ReturnType<typeof query>, reportError: boolean, maxDocs: number): void => {
     unsubs.push(onSnapshot(
       q,
-      (snapshot) => processSnapshot(snapshot.docs as unknown as Array<{ data: () => Record<string, unknown> }>),
+      (snapshot) => {
+        const source = `fleet:${sliceKey}${reportError ? '' : ':window'}`;
+        if (!snapshot.metadata.fromCache) {
+          if (snapshot.size >= maxDocs) fleetIncompleteSources.add(`${source}:truncated`);
+          else fleetIncompleteSources.delete(`${source}:truncated`);
+          fleetIncompleteSources.delete(`${source}:error`);
+          registerFleetStatusProvider();
+        }
+        processSnapshot(snapshot.docs as unknown as Array<{ data: () => Record<string, unknown> }>);
+      },
       (error) => {
         if (isOfflineOrTransientFirestoreError(error)) return;
         logFirestoreError(error, OperationType.LIST, RECORDS_COLLECTION);
+        fleetIncompleteSources.add(`fleet:${sliceKey}${reportError ? ':error' : ':window:truncated'}`);
+        registerFleetStatusProvider();
         if (reportError) onError?.(`Gagal menyinkronkan data ${sliceKey} dari Firestore.`);
       },
     ));
   };
   // Terbaru dulu; bila composite index belum ada, query equality di bawah
   // tetap jalan sebagai fallback (error query orderBy tidak mengosongkan).
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), orderBy('updatedAtMs', 'desc'), limit(MAX_SLICE_DOCS)), false);
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', false), limit(MAX_SLICE_DOCS)), true);
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', true), limit(1000)), false);
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), orderBy('updatedAtMs', 'desc'), limit(MAX_SLICE_DOCS)), false, MAX_SLICE_DOCS);
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', false), limit(MAX_SLICE_DOCS)), true, MAX_SLICE_DOCS);
+  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', true), limit(1000)), false, 1000);
 
   return () => {
     active = false;
@@ -717,7 +795,7 @@ export function registerOptimisticVehicleWash(
     createdAtMs: record.createdAtMs ?? updatedAtMs,
     updatedAtMs,
   };
-  washOverlays.set(record.id, { deleted: false, data: stamped, updatedAtMs });
+  washOverlays.set(record.id, { deleted: false, data: stamped, updatedAtMs: clampFutureMs(updatedAtMs) });
   return stamped;
 }
 
@@ -725,14 +803,24 @@ export function registerOptimisticVehicleWashDelete(
   id: string,
   updatedAtMs: number = Date.now(),
 ): void {
-  washOverlays.set(id, { deleted: true, updatedAtMs });
+  washOverlays.set(id, { deleted: true, updatedAtMs: clampFutureMs(updatedAtMs) });
 }
 
 export async function saveVehicleWashRecord(
   record: VehicleWashScheduleRecord,
   source = 'vehicle-wash',
 ): Promise<VehicleWashScheduleRecord> {
-  const updatedAtMs = record.updatedAtMs ?? Date.now();
+  const known = knownFleetServer.get(fleetOpKey('vehicleWash', record.id));
+  // Token versi form: save dari salinan lama (termasuk klik ganda setelah
+  // save pertama berhasil) tidak menimpa versi server yang lebih baru.
+  if (known && !known.deleted && known.versionMs && record.updatedAtMs !== undefined && record.updatedAtMs < known.versionMs) {
+    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+  }
+  const baseHash = known?.hash;
+  // Stempel monotonik: jam tertinggal/maju tidak menentukan pemenang.
+  const updatedAtMs = known
+    ? nextSyncStampMs(Math.max(known.updatedAtMs, record.updatedAtMs ?? Date.now()))
+    : (record.updatedAtMs ?? Date.now());
   const stamped = registerOptimisticVehicleWash(record, updatedAtMs);
   // Mirror optimistically into local cache so dashboard/notifications reflect instantly
   applyRemoteDbPatch((draft) => {
@@ -745,9 +833,9 @@ export async function saveVehicleWashRecord(
     return true;
   }, 'firestore-optimistic');
 
-  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0 });
+  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   try {
-    await writeRecordToFirestore('vehicleWash', stamped, updatedAtMs, source);
+    await writeRecordToFirestore('vehicleWash', stamped, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleWash', stamped.id);
     const current = fleetPending.get(key);
     if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
@@ -757,6 +845,14 @@ export async function saveVehicleWashRecord(
     // retry; overlay tidak dihapus agar data tidak hilang dari tampilan.
     scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
+      const pending = fleetPending.get(fleetOpKey('vehicleWash', stamped.id));
+      if (pending) {
+        pending.permanent = true;
+        pending.attempts += 1;
+        pending.lastError = error instanceof Error ? error.message : String(error);
+        pending.nextRetryAtMs = Date.now() + 60_000;
+        persistFleetPending();
+      }
       emitFleetSyncError(`Gagal sinkron vehicleWash/${stamped.id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
@@ -768,7 +864,9 @@ export async function deleteVehicleWashRecord(
   id: string,
   source = 'vehicle-wash-delete',
 ): Promise<void> {
-  const updatedAtMs = Date.now();
+  const known = knownFleetServer.get(fleetOpKey('vehicleWash', id));
+  const baseHash = known?.hash;
+  const updatedAtMs = known ? nextSyncStampMs(Math.max(known.updatedAtMs, Date.now())) : Date.now();
   registerOptimisticVehicleWashDelete(id, updatedAtMs);
   applyRemoteDbPatch((draft) => {
     const prevLen = draft.vehicleWash.length;
@@ -776,15 +874,23 @@ export async function deleteVehicleWashRecord(
     return draft.vehicleWash.length !== prevLen;
   }, 'firestore-optimistic');
 
-  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: id, deleted: true, updatedAtMs, attempts: 0 });
+  enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
   try {
-    await deleteRecordFromFirestore('vehicleWash', id, updatedAtMs, source);
+    await deleteRecordFromFirestore('vehicleWash', id, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleWash', id);
     const current = fleetPending.get(key);
     if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
   } catch (error) {
     scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
+      const pending = fleetPending.get(fleetOpKey('vehicleWash', id));
+      if (pending) {
+        pending.permanent = true;
+        pending.attempts += 1;
+        pending.lastError = error instanceof Error ? error.message : String(error);
+        pending.nextRetryAtMs = Date.now() + 60_000;
+        persistFleetPending();
+      }
       emitFleetSyncError(`Gagal hapus vehicleWash/${id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
@@ -817,7 +923,7 @@ export function registerOptimisticVehicleCardUsage(
     createdAtMs: record.createdAtMs ?? updatedAtMs,
     updatedAtMs,
   };
-  cardOverlays.set(record.id, { deleted: false, data: stamped, updatedAtMs });
+  cardOverlays.set(record.id, { deleted: false, data: stamped, updatedAtMs: clampFutureMs(updatedAtMs) });
   return stamped;
 }
 
@@ -825,14 +931,24 @@ export function registerOptimisticVehicleCardUsageDelete(
   id: string,
   updatedAtMs: number = Date.now(),
 ): void {
-  cardOverlays.set(id, { deleted: true, updatedAtMs });
+  cardOverlays.set(id, { deleted: true, updatedAtMs: clampFutureMs(updatedAtMs) });
 }
 
 export async function saveVehicleCardUsageRecord(
   record: VehicleCardUsageRecord,
   source = 'vehicle-card-usage',
 ): Promise<VehicleCardUsageRecord> {
-  const updatedAtMs = record.updatedAtMs ?? Date.now();
+  const known = knownFleetServer.get(fleetOpKey('vehicleCardUsage', record.id));
+  // Token versi form: save dari salinan lama (termasuk klik ganda setelah
+  // save pertama berhasil) tidak menimpa versi server yang lebih baru.
+  if (known && !known.deleted && known.versionMs && record.updatedAtMs !== undefined && record.updatedAtMs < known.versionMs) {
+    throw new Error('Data sudah diperbarui dari perangkat lain; muat ulang sebelum menyimpan.');
+  }
+  const baseHash = known?.hash;
+  // Stempel monotonik: jam tertinggal/maju tidak menentukan pemenang.
+  const updatedAtMs = known
+    ? nextSyncStampMs(Math.max(known.updatedAtMs, record.updatedAtMs ?? Date.now()))
+    : (record.updatedAtMs ?? Date.now());
   const stamped = registerOptimisticVehicleCardUsage(record, updatedAtMs);
   applyRemoteDbPatch((draft) => {
     const idx = draft.vehicleCardUsage.findIndex((r) => r.id === stamped.id);
@@ -844,9 +960,9 @@ export async function saveVehicleCardUsageRecord(
     return true;
   }, 'firestore-optimistic');
 
-  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0 });
+  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
   try {
-    await writeRecordToFirestore('vehicleCardUsage', stamped, updatedAtMs, source);
+    await writeRecordToFirestore('vehicleCardUsage', stamped, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleCardUsage', stamped.id);
     const current = fleetPending.get(key);
     if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
@@ -856,6 +972,14 @@ export async function saveVehicleCardUsageRecord(
     // retry; overlay tidak dihapus agar data tidak hilang dari tampilan.
     scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
+      const pending = fleetPending.get(fleetOpKey('vehicleCardUsage', stamped.id));
+      if (pending) {
+        pending.permanent = true;
+        pending.attempts += 1;
+        pending.lastError = error instanceof Error ? error.message : String(error);
+        pending.nextRetryAtMs = Date.now() + 60_000;
+        persistFleetPending();
+      }
       emitFleetSyncError(`Gagal sinkron vehicleCardUsage/${stamped.id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
@@ -867,7 +991,9 @@ export async function deleteVehicleCardUsageRecord(
   id: string,
   source = 'vehicle-card-usage-delete',
 ): Promise<void> {
-  const updatedAtMs = Date.now();
+  const known = knownFleetServer.get(fleetOpKey('vehicleCardUsage', id));
+  const baseHash = known?.hash;
+  const updatedAtMs = known ? nextSyncStampMs(Math.max(known.updatedAtMs, Date.now())) : Date.now();
   registerOptimisticVehicleCardUsageDelete(id, updatedAtMs);
   applyRemoteDbPatch((draft) => {
     const prevLen = draft.vehicleCardUsage.length;
@@ -875,17 +1001,31 @@ export async function deleteVehicleCardUsageRecord(
     return draft.vehicleCardUsage.length !== prevLen;
   }, 'firestore-optimistic');
 
-  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: id, deleted: true, updatedAtMs, attempts: 0 });
+  enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
   try {
-    await deleteRecordFromFirestore('vehicleCardUsage', id, updatedAtMs, source);
+    await deleteRecordFromFirestore('vehicleCardUsage', id, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleCardUsage', id);
     const current = fleetPending.get(key);
     if (current && current.updatedAtMs <= updatedAtMs) { fleetPending.delete(key); persistFleetPending(); }
   } catch (error) {
     scheduleFleetRetry(3_000);
     if (!isOfflineOrTransientFirestoreError(error)) {
+      const pending = fleetPending.get(fleetOpKey('vehicleCardUsage', id));
+      if (pending) {
+        pending.permanent = true;
+        pending.attempts += 1;
+        pending.lastError = error instanceof Error ? error.message : String(error);
+        pending.nextRetryAtMs = Date.now() + 60_000;
+        persistFleetPending();
+      }
       emitFleetSyncError(`Gagal hapus vehicleCardUsage/${id}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }
+}
+
+// Antrean persisten harus terlihat di status sejak awal, bukan hanya
+// setelah panel wash/RFID pertama kali dibuka.
+if (typeof window !== 'undefined') {
+  try { loadFleetPending(); } catch { /* abaikan */ }
 }

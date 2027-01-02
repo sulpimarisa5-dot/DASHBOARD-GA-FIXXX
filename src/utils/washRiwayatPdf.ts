@@ -1,11 +1,7 @@
 import jsPDF from 'jspdf';
+import { jakartaDateParts } from './jakartaDate';
 import autoTable from 'jspdf-autotable';
 import type { VehicleWashScheduleRecord } from '../types/erp';
-import {
-  drawMayapadaHeaderBanner,
-  MAYAPADA_NAVY_RGB,
-  withMayapadaLogo,
-} from './pdfBrandLogo';
 
 const SLOT_LABELS: Record<string, string> = {
   frontSeat: 'Bangku Penumpang Bagian Depan',
@@ -43,18 +39,8 @@ function fmtDateTime(iso?: string): string {
   if (!iso) return '-';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '-';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
-}
-
-function formatWashTypePdf(washType?: string): string {
-  const norm = (washType || '').trim().toUpperCase();
-  if (norm === 'M1') return 'M1 (Mingguan 1)';
-  if (norm === 'M2') return 'M2 (Mingguan 2)';
-  if (norm === 'M3') return 'M3 (Mingguan 3)';
-  if (norm === 'M4') return 'M4 (Mingguan 4)';
-  if (norm === 'R' || norm === 'RUTIN') return 'R (Rutin 1x Perbulan)';
-  return washType || '-';
+  const p = jakartaDateParts(d);
+  return `${p.day}/${p.month}/${p.year.slice(2)} ${p.hour}.${p.minute}`;
 }
 
 /**
@@ -67,37 +53,23 @@ export function exportWashRiwayatPdf(
   records: VehicleWashScheduleRecord[],
   statusLabel: (w: VehicleWashScheduleRecord) => string,
 ): void {
-  withMayapadaLogo((logoDataUrl) => {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 28;
   const usable = pageWidth - margin * 2;
 
-  const { textStartX } = drawMayapadaHeaderBanner(doc, {
-    width: pageWidth,
-    height: 60,
-    accentHeight: 4,
-    badgeX: 24,
-    badgeY: 11,
-    badgeWidth: 122,
-    badgeHeight: 38,
-    badgeRadius: 6,
-    badgeGap: 14,
-    dataUrl: logoDataUrl,
-  });
-
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.setTextColor(255, 255, 255);
-  doc.text(`Riwayat Pencucian ${plateNumber}`, textStartX, 27);
+  doc.setTextColor(11, 44, 95);
+  doc.text(`Riwayat Pencucian ${plateNumber}`, margin, 36);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(226, 232, 240);
-  doc.text('Mayapada Hospital Kuningan — General Affairs', textStartX, 45);
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text('Mayapada Hospital Kuningan — General Affairs', margin, 50);
 
   autoTable(doc, {
-    startY: 80,
+    startY: 62,
     head: [[
       'Tanggal Pencucian',
       'Kendaraan',
@@ -111,7 +83,7 @@ export function exportWashRiwayatPdf(
       fmtDate(w.washDate),
       `${w.plateNumber} ${w.vehicleName}`.trim(),
       w.location || '-',
-      formatWashTypePdf(w.washType),
+      w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType,
       fmtDateTime(w.realization?.updatedAt),
       w.realization?.driverName || w.pic || '-',
       statusLabel(w),
@@ -119,7 +91,7 @@ export function exportWashRiwayatPdf(
     margin: { left: margin, right: margin },
     theme: 'grid',
     styles: { fontSize: 8, cellPadding: 4, lineColor: [203, 213, 225], lineWidth: 0.4 },
-    headStyles: { fillColor: MAYAPADA_NAVY_RGB, textColor: [255, 255, 255], fontStyle: 'bold' },
+    headStyles: { fillColor: [11, 44, 95], textColor: [255, 255, 255], fontStyle: 'bold' },
   });
 
   let y =
@@ -138,7 +110,9 @@ export function exportWashRiwayatPdf(
     doc.setFontSize(10);
     doc.setTextColor(11, 44, 95);
     doc.text(
-      `${w.plateNumber} ${w.vehicleName} — ${fmtDate(w.washDate)} — ${formatWashTypePdf(w.washType)} — ${statusLabel(w)}`,
+      `${w.plateNumber} ${w.vehicleName} — ${fmtDate(w.washDate)} — ${
+        w.washType === 'Rutin' ? 'Rutin (1x Perbulan)' : w.washType
+      } — ${statusLabel(w)}`,
       margin,
       y,
     );
@@ -205,5 +179,4 @@ export function exportWashRiwayatPdf(
   }
 
   doc.save(`Riwayat-Pencucian-${plateNumber.replace(/\s+/g, '-')}.pdf`);
-  });
 }

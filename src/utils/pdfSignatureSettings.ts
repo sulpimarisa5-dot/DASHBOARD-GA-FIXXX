@@ -7,6 +7,7 @@ import {
   MAYAPADA_GREEN_RGB,
   MAYAPADA_NAVY_RGB,
 } from './pdfBrandLogo';
+import { formatJakartaCityDate, refreshAutoSignCityDate } from './jakartaDate';
 import { syncKvValueToCloud } from './realtimeSync';
 
 export type PdfPaperSize = 'a4' | 'f4';
@@ -48,12 +49,7 @@ const STORAGE_KEY = 'mhkn_ga_pdf_signature_config_v1';
 export const PDF_SIGNATURE_STORAGE_KEY = STORAGE_KEY;
 
 export function formatIndonesianTodayDate(d: Date = new Date()): string {
-  const formatted = d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
-  return `Jakarta, ${formatted}`;
+  return formatJakartaCityDate(d);
 }
 
 export function getDefaultPdfSignatureConfig(): PdfSignatureConfig {
@@ -101,6 +97,9 @@ export function loadPdfSignatureConfig(): PdfSignatureConfig {
     return {
       ...defaults,
       ...parsed,
+      // Tanggal tanda tangan otomatis selalu hari ini Asia/Jakarta saat
+      // form/PDF dibuka, tidak membeku pada tanggal tersimpan lama.
+      signCityDate: refreshAutoSignCityDate(parsed.signCityDate),
       slot1: { ...defaults.slot1, ...(parsed.slot1 ?? {}) },
       slot2: { ...defaults.slot2, ...(parsed.slot2 ?? {}) },
     };
@@ -127,9 +126,7 @@ export function savePdfSignatureConfig(config: PdfSignatureConfig, emitSyncEvent
   };
   const merged: PdfSignatureConfig = {
     ...config,
-    signCityDate: hasStored && stored.signCityDate && config.signCityDate === formatIndonesianTodayDate() && stored.signCityDate !== config.signCityDate && (config.updatedAtMs ?? 0) <= (stored.updatedAtMs ?? 0)
-      ? stored.signCityDate
-      : config.signCityDate,
+    signCityDate: refreshAutoSignCityDate(config.signCityDate),
     slot1: mergeSlot(config.slot1, stored.slot1),
     slot2: mergeSlot(config.slot2, stored.slot2),
     updatedAtMs: nowMs,
@@ -551,7 +548,7 @@ export async function exportDivisionChecklistToPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(51, 65, 85);
-  doc.text(cfg.signCityDate || formatIndonesianTodayDate(), pageWidth - marginX, finalY, { align: 'right' });
+  doc.text(refreshAutoSignCityDate(cfg.signCityDate), pageWidth - marginX, finalY, { align: 'right' });
   finalY += 6;
 
   const qrAreaWidth = cfg.showQrVerification ? 32 : 0;

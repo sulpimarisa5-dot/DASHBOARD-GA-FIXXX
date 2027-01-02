@@ -71,29 +71,27 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     return iso ? iso[0] : raw;
   };
   const sorted = [...rows].sort((a, b) => timeKey(a).localeCompare(timeKey(b)) || (a.eventOrder ?? 0) - (b.eventOrder ?? 0));
+  const statusLabel = (status?: string) => status === 'Lost' ? 'Hilang' : status === 'Active' ? 'Aktif' : status === 'Blocked' ? 'Diblokir' : status === 'Returned' ? 'Dikembalikan' : status === 'Inactive' ? 'Tidak Aktif' : (status || '-');
   const dedupeCatatan = (text?: string) => {
+    // Keep free text intact: only exact duplicate segments are dropped.
     if (!text || text === '-') return text || '-';
     const seen = new Set<string>(); const parts: string[] = [];
     for (const part of text.split(/\s*\|\s*/)) {
-      const entries = [...part.matchAll(/Kehilangan\s*(\d+)\s*:\s*([^,]+)/gi)];
-      if (entries.length) {
-        for (const e of entries) { const v = `Kehilangan ${e[1]}: ${e[2].trim()}`; const k = v.toLowerCase(); if (!seen.has(k)) { seen.add(k); parts.push(v); } }
-        const rest = part.replace(/Kehilangan\s*\d+\s*:\s*[^,]+(,|$)/gi, '').trim().replace(/^,|,$/g, '').trim();
-        if (rest && rest !== '-' && !seen.has(rest.toLowerCase())) { seen.add(rest.toLowerCase()); parts.push(rest); }
-      } else if (part.trim() && !seen.has(part.trim().toLowerCase())) { seen.add(part.trim().toLowerCase()); parts.push(part.trim()); }
+      const v = part.trim();
+      if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); parts.push(v); }
     }
     return parts.length ? parts.join(' | ') : '-';
   };
   const latest = sorted[sorted.length - 1] || { tanggal: '-', jenis, noKartu, serah: '-', terima: '-', status: '-', catatan: '-' };
   const earliest = sorted[0] || latest;
-  const latestReg = [...sorted].reverse().find((r) => r.mode !== 'Tindakan') || latest;
-  const latestSigRow = [...sorted].reverse().find((r) => r.mode !== 'Tindakan' && (r.ttdSerah || r.ttdTerima)) || [...sorted].find((r) => r.mode !== 'Tindakan') || earliest;
+  const latestReg = [...sorted].reverse().find((r) => r.mode === 'Penambahan') || [...sorted].reverse().find((r) => r.mode !== 'Tindakan') || latest;
+  const latestSigRow = latestReg;
   const kehilangan: Array<{ tanggal: string; title: string; detail: string }> = [];
   const seenKehilangan = new Set<string>();
   for (const r of sorted) {
-    for (const e of r.kehilanganEntries || []) { const key=`${e.index}:${e.value.trim().toLowerCase()}`; if(!seenKehilangan.has(key)){seenKehilangan.add(key);kehilangan.push({tanggal:r.tanggal,title:`Kehilangan ${e.index}`,detail:e.value.trim()});} }
+    for (const e of r.kehilanganEntries || []) { const key=`${r.terima || ''}:${e.index}:${e.value.trim().toLowerCase()}`; if(!seenKehilangan.has(key)){seenKehilangan.add(key);kehilangan.push({tanggal:r.tanggal,title:`Kehilangan ${e.index}`,detail:e.value.trim()});} }
     for (const x of (r.kehilanganEntries?.length ? [] : (r.catatan || '').matchAll(/Kehilangan\s*(\d+)\s*:\s*([^|]+)/gi))) {
-      const key = `${x[1]}:${x[2].trim().toLowerCase()}`;
+      const key = `${r.terima || ''}:${x[1]}:${x[2].trim().toLowerCase()}`;
       if (!seenKehilangan.has(key)) { seenKehilangan.add(key); kehilangan.push({ tanggal: r.tanggal, title: `Kehilangan ${x[1]}`, detail: x[2].trim() }); }
     }
   }
@@ -105,17 +103,17 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
   const leftX = 10, leftW = 136, rightX = 151, rightW = 136, top = 38;
   // Left detail card, exactly 13 rows
   const isKaryawan = latest.variant === 'karyawan' || Boolean(latest.idKaryawan);
-  const stnkImg = earliest.stnk || [...sorted].find((r) => r.stnk)?.stnk || '';
+  const stnkImg = latestReg.stnk || [...sorted].reverse().find((r) => r.stnk && ((latestReg.idKaryawan && r.idKaryawan === latestReg.idKaryawan) || r.terima === latestReg.terima))?.stnk || '';
   const detail: Array<[string, string, string?]> = isKaryawan ? [
-    ['Tanggal Permintaan', earliest.tanggalPermintaan || earliest.tanggal || '-'],
-    ['ID Karyawan / NIK', latest.idKaryawan || '-'],
-    ['Nama Lengkap', latest.namaLengkap || latest.terima || '-'],
-    ['Unit Bagian', latest.unitBagian || '-'],
-    ['Nomor Yang Bisa Dihubungi', latest.nomorHubungi || '-'],
-    ['Jenis Kendaraan', jenis || latest.jenis || '-'],
-    ['Plat Nomor', latest.platNomor || '-'],
-    ['Nomor Kartu', noKartu || latest.noKartu || '-'],
-    ['Status', latest.currentStatus || latest.status || '-'],
+    ['Tanggal Permintaan', latestReg.tanggalPermintaan || latestReg.tanggal || '-'],
+    ['ID Karyawan / NIK', latestReg.idKaryawan || '-'],
+    ['Nama Lengkap', latestReg.namaLengkap || latestReg.terima || '-'],
+    ['Unit Bagian', latestReg.unitBagian || '-'],
+    ['Nomor Yang Bisa Dihubungi', latestReg.nomorHubungi || '-'],
+    ['Jenis Kendaraan', jenis || latestReg.jenis || '-'],
+    ['Plat Nomor', latestReg.platNomor || '-'],
+    ['Nomor Kartu', noKartu || latestReg.noKartu || '-'],
+    ['Status', statusLabel(latest.currentStatus || latest.status)],
     ['Catatan', dedupeCatatan(latest.currentCatatan || latest.catatanDetail || [...sorted].reverse().find((r) => r.catatanDetail)?.catatanDetail || latest.catatan || '-')],
     ['Lampiran Foto STNK', stnkImg ? '' : '-', stnkImg],
   ] : isAkses || isVisitor ? [
@@ -124,14 +122,16 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     ['No. Kartu', noKartu || latest.noKartu || '-'],
     ['Nama Pihak Serah', latestSigRow.serah || '-'],
     ['Nama Pihak Penerima', latestSigRow.terima || '-'],
-    ['Status', latest.currentStatus || latest.status || '-'],
+    ['Status', statusLabel(latest.currentStatus || latest.status)],
     ['Catatan', dedupeCatatan(latest.currentCatatan || latest.catatanDetail || [...sorted].reverse().find((r) => r.catatanDetail)?.catatanDetail || latest.catatan || '-')],
   ] : [
-    ['Tanggal Serah Terima', earliest.tanggal || '-'],
-    ['Jenis Kendaraan', jenis || latest.jenis || '-'],
-    ['Nomor Kartu', noKartu || latest.noKartu || '-'],
-    ['Status Kartu', latest.currentStatus || latest.status || '-'],
-    ['Jenis Registrasi', latestReg.mode || (kehilangan.length ? 'Kehilangan' : 'Penambahan')],
+    ['Tanggal Serah Terima', latestReg.tanggal || '-'],
+    ['Jenis Kendaraan', jenis || latestReg.jenis || '-'],
+    ['Nomor Kartu', noKartu || latestReg.noKartu || '-'],
+    ['Nama Pihak Serah', latestReg.serah || '-'],
+    ['Nama Pihak Penerima', latestReg.terima || '-'],
+    ['Status Kartu', statusLabel(latest.currentStatus || latest.status)],
+    ['Jenis Registrasi', latest.mode || latestReg.mode || (kehilangan.length ? 'Kehilangan' : 'Penambahan')],
     ['Catatan', dedupeCatatan(latest.currentCatatan || latest.catatanDetail || [...sorted].reverse().find((r) => r.catatanDetail)?.catatanDetail || latest.catatan || '-')],
   ];
   const bottom = 198;
@@ -220,24 +220,24 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
     const isKehilanganMode = /kehilangan/i.test(r.mode || '');
     const entries = r.kehilanganEntries?.length ? r.kehilanganEntries.map(e=>[ '', String(e.index), e.value] as unknown as RegExpMatchArray) : [...(r.catatan || '').matchAll(/Kehilangan\s*(\d+)\s*:\s*([^|]+)/gi)];
     const newEntries = entries.filter((x) => {
-      const key = `${x[1]}:${x[2].trim().toLowerCase()}`;
+      const key = `${r.terima || ''}:${x[1]}:${x[2].trim().toLowerCase()}`;
       if (seenEvKehilangan.has(key)) return false;
       seenEvKehilangan.add(key);
       return true;
     });
     if (r.mode === 'Tindakan') {
-      events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: 'Tindakan Kartu', lines: [`Status: ${r.status || '-'}`, ...(r.catatan && r.catatan !== '-' ? [`Catatan: ${r.catatan}`] : []), `Petugas GA: ${r.serah || '-'}`, `Petugas Regist: ${r.terima || '-'}`] });
+      events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: 'Tindakan Kartu', lines: [`Status: ${statusLabel(r.status)}`, ...(r.catatan && r.catatan !== '-' ? [`Catatan: ${r.catatan}`] : []), `Petugas GA: ${r.serah || '-'}`, `Petugas Regist: ${r.terima || '-'}`] });
     } else if (isKehilanganMode || (i > 0 && newEntries.length > 0)) {
       if (newEntries.length) {
-        newEntries.forEach((x) => events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: `Kehilangan ${x[1]}`, lines: [x[2].trim(), `Status: ${r.status || '-'}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`] }));
+        newEntries.forEach((x) => events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: `Kehilangan ${x[1]}`, lines: [x[2].trim(), `Status: ${statusLabel(r.status)}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`] }));
       } else if (isKehilanganMode) {
-        events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: 'Registrasi Kehilangan Kartu', lines: [`Status: ${r.status || '-'}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`] });
+        events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: 'Registrasi Kehilangan Kartu', lines: [`Status: ${statusLabel(r.status)}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`] });
       }
     } else {
       events.push({
         tanggal: r.tanggal || '-', sortKey: timeKey(r),
         title: i === 0 ? `Registrasi Awal Kartu ${isVisitor ? 'Visitor' : isAkses ? 'Akses' : 'Parkir'}` : `Registrasi Kartu ${isVisitor ? 'Visitor' : isAkses ? 'Akses' : 'Parkir'}`,
-        lines: [`${r.jenis || jenis} · ${r.noKartu || noKartu} · ${r.status || '-'}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`],
+        lines: [`${r.jenis || jenis} · ${r.noKartu || noKartu} · ${statusLabel(r.status)}`, `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`],
       });
       // Kehilangan entries already present on the initial record still get own events.
       newEntries.forEach((x) => events.push({ tanggal: r.tanggal || '-', sortKey: timeKey(r), title: `Kehilangan ${x[1]}`, lines: [x[2].trim(), `Pihak Serah: ${r.serah || '-'}`, `Pihak Penerima: ${r.terima || '-'}`] }));
@@ -251,7 +251,7 @@ export function buildParkingCardHistoryPdf(jenis: string, noKartu: string, rows:
         tanggal: tm.length === 3 ? `${tm[2]}/${tm[1]}/${tm[0]}` : (t.tanggal || '-'),
         sortKey: t.tanggal || timeKey(r),
         title: 'Tindakan Kartu',
-        lines: [`Status: ${t.status || '-'}`, ...(t.catatan ? [`Catatan: ${t.catatan}`] : []), `Unit GA: ${t.namaUnitGA || '-'}`, `Karyawan: ${t.namaKaryawan || '-'}`],
+        lines: [`Status: ${statusLabel(t.status)}`, ...(t.catatan ? [`Catatan: ${t.catatan}`] : []), `Unit GA: ${t.namaUnitGA || '-'}`, `Karyawan: ${t.namaKaryawan || '-'}`],
       });
     }
   });

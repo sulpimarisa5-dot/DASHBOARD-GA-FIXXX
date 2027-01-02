@@ -30,6 +30,8 @@ import {
   type AccessFloor,
 } from '../../utils/accessCardAuditExcel';
 import { MAYAPADA_LOGO_URL } from '../../utils/pdfBrandLogo';
+import { MayapadaDatePicker } from '../ui/MayapadaDatePicker';
+import { accessAuditDateOf } from '../../utils/accessCardAuditExcel';
 
 interface AccessCardAuditWorkspaceProps {
   userName: string;
@@ -95,6 +97,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
     loadLocalCollection<Record<string, string>>('accessCardAudits'),
   );
   const [exporting, setExporting] = useState(false);
+  const [exportFrom,setExportFrom]=useState(()=>getTodayIso().slice(0,8)+'01'); const [exportTo,setExportTo]=useState(getTodayIso());
 
   // Mode 1: Fisik Kartu 1-row input
   const [selectedFloor, setSelectedFloor] = useState<AccessFloor>('5');
@@ -148,29 +151,45 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
         (isVisitor ? row.variant === 'visitor' : row.variant !== 'visitor') &&
         (!isVisitor || (row.tanggalAudit || row.updatedAt || '').slice(0, 10) >= VISITOR_CUTOFF),
     );
-    // Tindakan/Registrasi Hilang appears in Rusak/Hilang until a newer audit.
+    // Tindakan/Registrasi Hilang appears in Rusak/Hilang until a newer Ada
+    // audit. Latest registration event decides: Penambahan/Aktif latest
+    // means Lost came from an audit entry, which determines the card itself.
     const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
     const synthetic: AccessCardAuditEntry[] = [];
+    const sigTime = (sig: Record<string, string>) => {
+      const ms = String(sig.id || '').match(/sig-(?:action-)?(\d{12,})/);
+      return sig.tanggal || (ms ? new Date(Number(ms[1])).toISOString() : sig.tanggalSerahTerima || '');
+    };
+    const seenCards = new Set<string>();
     for (const c of registrationCards) {
       if (c.status !== 'Lost') continue;
       if (isVisitorCardNotes(c.notes) !== isVisitor) continue;
+      if (seenCards.has(c.cardNumber)) continue;
+      seenCards.add(c.cardNumber);
       const regDate = String(c.notes?.match(/Tanggal Serah Terima: ([^|]+)/)?.[1]?.trim() || c.registrationDate || '').slice(0, 10);
       if (isVisitor && regDate && regDate < VISITOR_CUTOFF) continue;
-      const tindakan = sigs.find((sig) => sig.kind === 'access' && sig.cardNumber === c.cardNumber && sig.mode === 'tindakan' && sig.action === 'lost' && (isVisitor ? sig.variant === 'visitor' || /visitor/i.test(sig.notes || '') : sig.variant !== 'visitor'));
-      const tanggal = String(tindakan?.tanggal || regDate || '').slice(0, 10);
+      const cardSigs = sigs
+        .filter((sig) => sig.kind === 'access' && sig.cardNumber === c.cardNumber && (isVisitor ? sig.variant === 'visitor' || /visitor/i.test(sig.notes || '') : sig.variant !== 'visitor'))
+        .sort((a, b) => `${sigTime(a)}|${a.id || ''}`.localeCompare(`${sigTime(b)}|${b.id || ''}`));
+      const latestSig = cardSigs[cardSigs.length - 1];
+      const latestIsLost = latestSig && (latestSig.mode === 'kehilangan' || (latestSig.mode === 'tindakan' && latestSig.action === 'lost'));
+      if (latestSig && !latestIsLost) continue;
+      const tanggal = String((latestIsLost ? sigTime(latestSig) : '') || regDate || '').slice(0, 10);
       if (isVisitor && tanggal && tanggal < VISITOR_CUTOFF) continue;
       synthetic.push({
         id: `synthetic-lost-${variant}-${c.cardNumber}`,
         kind: 'fisik', floor: inferFloorFromCard(c.cardNumber), cardNumber: c.cardNumber,
         statusFisik: 'Hilang', tanggalAudit: tanggal || getTodayIso(),
-        petugas: tindakan?.namaPetugasGA || 'Tindakan Kartu', updatedAt: tindakan?.tanggal || tanggal,
-        variant, keterangan: tindakan?.catatan || 'Registrasi kartu Hilang',
+        petugas: latestSig?.namaPetugasGA || 'Tindakan Kartu', updatedAt: latestIsLost ? sigTime(latestSig) : tanggal,
+        variant, keterangan: latestSig?.catatan || 'Registrasi kartu Hilang',
       });
     }
     return [...own, ...synthetic];
   }, [rawAll, registrationCards, isVisitor, variant]);
 
-  const auditState = useMemo(() => resolveAccessCardAuditState(entries), [entries]);
+  // Period state as of exportTo: prior unreturned/rusak/hilang stays
+  // visible despite the period start, same as Excel.
+  const auditState = useMemo(() => resolveAccessCardAuditState(entries.filter((e) => { const d = accessAuditDateOf(e); return d && (!exportTo || d <= exportTo); }), { asOf: exportTo }), [entries, exportTo]);
   const { activeLoans } = auditState;
   const fisikKpi = { total: TOTAL_ACCESS_CARDS, ada: auditState.adaDiPos, rusakHilang: auditState.rusakHilang };
   const pasienKpi = useMemo(() => {
@@ -205,18 +224,19 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
     saveLocalCollection('accessCardAudits', combined);
   };
   // Audit Hilang sets the registration card Hilang (own variant only).
-  const setRegistrationLost = (cardNumber: string) => {
+  const setRegistrationStatus = (cardNumber: string, status: string) => {
     const db = loadLocalErpDb();
     let changed = false;
     db.accessCards = (db.accessCards || []).map((c: any) => {
-      if (c.cardNumber === cardNumber && isVisitorCardNotes(c.notes) === isVisitor && c.status !== 'Lost') {
+      if (c.cardNumber === cardNumber && isVisitorCardNotes(c.notes) === isVisitor && c.status !== status) {
         changed = true;
-        return { ...c, status: 'Lost' };
+        return { ...c, status };
       }
       return c;
     });
-    if (changed) { saveLocalErpDb(db, 'access-card-audit-lost'); setRegistrationCards(db.accessCards); }
+    if (changed) { saveLocalErpDb(db, 'access-card-audit-status'); setRegistrationCards(db.accessCards); }
   };
+  const setRegistrationLost = (cardNumber: string) => setRegistrationStatus(cardNumber, 'Lost');
 
   const handleFloorChange = (floor: AccessFloor) => {
     setSelectedFloor(floor);
@@ -238,7 +258,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
     };
     // Keep fisik history (newest determines category); save on fresh data.
     persistStructured([record, ...freshOwnEntries()]);
-    if (statusFisik === 'Hilang') setRegistrationLost(selectedCard);
+    if (statusFisik === 'Hilang') setRegistrationLost(selectedCard); else if (statusFisik === 'Ada') setRegistrationStatus(selectedCard, 'Active');
     showNotice(`Status kartu ${selectedCard} (Lantai ${selectedFloor}) disimpan: ${statusFisik}`);
   };
 
@@ -246,6 +266,9 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
     e.preventDefault();
     if (!pasienRmNama.trim() || !pasienRuang.trim() || !pasienTanggal) return;
     const { noRm, namaPasien } = parseRmAndName(pasienRmNama);
+    const freshForDedupe = freshOwnEntries();
+    const duplicate = freshForDedupe.some((x) => x.kind === 'pasien' && x.cardNumber === pasienCard && x.returned !== 'true' && String(x.noRm || '').trim().toLowerCase() === noRm.trim().toLowerCase() && (x.tanggalPeminjaman || '').slice(0, 10) === pasienTanggal && (x.statusFisik || 'Ada') === pasienStatusFisik);
+    if (duplicate) { showNotice('Kartu pasien ini sudah tercatat, tidak disimpan dobel.'); return; }
     const record: AccessCardAuditEntry = {
       id: `aca-p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'pasien',
@@ -262,7 +285,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
       updatedAt: new Date().toISOString(),
     };
     persistStructured([record, ...freshOwnEntries().map((x) => x.kind === 'pasien' && x.cardNumber === pasienCard && x.returned !== 'true' ? { ...x, returned: 'true', tanggalKembali: pasienTanggal, updatedAt: new Date().toISOString() } : x)]);
-    if (pasienStatusFisik === 'Hilang') setRegistrationLost(pasienCard);
+    if (pasienStatusFisik === 'Hilang') setRegistrationLost(pasienCard); else if (pasienStatusFisik === 'Ada') setRegistrationStatus(pasienCard, 'Active');
     setPasienRmNama('');
     setPasienRuang('');
     showNotice(`Kartu ${cardLabel.toLowerCase()} ${pasienCard} dicatat berada di pasien/user.`);
@@ -289,14 +312,31 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
     persistStructured(freshOwnEntries().filter((x) => x.id !== id));
   };
 
+  const exportRangeReversed = Boolean(exportFrom && exportTo && exportFrom > exportTo);
   const handleExportExcel = async () => {
+    if (exportRangeReversed) { showNotice('Rentang tanggal audit terbalik: tanggal awal tidak boleh setelah tanggal akhir.'); return; }
     setExporting(true);
     try {
-      await exportAccessCardAuditExcel({ entries, userName, variant });
+      await exportAccessCardAuditExcel({ entries, userName, variant, from: exportFrom, to: exportTo });
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Export Excel gagal.');
     } finally {
       setExporting(false);
     }
   };
+  const renderExportControls = () => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Filter tanggal (dd/mm/yy)</span>
+      <MayapadaDatePicker value={exportFrom} onChange={setExportFrom} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+      <span className="text-xs">-</span>
+      <MayapadaDatePicker value={exportTo} onChange={setExportTo} className="w-[118px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+      {exportRangeReversed && <span className="text-[11px] font-semibold text-rose-600">Rentang tanggal terbalik</span>}
+      <button type="button" disabled={exporting || exportRangeReversed} onClick={handleExportExcel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60">
+        <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
+        <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
+      </button>
+    </div>
+  );
 
   const floorCardOptions = ACCESS_CARDS_BY_FLOOR[selectedFloor];
 
@@ -542,15 +582,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
                   <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 dark:bg-slate-600" /> Belum Diaudit
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
-                <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
-              </button>
+              {renderExportControls()}
             </div>
 
             <div className="space-y-2">
@@ -730,15 +762,7 @@ export function AccessCardAuditWorkspace({ userName, variant = 'akses' }: Access
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Daftar Kartu {cardLabel} Berada di Pasien / User ({activeLoans.length})
               </h2>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-[#00A859]" />
-                <span>{exporting ? 'Menyiapkan...' : 'Export Excel'}</span>
-              </button>
+              {renderExportControls()}
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">

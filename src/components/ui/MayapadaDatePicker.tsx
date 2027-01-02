@@ -1,4 +1,5 @@
 import { Calendar as CalendarIcon, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { jakartaTodayIso } from '../../utils/jakartaDate';
 import {
   useCallback,
   useEffect,
@@ -52,11 +53,8 @@ const MONTH_NAMES = [
 const WEEKDAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'] as const;
 
 function getTodayIsoLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  // Hari ini Asia/Jakarta, bukan timezone perangkat.
+  return jakartaTodayIso();
 }
 
 function normalizeIsoDate(raw?: string): string {

@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { formatJakartaTimestamp, jakartaTodayIso } from './jakartaDate';
 import { PDFDocument } from 'pdf-lib';
 import type {
   AssetMaintenanceRecord,
@@ -61,8 +62,7 @@ function formatDdMmYyyy(iso?: string): string {
 }
 
 function formatPrintTimestamp(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return formatJakartaTimestamp(now);
 }
 
 function sanitizePdfText(raw?: string): string {
@@ -215,7 +215,7 @@ function buildDisposalTimeline(
   const disposalDate =
     disposalData.tanggalPemusnahan ||
     disposalData.tanggalPemeriksaan ||
-    new Date().toISOString().slice(0, 10);
+    jakartaTodayIso();
   const nomorBa = sanitizePdfText(disposalData.nomorBeritaAcara || disposalData.reportNumber);
   const alasan = sanitizePdfText(disposalData.alasan || disposalData.reason || 'Penghapusan Aset Non-Medis');
   const unitPemilik = sanitizePdfText(

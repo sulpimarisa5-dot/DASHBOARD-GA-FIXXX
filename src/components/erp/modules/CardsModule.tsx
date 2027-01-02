@@ -91,7 +91,7 @@ function formatExpirationDisplay(value: string): string {
 
 function parseNoteValue(notes: string | undefined, label: string): string {
   const m = (notes || '').match(new RegExp(label + ': ([^|]+)'));
-  return m ? m[1].trim() : '';
+  return m ? m[1].replace(/¦/g, '|').trim() : '';
 }
 
 function cardJenisKendaraan(c: { notes?: string; departmentName?: string }): string {
@@ -117,10 +117,31 @@ function matchesLantaiFilter(c: Parameters<typeof cardLantai>[0], filter: string
 }
 
 function collectKehilanganEntries(text: string | undefined, into: Map<number, string>): void {
-  for (const m of (text || '').matchAll(/Kehilangan (\d+): ([^|]+)/g)) {
-    const value = m[2].trim();
+  // Only a whole notes segment counts. Free text inside a Kehilangan value
+  // that merely mentions "Kehilangan 2: ..." must not create a locked
+  // Kehilangan 2 entry. '¦' encodes a literal '|' inside a value.
+  for (const segment of (text || '').split(' | ')) {
+    const m = segment.trim().match(/^Kehilangan (\d+): (.+)$/);
+    if (!m) continue;
+    const value = m[2].replace(/¦/g, '|').trim();
     if (value) into.set(Number(m[1]), value);
   }
+}
+const encodeNoteValue = (v: string) => String(v || '').replace(/\|/g, '¦');
+const decodeNoteValue = (v: string) => String(v || '').replace(/¦/g, '|');
+export function cardStatusLabel(status?: string): string {
+  return status === 'Lost' ? 'Hilang' : status === 'Active' ? 'Aktif' : status === 'Blocked' ? 'Diblokir' : status === 'Returned' ? 'Dikembalikan' : 'Tidak Aktif';
+}
+function sigEventTime(sig: Record<string, string>): string {
+  if (sig.tanggal) return sig.tanggal;
+  const ms = String(sig.id || '').match(/sig-(?:action-)?(\d{12,})/);
+  if (ms) return new Date(Number(ms[1])).toISOString();
+  return sig.tanggalSerahTerima || '';
+}
+function sigStatus(sig: Record<string, string>): string {
+  if (sig.mode === 'tindakan') return sig.action === 'lost' ? 'Lost' : sig.action === 'deactivate' ? 'Inactive' : 'Active';
+  if (sig.mode === 'kehilangan') return 'Lost';
+  return 'Active';
 }
 
 function collectKehilanganFromSignature(
@@ -135,6 +156,7 @@ function collectKehilanganFromSignature(
           const text = String(value || '').trim();
           if (text) into.set(i + 1, text);
         });
+        return; // JSON is authoritative; notes free text adds nothing.
       }
     } catch {
       // Abaikan data lama yang bukan JSON; catatan teks di bawah tetap dibaca.
@@ -362,23 +384,25 @@ export function CardsModule({
   const cardSortTime = (c: ParkingCardRecord | AccessCardRecord) => {
     const sigTime = cardSignatures
       .filter((sig) => sigMatchesCardNumber(sig, c.cardNumber, kind === 'parking' ? cardJenisKendaraan(c) : undefined))
-      .map((sig) => sig.tanggal || sig.tanggalSerahTerima || '')
+      .map((sig) => sigEventTime(sig))
       .sort()
       .pop() || '';
     const histTime = history.filter((h) => h.cardId === c.id).map((h) => h.createdAt || '').sort().pop() || '';
     return [sigTime, histTime, cardEventTime(c)].sort().pop() || '';
   };
-  const canonicalStatus = (group: Array<ParkingCardRecord | AccessCardRecord>) => {
-    // Status conflict between duplicate rows: newest event wins.
+  const canonicalStatus = (group: Array<ParkingCardRecord | AccessCardRecord>, sigs: Array<Record<string, string>> = cardSignatures) => {
     const rep = group[0];
-    const tindakan = cardSignatures
-      .filter((sig) => sig.mode === 'tindakan' && sigMatchesCardNumber(sig, rep.cardNumber, kind === 'parking' ? cardJenisKendaraan(rep) : undefined))
-      .sort((a, b) => `${a.tanggal || ''}|${a.id || ''}`.localeCompare(`${b.tanggal || ''}|${b.id || ''}`))
-      .pop();
+    const events = sigs
+      .filter((sig) => sigMatchesCardNumber(sig, rep.cardNumber, kind === 'parking' ? cardJenisKendaraan(rep) : undefined))
+      .sort((a, b) => `${sigEventTime(a)}|${a.id || ''}`.localeCompare(`${sigEventTime(b)}|${b.id || ''}`));
+    const latestEvent = events[events.length - 1];
+    const statuses = [...new Set(group.map((c) => c.status))];
+    // Unanimous row status wins over an older registration event (e.g. an
+    // audit Hilang with no signature event). Conflicting duplicate rows
+    // (stale sync resurrecting an old owner row) follow the latest event.
+    if (statuses.length === 1) return statuses[0];
+    if (latestEvent) return sigStatus(latestEvent);
     const latestCard = [...group].sort((a, b) => `${cardSortTime(a)}|${a.id}`.localeCompare(`${cardSortTime(b)}|${b.id}`)).pop();
-    if (tindakan && (tindakan.tanggal || '') >= cardSortTime(latestCard as any)) {
-      return tindakan.action === 'lost' ? 'Lost' : tindakan.action === 'deactivate' ? 'Inactive' : 'Active';
-    }
     return latestCard?.status || rep.status;
   };
   const filtered = useMemo(() => {
@@ -392,7 +416,7 @@ export function CardsModule({
     const out: Array<ParkingCardRecord | AccessCardRecord> = [];
     for (const group of groups.values()) {
       const sortedGroup = [...group].sort((a, b) => `${cardSortTime(a)}|${a.id}`.localeCompare(`${cardSortTime(b)}|${b.id}`));
-      let rep = sortedGroup[sortedGroup.length - 1];
+      const rep = sortedGroup[sortedGroup.length - 1];
       if (q) {
         const matches = (c: ParkingCardRecord | AccessCardRecord) => [
           c.cardNumber, c.holderName, c.employeeId, c.departmentName, c.notes, c.status,
@@ -405,8 +429,8 @@ export function CardsModule({
         ].join(' ').toLowerCase().includes(q);
         const matching = sortedGroup.filter(matches);
         if (!matching.length) continue;
-        // Old owner search shows that owner's row; history still covers all.
-        if (!matches(rep)) rep = matching[matching.length - 1];
+        // Old owner is searchable, but the row always shows the current
+        // owner; the old owner's history is in the PDF timeline.
       }
       out.push({ ...rep, status: canonicalStatus(sortedGroup) } as ParkingCardRecord | AccessCardRecord);
     }
@@ -503,9 +527,10 @@ export function CardsModule({
     const freshHistory = freshParkingRes?.history || freshAccessRes?.history || history;
     const freshSigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
     if (registrasiMode === 'penambahan') {
-      const duplicate = kind === 'parking'
-        ? freshParking.some((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan && c.status === 'Active')
-        : freshAccess.some((c) => c.cardNumber === cardNumber && c.status === 'Active' && isVisitorCard(c) === (variant === 'visitor'));
+      const dupGroup = (kind === 'parking'
+        ? freshParking.filter((c) => c.cardNumber === cardNumber && cardJenisKendaraan(c) === jenisKendaraan)
+        : freshAccess.filter((c) => c.cardNumber === cardNumber && isVisitorCard(c) === (variant === 'visitor'))) as Array<ParkingCardRecord | AccessCardRecord>;
+      const duplicate = dupGroup.length > 0 && canonicalStatus(dupGroup, freshSigs) === 'Active';
       if (duplicate) {
         setError(`Nomor kartu ${cardNumber} sudah terdaftar aktif, tidak bisa diregistrasi ulang sebagai Penambahan.`);
         await load();
@@ -553,10 +578,10 @@ export function CardsModule({
           `Jenis Kendaraan: ${jenisKendaraan}`,
           `Tanggal Serah Terima: ${today}`,
           ...(registrasiMode === 'kehilangan'
-            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${entry.value}`)
+            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${encodeNoteValue(entry.value)}`)
             : []),
-          `Pihak Serah: ${namaSerah}`,
-          `Penerima: ${namaTerima}`,
+          `Pihak Serah: ${encodeNoteValue(namaSerah)}`,
+          `Penerima: ${encodeNoteValue(namaTerima)}`,
         ].join(' | ');
         // Kehilangan memakai ulang baris kartu asal (Jenis Kendaraan + No. Kartu
         // yang sama) dan mengubah statusnya menjadi Hilang, bukan membuat
@@ -610,10 +635,10 @@ export function CardsModule({
           `Unit: ${unitName}`,
           `Tanggal Serah Terima: ${today}`,
           ...(registrasiMode === 'kehilangan'
-            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${entry.value}`)
+            ? kehilanganEntries.map((entry) => `Kehilangan ${entry.index}: ${encodeNoteValue(entry.value)}`)
             : []),
-          `Pihak Serah: ${namaSerah}`,
-          `Penerima: ${namaTerima}`,
+          `Pihak Serah: ${encodeNoteValue(namaSerah)}`,
+          `Penerima: ${encodeNoteValue(namaTerima)}`,
         ].join(' | ');
         const sameCard = (c: AccessCardRecord) =>
           c.cardNumber === cardNumber && isVisitorCard(c) === (variant === 'visitor');
@@ -781,45 +806,51 @@ export function CardsModule({
   const latestCardSig = (
     c: ParkingCardRecord | AccessCardRecord,
     predicate: (sig: Record<string, string>) => boolean,
-  ) => cardSignatures.find((sig) => sigMatchesCard(sig, c) && predicate(sig));
-  const earliestRegSig = (c: ParkingCardRecord | AccessCardRecord) =>
-    [...cardSignatures].reverse().find((sig) => sigMatchesCard(sig, c) && sig.mode !== 'tindakan' && sig.mode !== 'kehilangan') ||
-    [...cardSignatures].reverse().find((sig) => sigMatchesCard(sig, c) && sig.mode !== 'tindakan');
+  ) => [...currentOwnerSigs(c)].reverse().find(predicate);
+  const cardSigsSorted = (c: ParkingCardRecord | AccessCardRecord) =>
+    cardSignatures.filter((sig) => sigMatchesCard(sig, c)).sort((a, b) => `${sigEventTime(a)}|${a.id || ''}`.localeCompare(`${sigEventTime(b)}|${b.id || ''}`));
+  // Current owner = latest Penambahan event (reused card), not the first.
+  const currentRegSig = (c: ParkingCardRecord | AccessCardRecord) => {
+    const sigs = cardSigsSorted(c);
+    return [...sigs].reverse().find((sig) => sig.mode !== 'tindakan' && sig.mode !== 'kehilangan') ||
+      [...sigs].reverse().find((sig) => sig.mode !== 'tindakan');
+  };
   const displayTanggalSerahTerima = (c: ParkingCardRecord | AccessCardRecord) =>
-    earliestRegSig(c)?.tanggalSerahTerima ||
+    currentRegSig(c)?.tanggalSerahTerima ||
     parseNote(c.notes, 'Tanggal Serah Terima') ||
     (c as ParkingCardRecord).registrationDate ||
     c.expirationDate;
   const displayNamaSerah = (c: ParkingCardRecord | AccessCardRecord) =>
-    earliestRegSig(c)?.namaSerah ||
+    currentRegSig(c)?.namaSerah ||
     parseNote(c.notes, 'Pihak Serah') ||
     '-';
   const displayNamaTerima = (c: ParkingCardRecord | AccessCardRecord) =>
-    earliestRegSig(c)?.namaTerima ||
+    currentRegSig(c)?.namaTerima ||
     parseNote(c.notes, 'Penerima') ||
     c.holderName ||
     '-';
+  const currentOwnerSigs = (c: ParkingCardRecord | AccessCardRecord) => {
+    const sigs = cardSigsSorted(c);
+    const reg = currentRegSig(c);
+    if (!reg) return sigs;
+    const idx = sigs.indexOf(reg);
+    return idx >= 0 ? sigs.slice(idx) : sigs;
+  };
   const displayKehilangan = (c: ParkingCardRecord | AccessCardRecord) => {
     const entries = new Map<number, string>();
-    collectKehilanganEntries(c.notes, entries);
-    [...history]
-      .reverse()
-      .filter((h) => h.cardId === c.id)
-      .forEach((h) => collectKehilanganEntries(h.notes, entries));
-    [...cardSignatures]
-      .reverse()
-      .filter((sig) => sigMatchesCard(sig, c))
-      .forEach((sig) => collectKehilanganFromSignature(sig, entries));
+    // Only kehilangan of the current owner period, not a previous owner.
+    currentOwnerSigs(c).forEach((sig) => collectKehilanganFromSignature(sig, entries));
+    if (!entries.size && !currentRegSig(c)) {
+      collectKehilanganEntries(c.notes, entries);
+      [...history].reverse().filter((h) => h.cardId === c.id).forEach((h) => collectKehilanganEntries(h.notes, entries));
+    }
     if (!entries.size) return '-';
-    return [...entries.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([index, value]) => `Kehilangan ${index}: ${value}`)
-      .join(', ');
+    return [...entries.entries()].sort((a, b) => a[0] - b[0]).map(([index, value]) => `Kehilangan ${index}: ${value}`).join(', ');
   };
   const displayCatatan = (c: ParkingCardRecord | AccessCardRecord) => {
     const kehilangan = displayKehilangan(c);
-    const tindakanNotes = [...new Set([...cardSignatures].reverse().filter((sig) => sigMatchesCard(sig, c) && sig.mode === 'tindakan' && sig.catatan).map((sig) => sig.catatan))];
-    const parts = [kehilangan !== '-' ? kehilangan : '', ...tindakanNotes].filter(Boolean);
+    const tindakan = [...currentOwnerSigs(c)].reverse().find((sig) => sig.mode === 'tindakan' && sig.catatan);
+    const parts = [kehilangan !== '-' ? kehilangan : '', tindakan?.catatan || ''].filter(Boolean);
     return parts.length ? parts.join(' | ') : '-';
   };
   const openHistoryView=(c:any)=>{
@@ -838,7 +869,7 @@ export function CardsModule({
       const catatan=sig.mode==='tindakan' ? (sig.catatan||'-') : (kehilanganEntries.size?[...kehilanganEntries.entries()].sort((a,b)=>a[0]-b[0]).map(([i,v])=>`Kehilangan ${i}: ${v}`).join(', '):'-');
       return {
         tanggal:fmtDdMmYyyy(iso||displayTanggalSerahTerima(c)),
-        sortKey: sig.tanggal || `${iso}|${sig.id||idx}`,
+        sortKey: sigEventTime(sig) || `${iso}|${sig.id||idx}`,
         jenis:isAccess?(sig.unit||jenis):jenis,
         unit:isAccess?(sig.unit||jenis):undefined,
         noKartu:c.cardNumber,
@@ -866,7 +897,7 @@ export function CardsModule({
       const dupTerima = parseNote(dup.notes, 'Penerima') || dup.holderName || '';
       const already = rowsH.some((r: any) => r.mode === 'Penambahan' && r.tanggal === fmtDdMmYyyy(dupDate) && (r.terima === dupTerima || r.serah === dupSerah));
       if (!already && (dupSerah || dupTerima)) {
-        rowsH.push({ tanggal: fmtDdMmYyyy(dupDate), sortKey: dupDate, jenis, unit: isAccess ? jenis : undefined, noKartu: c.cardNumber, serah: dupSerah || '-', terima: dupTerima || '-', status: 'Active', currentStatus: c.status, currentCatatan: displayCatatan(c), catatan: '-', kehilanganEntries: [], eventOrder: 0, ttdSerah: '', ttdTerima: '', mode: 'Penambahan', variant: isAccess ? (variant === 'visitor' ? 'visitor' as const : 'akses' as const) : undefined } as any);
+        rowsH.push({ tanggal: fmtDdMmYyyy(dupDate), sortKey: dupDate, jenis, unit: isAccess ? jenis : undefined, noKartu: c.cardNumber, serah: dupSerah || '-', terima: dupTerima || '-', status: dup.status || 'Active', currentStatus: c.status, currentCatatan: displayCatatan(c), catatan: '-', kehilanganEntries: [], eventOrder: 0, ttdSerah: '', ttdTerima: '', mode: 'Penambahan', variant: isAccess ? (variant === 'visitor' ? 'visitor' as const : 'akses' as const) : undefined } as any);
       }
     }
     setHistoryView({jenis,noKartu:c.cardNumber,rows:rowsH,isAccess,isVisitor:variant==='visitor'});
@@ -906,7 +937,7 @@ export function CardsModule({
           'No. Kartu': c.cardNumber,
           'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
           'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
-          Status: c.status,
+          Status: cardStatusLabel(c.status),
           Catatan: displayCatatan(c),
         })),
         { generatedBy: userName },
@@ -922,7 +953,7 @@ export function CardsModule({
           'No. Kartu': c.cardNumber,
           'Nama Pihak Serah': displayNamaSerah(c) === '-' ? '' : displayNamaSerah(c),
           'Nama Pihak Penerima': displayNamaTerima(c) === '-' ? '' : displayNamaTerima(c),
-          Status: c.status,
+          Status: cardStatusLabel(c.status),
           Catatan: displayCatatan(c),
         })),
         { generatedBy: userName },
@@ -1182,7 +1213,7 @@ export function CardsModule({
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
                       <td className="px-4 py-3">{displayNamaSerah(c)}</td>
                       <td className="px-4 py-3">{displayNamaTerima(c)}</td>
-                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{cardStatusLabel(c.status)}</span></td>
                       <td className="px-4 py-3">{displayCatatan(c)}</td>
                       </>) : (<>
                       <td className="px-4 py-3">{fmtDdMmYyyy(displayTanggalSerahTerima(c))}</td>
@@ -1190,7 +1221,7 @@ export function CardsModule({
                       <td className="px-4 py-3 font-mono font-semibold text-blue-600 dark:text-sky-400">{c.cardNumber}</td>
                       <td className="px-4 py-3">{displayNamaSerah(c)}</td>
                       <td className="px-4 py-3">{displayNamaTerima(c)}</td>
-                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{c.status}</span></td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusColor(c.status)}`}>{cardStatusLabel(c.status)}</span></td>
                       <td className="px-4 py-3">{displayCatatan(c)}</td>
                       </>)}
                       <td className="px-4 py-3 text-center">

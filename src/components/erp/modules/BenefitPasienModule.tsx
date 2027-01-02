@@ -1,6 +1,6 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { ArrowLeftRight, HeartHandshake } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { loadLocalCollection, loadLocalErpDb, saveLocalCollection } from '../../../utils/localErpStore';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import {
@@ -74,6 +74,24 @@ const HISTORY_COLUMNS = [
   'Nama Petugas Kasir',
 ] as const;
 
+// Cards whose determining audit is Rusak/Hilang are excluded from Benefit
+// RWI until a newer Ada audit (fisik or pasien) clears them.
+export function rusakHilangParkingKeys(audits: Array<Record<string, string>>): Set<string> {
+  const byCard = new Map<string, Array<Record<string, string>>>();
+  for (const e of audits || []) {
+    if ((e.kind !== 'fisik' && e.kind !== 'pasien') || !e.cardNumber) continue;
+    const key = `${e.vehicleType}|${String(e.cardNumber).trim()}`;
+    byCard.set(key, [...(byCard.get(key) || []), e]);
+  }
+  const out = new Set<string>();
+  for (const [key, list] of byCard) {
+    const sorted = [...list].sort((a, b) => `${(b.tanggalAudit || b.updatedAt || '').slice(0, 10)}|${b.updatedAt || ''}|${b.id || ''}`.localeCompare(`${(a.tanggalAudit || a.updatedAt || '').slice(0, 10)}|${a.updatedAt || ''}|${a.id || ''}`));
+    const determining = sorted[0];
+    if (determining.statusFisik === 'Rusak' || determining.statusFisik === 'Hilang') out.add(key);
+  }
+  return out;
+}
+
 export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pulang' }) {
   const isRwi = section === 'rwi';
   const [noPendaftaran, setNoPendaftaran] = useState('');
@@ -103,6 +121,8 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   const [exportTo, setExportTo] = useState(todayIso());
   const [saved, setSaved] = useState<Array<Record<string, string>>>(() => loadLocalCollection('benefitParkirForms'));
   const [activeParkingCards, setActiveParkingCards] = useState<Array<Record<string,string>>>(() => (loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active') as any);
+  const [parkingAudits, setParkingAudits] = useState<Array<Record<string,string>>>(() => loadLocalCollection('parkingCardAudits'));
+  const submittingRef = useRef(false);
 
   // Keep real-time Tanggal Penyerahan always synced to today's date
   useEffect(() => {
@@ -120,6 +140,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       if (true) {
         setSaved(loadLocalCollection('benefitParkirForms'));
         setActiveParkingCards((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active') as any);
+        setParkingAudits(loadLocalCollection('parkingCardAudits'));
       }
     };
     window.addEventListener('mhkn-ga-data-mutated', onRemote);
@@ -162,9 +183,14 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    try { submitInner(); } finally { submittingRef.current = false; }
+  };
+  const submitInner = () => {
     setError('');
     if (isRwi && saved.some((r)=>r.section==='rwi' && r.noPendaftaran===noPendaftaran.trim() && r.noRm===noRm.trim())) return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
-    if (isRwi && hasParkingCard) { const chosen=[nomorKartu].filter(Boolean); const freshSaved=loadLocalCollection<Record<string,string>>('benefitParkirForms'); const used=new Set(freshSaved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean))); const active=new Set((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active' && String(c.departmentName||c.notes||'').toLowerCase().includes(jenisKendaraan.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim())); if(chosen.some((c)=>used.has(c)||!active.has(c))) return setError('Nomor Kartu Parkir sudah terpakai atau tidak aktif, pilih nomor lain.'); }
+    if (isRwi && hasParkingCard) { const chosen=[nomorKartu].filter(Boolean); const freshSaved=loadLocalCollection<Record<string,string>>('benefitParkirForms'); const used=new Set(freshSaved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean))); const active=new Set((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active' && String(c.departmentName||c.notes||'').toLowerCase().includes(jenisKendaraan.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim())); const rusak=rusakHilangParkingKeys(loadLocalCollection<Record<string,string>>('parkingCardAudits')); if(chosen.some((c)=>used.has(c)||!active.has(c)||rusak.has(`${jenisKendaraan}|${c.trim()}`))) return setError('Nomor Kartu Parkir sudah terpakai, tidak aktif, atau Rusak/Hilang (belum ada audit Ada), pilih nomor lain.'); }
     if (!isRwi && !foundRecord) {
       return setError('Data pasien RWI tidak ditemukan.');
     }
@@ -201,7 +227,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
       section,
     };
     const freshSaved = loadLocalCollection<Record<string, string>>('benefitParkirForms');
-    if (isRwi && freshSaved.some((r) => r.section === 'rwi' && r.noPendaftaran === record.noPendaftaran && r.noRm === record.noRm)) {
+    if (isRwi && freshSaved.some((r) => r.section === 'rwi' && ((record.noPendaftaran && r.noPendaftaran === record.noPendaftaran) || (record.noRm && r.noRm === record.noRm)))) {
       setSaved(freshSaved);
       return setError('Data pasien sudah ada di Riwayat Rawat Inap, tidak bisa double input.');
     }
@@ -264,7 +290,7 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
   };
 
   const usedParkingCards = new Set(saved.filter((r)=>r.section==='rwi' && r.jenisKendaraan===jenisKendaraan).flatMap((r)=>[r.nomorKartu,r.nomorKartu2].filter(Boolean)));
-  const parkingCardOptions = (vehicleType: string) => [...new Set(activeParkingCards.filter((c:any)=>!vehicleType || String(c.departmentName||c.notes||'').toLowerCase().includes(vehicleType.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim()).filter(Boolean))].sort();
+  const parkingCardOptions = (vehicleType: string) => { const rusak=rusakHilangParkingKeys(parkingAudits); return [...new Set(activeParkingCards.filter((c:any)=>!vehicleType || String(c.departmentName||c.notes||'').toLowerCase().includes(vehicleType.toLowerCase())).map((c:any)=>String(c.cardNumber||'').trim()).filter((num:string)=>Boolean(num)&&!rusak.has(`${vehicleType}|${num}`)))].sort(); };
   const sectionRecords = saved.filter((r) => r.section === section);
   const historyColumns = isRwi ? [...HISTORY_COLUMNS] : [...HISTORY_COLUMNS, 'Status', 'Aksi'];
   const pulangRecords = (()=>{ const pulang=saved.filter((r)=>r.section==='pulang'); const keys=new Set(pulang.map((r)=>`${r.noPendaftaran}|${r.noRm}`)); const berjalan=saved.filter((r)=>r.section==='rwi' && !keys.has(`${r.noPendaftaran}|${r.noRm}`)); return [...berjalan, ...pulang]; })();
@@ -579,12 +605,17 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
         <section className="glass-raised rounded-2xl border border-white/90 dark:border-sky-400/20 p-5 sm:p-6">
           <form className="grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={(e) => {
             e.preventDefault();
+            if (submittingRef.current) return;
+            submittingRef.current = true;
+            try {
             const a = new Date(`${realTimeDate}T00:00:00`); const b = new Date(`${tglKembali}T00:00:00`);
             const totalHari = String(Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000)) + 1);
             if(!noPendaftaran || !noRm || !foundRecord) { setError('Data pasien RWI tidak ditemukan.'); return; } const record: Record<string, string> = { id: `bp-${Date.now().toString(36)}`, noPendaftaran, nama, noRm, jenisKartu, deposit, tanggal: realTimeDate, jenisKendaraan, nopol, nopolGanjil, nopolGenap, nomorKartu, nomorKartu2, noRuangan, noKamar: noRuangan, keterangan: ketPulang, petugas, tanggalPenerimaanKembali: tglKembali, totalHari, namaPetugasKasir: petugasKasir, section };
             const freshSaved = loadLocalCollection<Record<string, string>>('benefitParkirForms');
             if (freshSaved.some((r)=>r.section==='pulang' && r.noPendaftaran===noPendaftaran && r.noRm===noRm && (r.tanggal||'')===realTimeDate)) { setSaved(freshSaved); setError('Data pasien pulang sudah ada, tidak bisa double input.'); return; }
+            if (!freshSaved.some((r)=>r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm)) { setSaved(freshSaved); setError('Data pasien RWI sudah tidak ada / sudah pulang, tidak bisa double input.'); return; }
             const next = [record, ...freshSaved.filter((r)=>!(r.section==='rwi' && r.noPendaftaran===noPendaftaran && r.noRm===noRm))]; setSaved(next); saveLocalCollection('benefitParkirForms', next); setShowNext(false); setFoundRecord(false); setSearchQuery('');
+            } finally { submittingRef.current = false; }
           }}>
             <div><label className="block text-xs font-semibold mb-1">Tanggal Penerimaan Kembali</label><MayapadaDatePicker required min={realTimeDate} value={tglKembali} onChange={(val) => setTglKembali(val < realTimeDate ? realTimeDate : val)} className={inputCls} /></div>
             <div><label className="block text-xs font-semibold mb-1">Total Hari</label><input readOnly value={Math.max(0, Math.round((new Date(`${tglKembali}T00:00:00`).getTime() - new Date(`${realTimeDate}T00:00:00`).getTime()) / 86400000)) + 1} className={`${inputCls} bg-slate-100 dark:bg-slate-800 cursor-not-allowed`} /></div>

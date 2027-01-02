@@ -242,6 +242,10 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const sigs = loadLocalCollection<Record<string, string>>('parkingCardSignatures');
     const out: ParkingCardAuditEntry[] = [];
     const seen = new Set<string>();
+    const sigTime = (sig: Record<string, string>) => {
+      const ms = String(sig.id || '').match(/sig-(?:action-)?(\d{12,})/);
+      return sig.tanggal || (ms ? new Date(Number(ms[1])).toISOString() : sig.tanggalSerahTerima || '');
+    };
     for (const c of parkingCards) {
       if (c.status !== 'Lost') continue;
       const jenis = (c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName;
@@ -249,14 +253,22 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
       const key = makeCardKey(jenis, c.cardNumber);
       if (seen.has(key)) continue;
       seen.add(key);
-      const tindakan = sigs.find((sig) => sig.kind === 'parking' && sig.cardNumber === c.cardNumber && sig.jenisKendaraan === jenis && sig.mode === 'tindakan' && sig.action === 'lost');
-      const kehilanganSig = sigs.find((sig) => sig.kind === 'parking' && sig.cardNumber === c.cardNumber && sig.jenisKendaraan === jenis && sig.mode === 'kehilangan');
-      const tanggal = String(tindakan?.tanggal || kehilanganSig?.tanggalSerahTerima || (c.notes || '').match(/Tanggal Serah Terima: ([^|]+)/)?.[1]?.trim() || c.registrationDate || '').slice(0, 10);
+      // Latest registration event decides: if it is Penambahan/Aktif, the
+      // Lost status came from an audit entry, which determines the card
+      // itself (no synthetic row with an old kehilangan date overriding a
+      // newer Ada di Pasien audit). Only a latest Hilang event synthesizes.
+      const cardSigs = sigs
+        .filter((sig) => sig.kind === 'parking' && sig.cardNumber === c.cardNumber && sig.jenisKendaraan === jenis)
+        .sort((a, b) => `${sigTime(a)}|${a.id || ''}`.localeCompare(`${sigTime(b)}|${b.id || ''}`));
+      const latestSig = cardSigs[cardSigs.length - 1];
+      const latestIsLost = latestSig && (latestSig.mode === 'kehilangan' || (latestSig.mode === 'tindakan' && latestSig.action === 'lost'));
+      if (latestSig && !latestIsLost) continue;
+      const tanggal = String((latestIsLost ? sigTime(latestSig) : '') || (c.notes || '').match(/Tanggal Serah Terima: ([^|]+)/)?.[1]?.trim() || c.registrationDate || '').slice(0, 10);
       out.push({
         id: `synthetic-lost-${key}`, kind: 'fisik', vehicleType: jenis, cardNumber: c.cardNumber,
         statusFisik: 'Hilang', tanggalAudit: tanggal || getTodayIso(),
-        petugas: tindakan?.namaPetugasGA || 'Tindakan Kartu', updatedAt: tindakan?.tanggal || tanggal,
-        keterangan: tindakan?.catatan || 'Registrasi kartu Hilang',
+        petugas: latestSig?.namaPetugasGA || 'Tindakan Kartu', updatedAt: latestIsLost ? sigTime(latestSig) : tanggal,
+        keterangan: latestSig?.catatan || 'Registrasi kartu Hilang',
       });
     }
     return out;
@@ -273,14 +285,14 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
   const { registMap, pasienMap, rusakHilangMap, categoryMap, benefitLoanKeys, activeLoans } =
     auditState;
   const periodState = useMemo(() => {
-    const periodEntries = allEntries.filter((e) => { const d = parkingAuditDateOf(e); return d && (!exportFrom || d >= exportFrom) && (!exportTo || d <= exportTo); });
+    const periodEntries = allEntries.filter((e) => { const d = parkingAuditDateOf(e); return d && (!exportTo || d <= exportTo); }); // prior unreturned/rusak/hilang stays visible in the period
     const periodBenefit = benefitRecords.filter((r:any)=>!exportTo || String(r.tanggal||'').slice(0,10)<=exportTo).map((r:any)=> r.section==='pulang' && exportTo && String(r.tanggalPenerimaanKembali||r.tanggalKembali||'').slice(0,10)>exportTo ? {...r,section:'rwi'} : r);
     return resolveParkingCardAuditState(periodEntries, { benefitRecords: periodBenefit, registeredCardKeys: registeredKeys, asOf: exportTo });
   }, [allEntries, benefitRecords, registeredKeys, exportFrom, exportTo]);
   const fisikKpi = {
     total: registeredKeys.size,
-    ada: registMap.size,
-    rusakHilang: rusakHilangMap.size,
+    ada: periodState.registMap.size,
+    rusakHilang: periodState.rusakHilangMap.size,
   };
 
   const showNotice = (msg: string) => {
@@ -288,21 +300,28 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     window.setTimeout(() => setFeedback(null), 2800);
   };
 
-  const setRegistrationLost = (vehicleType: 'Mobil' | 'Motor', cardNumber: string) => {
+  const setRegistrationStatus = (vehicleType: 'Mobil' | 'Motor', cardNumber: string, status: string) => {
     const db = loadLocalErpDb();
     let changed = false;
     db.parkingCards = (db.parkingCards || []).map((c: any) => {
       const jenis = (c.notes || '').match(/Jenis Kendaraan: ([^|]+)/)?.[1]?.trim() || c.departmentName;
-      if (jenis === vehicleType && c.cardNumber === cardNumber && c.status !== 'Lost') { changed = true; return { ...c, status: 'Lost' }; }
+      if (jenis === vehicleType && c.cardNumber === cardNumber && c.status !== status) { changed = true; return { ...c, status }; }
       return c;
     });
-    if (changed) { saveLocalErpDb(db, 'parking-card-audit-lost'); setParkingCards(db.parkingCards); }
+    if (changed) { saveLocalErpDb(db, 'parking-card-audit-status'); setParkingCards(db.parkingCards); }
   };
+  const setRegistrationLost = (vehicleType: 'Mobil' | 'Motor', cardNumber: string) => setRegistrationStatus(vehicleType, cardNumber, 'Lost');
   const handleSaveFisik = (e: React.FormEvent) => {
     e.preventDefault();
     if (!fisikCardOptions.includes(fisikCard)) {
-      showNotice('No. RWI tidak ada di daftar Ada di Regist (mungkin sedang di Benefit RWI), pilih nomor lain.');
-      return;
+      // A Rusak/Hilang registered card (not out in Benefit RWI) may still be
+      // audited Ada via its tile; that Ada audit is what clears Rusak/Hilang.
+      const key = makeCardKey(fisikType, fisikCard);
+      const inBenefit = benefitRwi.some((r: any) => r.jenisKendaraan === fisikType && benefitParkingCards(r).some((c) => makeCardKey(fisikType, c.cardNumber) === key));
+      if (!registeredKeys.has(key) || inBenefit) {
+        showNotice('No. RWI tidak ada di daftar Ada di Regist (mungkin sedang di Benefit RWI), pilih nomor lain.');
+        return;
+      }
     }
     const record: ParkingCardAuditEntry = {
       id: `pca-f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -320,7 +339,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const next = [record, ...(fresh.length ? fresh : entries)];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
-    if (fisikStatus === 'Hilang') setRegistrationLost(fisikType, fisikCard);
+    if (fisikStatus === 'Hilang') setRegistrationLost(fisikType, fisikCard); else if (fisikStatus === 'Ada') setRegistrationStatus(fisikType, fisikCard, 'Active');
     showNotice(`Status ${fisikType} ${fisikCard} disimpan: ${fisikStatus}`);
   };
 
@@ -352,6 +371,9 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
           // loan returned manually or via Benefit Pulang) is not a duplicate.
           const sameLoan = (x.tanggalPeminjaman || '').slice(0, 10) === String(matchedBenefit.tanggal || pasienTanggal).slice(0, 10);
           const closed = x.returned === 'true' || Boolean(benefitReturnForEntry(x, freshBenefit));
+          // Same loan + same status = double. A changed status (e.g. Rusak
+          // then Ada) is a new audit that supersedes, not a double.
+          if (sameLoan && (x.statusFisik || 'Ada') !== pasienStatusFisik && !closed) return false;
           return sameLoan || !closed;
         })
         .map((x) => makeCardKey(x.vehicleType, x.cardNumber)),
@@ -406,7 +428,7 @@ export function ParkingCardAuditWorkspace({ userName }: ParkingCardAuditWorkspac
     const next = [...records, ...closedBase];
     setEntries(next);
     saveLocalCollection('parkingCardAudits', next);
-    if (pasienStatusFisik === 'Hilang') records.forEach((r) => setRegistrationLost(r.vehicleType, r.cardNumber));
+    if (pasienStatusFisik === 'Hilang') records.forEach((r) => setRegistrationLost(r.vehicleType, r.cardNumber)); else if (pasienStatusFisik === 'Ada') records.forEach((r) => setRegistrationStatus(r.vehicleType, r.cardNumber, 'Active'));
     // Clear the whole form after Simpan.
     setPasienNoRm('');
     setPasienRmNama('');

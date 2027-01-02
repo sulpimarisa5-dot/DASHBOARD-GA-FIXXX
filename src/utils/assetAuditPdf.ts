@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { formatJakartaTimestamp, jakartaTodayIso } from './jakartaDate';
 import type {
   AssetMaintenanceRecord,
   AssetRecord,
@@ -94,13 +95,12 @@ function fmtDateId(iso?: string): string {
 }
 
 function fmtPrintTimestamp(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return formatJakartaTimestamp(now);
 }
 
 function fmtCompactDate(iso?: string): string {
   const clean = (iso || '').slice(0, 10).replace(/-/g, '');
-  return clean.length === 8 ? clean : fmtCompactDate(new Date().toISOString());
+  return clean.length === 8 ? clean : jakartaTodayIso().replace(/-/g, '');
 }
 
 function sanitizeFilePart(raw: string): string {

@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { formatJakartaLongDate } from './jakartaDate';
 import type { VehicleCardUsageRecord } from '../types/erp';
 
 const COLORS = {
@@ -211,12 +212,10 @@ function applySignatureFooter(
   ws: ExcelJS.Worksheet,
   startRow: number,
 ): void {
-  const now = new Date();
-  const months = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
   const dateRow = startRow + 2;
   ws.mergeCells(`A${dateRow}:C${dateRow}`);
   const dateCell = ws.getCell(`A${dateRow}`);
-  dateCell.value = `Jakarta, ${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
+  dateCell.value = `Jakarta, ${formatJakartaLongDate()}`;
   dateCell.font = { name: 'Calibri', size: 10, color: { argb: COLORS.textDark } };
   dateCell.alignment = { vertical: 'middle', horizontal: 'left' };
   ws.getRow(dateRow).height = 18;

@@ -1,9 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { GeneratedReportPayload, MortuaryRecord } from '../types/erp';
+import { formatJakartaLongDate, jakartaTodayIso } from './jakartaDate';
 import { drawMayapadaHeaderBanner, withMayapadaLogo } from './pdfBrandLogo';
-
-function jakartaTodayIso(): string { return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }
 
 function escapeXml(value: string): string {
   return value
@@ -321,7 +320,7 @@ export function exportRowsToPdf(
     if (metadata?.signatureFooter) {
       let y = ((doc as any).lastAutoTable?.finalY ?? 94) + 24;
       if (y > doc.internal.pageSize.getHeight() - 140) { doc.addPage(); y = 48; }
-      const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+      const today = formatJakartaLongDate();
       doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
       doc.text(`Jakarta, ${today}`, 32, y);
       const sig: Array<[string, string, string]> = [
