@@ -34,10 +34,10 @@ let cachedDb: Firestore | null = null;
 let cachedAuth: Auth | null = null;
 let connectionTested = false;
 
+// firestoreDatabaseId opsional: tanpa ID khusus Firestore memakai database
+// bawaan "(default)", jadi ketiadaannya tidak boleh mematikan sinkronisasi.
 export const hasFirestoreConfig = Boolean(
-  firebaseConfig?.projectId &&
-    firebaseConfig?.apiKey &&
-    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId,
+  firebaseConfig?.projectId && firebaseConfig?.apiKey,
 );
 
 function getOrInitApp(): FirebaseApp {
@@ -138,10 +138,10 @@ export function isQuotaExceededError(error: unknown): boolean {
 
 export async function testConnection(): Promise<boolean> {
   if (connectionTested) return true;
-  connectionTested = true;
   if (!hasFirestoreConfig) return false;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    connectionTested = true;
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.toLowerCase().includes('the client is offline')) {
