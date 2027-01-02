@@ -207,7 +207,7 @@ export interface SyncStatusSnapshot {
   lastError: string | null;
   /** Antrean offline tidak muat disimpan ke localStorage (tetap di memori). */
   queuePersistError: boolean;
-  /** Snapshot awal (slices/records/KV global) sudah diterima dari server. */
+  /** Snapshot awal (slices/records/KV global) sudah diterapkan dari server. */
   initialSyncComplete: boolean;
   /** Kelengkapan data device ini: loading/complete/partial/error/local-only. */
   dataCompleteness: 'loading' | 'complete' | 'partial' | 'error' | 'local-only';
@@ -338,49 +338,76 @@ function scheduleRehydrationRestart(): void {
     if (started) restartAllListeners?.();
   }, delay);
 }
-// Kelengkapan snapshot awal per sumber listener. Device baru tidak boleh
-// tampil Live / menimpa cloud sebelum snapshot inti diterima dari server.
-const snapshotSources = new Map<string, { received: boolean; truncated: boolean; error: string | null }>();
+// Kelengkapan snapshot awal per sumber listener. "Received" (snapshot
+// tiba dari server) BUKAN "applied" (isi snapshot selesai diterapkan ke
+// DB lokal/KV lewat snapshotChain, termasuk hidrasi blob): flush dan
+// reconcile hanya boleh jalan setelah applied, karena sebelum itu basis
+// cloud (cloudKnownDocKeys/baseHash/isi lokal) belum mencerminkan server
+// dan op basi / record lokal yang sebenarnya ada di cloud bisa menimpa
+// atau ter-upload ulang membabi buta. Error listener dan timeout TIDAK
+// membuka gerbang; listener di-resubscribe (backoff/online/auth) sampai
+// snapshot server benar-benar diterapkan.
+export interface SnapshotSourceState {
+  received: boolean;
+  applied: boolean;
+  truncated: boolean;
+  error: string | null;
+}
+const snapshotSources = new Map<string, SnapshotSourceState>();
 const CORE_SNAPSHOT_SOURCES = ['slices', 'records-global', 'kv-global'];
-// Gerbang device-baru tidak boleh mengunci antrean selamanya: bila satu
-// query inti error permanen (izin/index) atau snapshot server tidak kunjung
-// tiba, op eksplisit pengguna tetap dikirim setelah batas ini. Status
-// tetap loading/error (bukan Live) sampai snapshot benar-benar diterima,
-// dan guard baseHash di flush tetap menjaga dari save basi.
-const INITIAL_SYNC_GATE_MAX_MS = 20_000;
-let syncStartedAtMs = 0;
-function markSnapshotSource(source: string, patch: Partial<{ received: boolean; truncated: boolean; error: string | null }>): void {
-  const prev = snapshotSources.get(source) ?? { received: false, truncated: false, error: null };
+/** Semua sumber yang disebut sudah menerapkan snapshot server awalnya. */
+export function initialSnapshotsApplied(
+  states: ReadonlyMap<string, SnapshotSourceState>,
+  sources: readonly string[],
+): boolean {
+  return sources.every((src) => states.get(src)?.applied === true);
+}
+/**
+ * Semua sumber applied DAN jendelanya terbukti utuh (tidak terpotong
+ * batas query, tidak error). Hanya dalam keadaan ini ketiadaan dokumen
+ * lokal di snapshot adalah bukti dokumen itu tidak ada di cloud, jadi
+ * hanya ini yang boleh memicu re-upload record lokal yang absen.
+ */
+export function initialSnapshotsComplete(
+  states: ReadonlyMap<string, SnapshotSourceState>,
+  sources: readonly string[],
+): boolean {
+  return sources.every((src) => {
+    const st = states.get(src);
+    return Boolean(st?.applied && !st.truncated && !st.error);
+  });
+}
+let reconcileScheduleTimer: ReturnType<typeof setTimeout> | null = null;
+function markSnapshotSource(source: string, patch: Partial<SnapshotSourceState>): void {
+  const prev = snapshotSources.get(source) ?? { received: false, applied: false, truncated: false, error: null };
   snapshotSources.set(source, { ...prev, ...patch });
   emitSyncStatus();
-  // Snapshot inti lengkap/settled: op yang ditahan gerbang boleh jalan.
+  // Snapshot inti selesai diterapkan: op yang ditahan gerbang boleh jalan.
   if (initialSyncGateOpen() && pendingOfflineQueue.size > 0) scheduleFlush(300);
-  if (initialSyncComplete() && needsQueueReconcile && !queueReconcileDone) {
-    setTimeout(() => reconcileStrandedLocalData(), 300);
+  // Reconcile dicoba lagi tiap ada sumber yang baru applied; di dalamnya
+  // tiap bagian hanya jalan bila sumbernya terbukti lengkap.
+  if (patch.applied && needsQueueReconcile && !queueReconcileDone && !reconcileScheduleTimer) {
+    reconcileScheduleTimer = setTimeout(() => {
+      reconcileScheduleTimer = null;
+      reconcileStrandedLocalData();
+    }, 300);
   }
 }
 function initialSyncComplete(): boolean {
   if (!hasFirestoreConfig) return true;
   if (!started) return false;
-  return CORE_SNAPSHOT_SOURCES.every((src) => snapshotSources.get(src)?.received);
+  return initialSnapshotsApplied(snapshotSources, CORE_SNAPSHOT_SOURCES);
 }
-function initialSyncGateOpen(nowMs: number = Date.now()): boolean {
+function initialSyncGateOpen(): boolean {
   if (!hasFirestoreConfig || !started) return true;
-  if (initialSyncComplete()) return true;
-  // Semua sumber inti settled (diterima atau error): jangan tahan antrean
-  // hanya karena satu koleksi gagal dibaca.
-  if (CORE_SNAPSHOT_SOURCES.every((src) => {
-    const st = snapshotSources.get(src);
-    return Boolean(st?.received || st?.error);
-  })) return true;
-  return syncStartedAtMs > 0 && nowMs - syncStartedAtMs >= INITIAL_SYNC_GATE_MAX_MS;
+  return initialSyncComplete();
 }
 function incompleteSourceList(): string[] {
   const out: string[] = [];
   for (const [src, st] of snapshotSources.entries()) {
     if (st.error) out.push(`${src}:error`);
     else if (st.truncated) out.push(`${src}:truncated`);
-    else if (!st.received && CORE_SNAPSHOT_SOURCES.includes(src)) out.push(`${src}:loading`);
+    else if (!st.applied && CORE_SNAPSHOT_SOURCES.includes(src)) out.push(`${src}:loading`);
   }
   return out;
 }
@@ -526,11 +553,16 @@ export function isPreClearRecord(sliceKey: string, data: Record<string, unknown>
   const cutoff = ['assets', 'assetTransfers', 'assetMaintenance', 'assetAudits'].includes(sliceKey)
     ? ASSET_CLEAR_CUTOFF_MS : DATA_CLEAR_CUTOFF_MS;
   const own = recordOwnTimestampMs(data);
-  // Benefit/TTD kartu lama tanpa tanggal simpan sendiri = pra-pengosongan:
-  // record baru kini distempel updatedAtMs saat Simpan (saveLocalCollection),
-  // jadi yang tanpa timestamp tidak ditampilkan dan tidak di-upload ulang
-  // bertanggal baru dari HP yang offline sejak sebelum 30 Des.
-  if (own === 0 && (sliceKey === 'benefitParkirForms' || sliceKey === 'parkingCardSignatures')) return true;
+  // Benefit/TTD kartu tanpa tanggal simpan sendiri: nilai dari waktu
+  // tulis dokumennya. Dokumen yang ditulis ke cloud SETELAH pengosongan
+  // (incomingMs > cutoff) adalah data sah pasca-pengosongan dan tidak
+  // boleh hilang saat refresh hanya karena isinya tidak berstempel;
+  // tanpa bukti itu (incomingMs 0 = salinan lokal / pra-pengosongan)
+  // tetap dianggap pra-pengosongan agar HP lama tidak meng-upload ulang
+  // data lama bertanggal baru.
+  if (own === 0 && (sliceKey === 'benefitParkirForms' || sliceKey === 'parkingCardSignatures')) {
+    return !(incomingMs > cutoff);
+  }
   // Record lama yang diedit setelah pengosongan (updatedAtMs baru) tetap sah.
   if (own > 0) return own <= cutoff;
   // Tanpa field waktu sama sekali: pakai waktu tulis dokumennya.
@@ -1041,9 +1073,12 @@ async function flushOfflineQueue(): Promise<void> {
   const failedBlobIds = new Set<string>();
   const heldOpKeys = new Set<string>();
   const flushedOps: Array<[string, number]> = [];
-  // Device baru / snapshot awal belum lengkap: op record/slice/KV ditahan
-  // (blob tetap boleh naik) agar seed lokal tidak menimpa cloud sebelum
-  // data cloud sempat diterima. Antrean persisten, tidak hilang.
+  // Snapshot awal inti belum selesai DITERAPKAN: op record/slice/KV
+  // ditahan (blob tetap boleh naik) agar seed/op basi lokal tidak
+  // menimpa cloud sebelum isi cloud diterapkan. Snapshot yang baru
+  // diterima, listener error, atau berlalunya waktu tidak membuka
+  // gerbang ini; markSnapshotSource menjadwalkan flush lagi begitu
+  // snapshot awal applied. Antrean persisten, tidak hilang.
   const gateNonBlob = started && !initialSyncGateOpen();
 
   // Flush blobs FIRST so record/kv docs never reference missing chunks!
@@ -1353,9 +1388,9 @@ async function flushOfflineQueue(): Promise<void> {
       atMs: Date.now(),
     });
   } else if (gateNonBlob && pendingOfflineQueue.size > 0) {
-    // Bangun lagi saat gerbang kedaluwarsa, walau snapshot tak kunjung tiba.
-    const waitMs = Math.max(500, INITIAL_SYNC_GATE_MAX_MS - (Date.now() - syncStartedAtMs));
-    scheduleFlush(waitMs);
+    // Op tertahan gerbang snapshot awal: tidak ada timer kedaluwarsa.
+    // Flush dijadwalkan ulang oleh markSnapshotSource saat snapshot
+    // inti applied (listener error di-resubscribe sampai berhasil).
   } else if (!gateNonBlob && Array.from(pendingOfflineQueue.values()).some((op) => (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER)) {
     scheduleRetry(); // hanya op permanen menunggu jadwal retry
   }
@@ -2325,22 +2360,38 @@ function enqueueSnapshotWork(work: () => Promise<void>): void {
 /**
  * Antrean sesi sebelumnya gagal dipersist (kuota) lalu refresh: op hilang,
  * tetapi record lokal + baseline-nya tetap ada sehingga diff biasa tidak
- * pernah mengantre ulang. Setelah snapshot inti lengkap, record lokal
- * (record slice/Manpower/checklist, Log/Linen KV, slot Kulkas, checklist
- * divisi) yang dokumennya tidak terbukti ada di cloud diantre ulang.
- * Wash/RFID dikecualikan (fleetFirestoreSync sudah reconcile sendiri),
- * vehicles/master seed dikecualikan, penghapusan tidak dihidupkan lewat
- * jalur ini (partial, tanpa tombstone implisit), record stripped/pre-clear
- * dilewati. Guard baseHash/getDoc di flush tetap menolak save basi bila
- * dokumen cloud ternyata ada tetapi di luar jendela snapshot.
+ * pernah mengantre ulang. Record lokal (record slice/Manpower/checklist,
+ * Log/Linen KV, slot Kulkas, checklist divisi) yang dokumennya absen dari
+ * cloud diantre ulang — TETAPI hanya per bagian yang jendela snapshotnya
+ * terbukti lengkap (applied dari server, tidak terpotong batas query,
+ * tidak error). Snapshot yang baru diterima, listener yang error, atau
+ * berlalunya waktu tidak pernah memicu reconcile: sebelum applied,
+ * cloudKnownDocKeys belum berisi dokumen cloud sehingga hampir semua
+ * record lokal tampak "absen" dan akan ter-upload ulang membabi buta
+ * (termasuk menghidupkan yang sudah dihapus/diubah device lain).
+ * Bagian yang belum lengkap ditunda dan dicoba lagi saat sumbernya
+ * applied; bagian yang terpotong jendelanya tidak di-reconcile sama
+ * sekali sesi ini (record lokal tetap tampil, tidak di-upload ulang).
+ * Wash/RFID dikecualikan (fleetFirestoreSync reconcile sendiri dengan
+ * aturan yang sama), vehicles/master seed dikecualikan, penghapusan
+ * tidak dihidupkan lewat jalur ini (partial, tanpa tombstone implisit),
+ * record stripped/pre-clear dilewati.
  */
+const queueReconcileDoneSections = new Set<string>();
 function reconcileStrandedLocalData(): void {
-  if (queueReconcileDone || typeof window === 'undefined') return;
-  queueReconcileDone = true;
-  needsQueueReconcile = false;
+  if (queueReconcileDone || !needsQueueReconcile || typeof window === 'undefined') return;
+  // Gerbang inti: snapshot slices/records-global/kv-global harus sudah
+  // diterapkan, bukan sekadar diterima/error/timeout.
+  if (!initialSyncComplete()) return;
   const stripped = loadStrippedRecordKeys();
-  let resetBaseline = false;
-  if (dbAdapter) {
+  const sections: Array<[string, boolean]> = [];
+  const recordsComplete = initialSnapshotsComplete(
+    snapshotSources,
+    ['records-global', 'records-live', 'records-tombstone'],
+  );
+  sections.push(['records', recordsComplete]);
+  if (recordsComplete && !queueReconcileDoneSections.has('records') && dbAdapter) {
+    let resetBaseline = false;
     const dbState = dbAdapter.getDb() as unknown as Record<string, unknown>;
     for (const sliceKey of RECORD_SLICE_KEYS) {
       if (sliceKey === 'vehicleWash' || sliceKey === 'vehicleCardUsage' || sliceKey === 'vehicles') continue;
@@ -2367,6 +2418,7 @@ function reconcileStrandedLocalData(): void {
       if (lastAttachmentHashes.delete(attId)) resetBaseline = true;
     }
     if (resetBaseline) notifyLocalDbSaved(dbAdapter.getDb(), 'sync-reconcile');
+    queueReconcileDoneSections.add('records');
   }
   loadKvBaselines();
   const reconcileKvArray = (key: string, records: Array<Record<string, unknown>>): void => {
@@ -2383,38 +2435,56 @@ function reconcileStrandedLocalData(): void {
     if (eligible.length > 0) syncKvRecordsToCloud(key, eligible, [], 'sync-reconcile', { partial: true });
   };
   for (const key of ['mhkn_vehicle_in_out_logs_v1', 'mhkn_linen_records_v1', 'mhkn_linen_mutations_v1', 'mhkn_linen_audits_v1']) {
+    const complete = initialSnapshotsComplete(snapshotSources, [`kv:${key}`, `kv-del:${key}`]);
+    sections.push([`kv:${key}`, complete]);
+    if (!complete || queueReconcileDoneSections.has(`kv:${key}`)) continue;
     try {
       const parsed = JSON.parse(window.localStorage.getItem(key) || '[]') as unknown;
       if (Array.isArray(parsed)) reconcileKvArray(key, parsed as Array<Record<string, unknown>>);
+      queueReconcileDoneSections.add(`kv:${key}`);
     } catch { /* abaikan key korup */ }
   }
-  try {
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const key = window.localStorage.key(i);
-      if (!key) continue;
-      if (key.startsWith('mhkn_kulkas_cleaning_card_v2_')) {
-        const parsed = JSON.parse(window.localStorage.getItem(key) || '{}') as Record<string, Record<string, unknown>>;
-        const records = Object.entries(parsed)
-          .filter(([, entry]) => entry && typeof entry === 'object')
-          .map(([slot, entry]) => ({ ...entry, id: slot }));
-        reconcileKvArray(key, records);
-      } else if (key.startsWith('mhkn_ga_div_checklist_v1_') && !key.includes('__')) {
-        const opKey = `${KV_COLLECTION}::${makeKvDocId(key)}`;
-        if (cloudKnownDocKeys.has(opKey) || pendingOfflineQueue.has(opKey)) continue;
-        const payload = JSON.parse(window.localStorage.getItem(key) || 'null') as Record<string, unknown> | null;
-        if (payload && recordOwnTimestampMs(payload) > DATA_CLEAR_CUTOFF_MS) {
-          syncKvValueToCloud(key, payload, 'sync-reconcile');
+  const kulkasComplete = initialSnapshotsComplete(snapshotSources, ['kv:mhkn_kulkas_cleaning_card_v2_']);
+  const divComplete = initialSnapshotsComplete(snapshotSources, ['kv:mhkn_ga_div_checklist_v1_']);
+  sections.push(['kv:kulkas', kulkasComplete], ['kv:div-checklist', divComplete]);
+  if ((kulkasComplete && !queueReconcileDoneSections.has('kv:kulkas'))
+    || (divComplete && !queueReconcileDoneSections.has('kv:div-checklist'))) {
+    try {
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (!key) continue;
+        if (kulkasComplete && key.startsWith('mhkn_kulkas_cleaning_card_v2_')) {
+          const parsed = JSON.parse(window.localStorage.getItem(key) || '{}') as Record<string, Record<string, unknown>>;
+          const records = Object.entries(parsed)
+            .filter(([, entry]) => entry && typeof entry === 'object')
+            .map(([slot, entry]) => ({ ...entry, id: slot }));
+          reconcileKvArray(key, records);
+        } else if (divComplete && key.startsWith('mhkn_ga_div_checklist_v1_') && !key.includes('__')) {
+          const opKey = `${KV_COLLECTION}::${makeKvDocId(key)}`;
+          if (cloudKnownDocKeys.has(opKey) || pendingOfflineQueue.has(opKey)) continue;
+          const payload = JSON.parse(window.localStorage.getItem(key) || 'null') as Record<string, unknown> | null;
+          if (payload && recordOwnTimestampMs(payload) > DATA_CLEAR_CUTOFF_MS) {
+            syncKvValueToCloud(key, payload, 'sync-reconcile');
+          }
         }
       }
-    }
-  } catch { /* abaikan */ }
+      if (kulkasComplete) queueReconcileDoneSections.add('kv:kulkas');
+      if (divComplete) queueReconcileDoneSections.add('kv:div-checklist');
+    } catch { /* abaikan */ }
+  }
+  if (sections.every(([name]) => queueReconcileDoneSections.has(name))) {
+    queueReconcileDone = true;
+    needsQueueReconcile = false;
+    // Marker kuota sesi lalu sudah ditangani: persist ulang antrean agar
+    // marker/status tidak menganggap antrean masih gagal tersimpan.
+    persistOfflineQueue();
+  }
   emitSyncStatus();
 }
 
 export function startRealtimeSync(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
-  if (!syncStartedAtMs) syncStartedAtMs = Date.now();
   try {
     needsQueueReconcile = window.localStorage.getItem(QUEUE_PERSIST_ERROR_KEY) === '1';
     if (needsQueueReconcile) queuePersistErrorFlag = true;
@@ -2563,6 +2633,30 @@ export function startRealtimeSync(): void {
     if (pendingOfflineQueue.size > 0 && navigator.onLine !== false) scheduleFlush(0);
   }, 60_000);
 
+  // Snapshot server ditandai applied hanya SETELAH work-nya selesai di
+  // snapshotChain (hidrasi + penerapan ke DB lokal/KV). Snapshot cache
+  // diterapkan lokal tetapi tidak pernah membuka gerbang flush/reconcile.
+  // Work kosong tetap diantre sebagai penanda agar applied menunggu
+  // snapshot cache sebelumnya yang masih antre di chain yang sama.
+  const enqueueAppliedSnapshot = (
+    source: string,
+    snapshot: QuerySnapshot,
+    truncated: boolean,
+    work: () => Promise<void>,
+  ): void => {
+    if (snapshot.metadata.fromCache) {
+      enqueueSnapshotWork(work);
+      return;
+    }
+    markSnapshotSource(source, { received: true });
+    enqueueSnapshotWork(async () => {
+      await work();
+      markSnapshotSource(source, { received: true, applied: true, truncated, error: null });
+      lastSyncedAtIso = new Date().toISOString();
+      emitSyncStatus();
+    });
+  };
+
   // 1. Listen to config / singleton slices (partial merge)
   subscribeManaged(
     'slices',
@@ -2572,17 +2666,10 @@ export function startRealtimeSync(): void {
       // itu tidak akan diulang, perubahan device lain hilang permanen.
       // Guard per-dokumen (pending op + timestamp) sudah menangani echo.
       const changes = snapshot.docChanges().filter((ch) => ch.type !== 'removed');
-      if (changes.length > 0) {
-        enqueueSnapshotWork(async () => {
-          // Slice berbeda independen: terapkan paralel.
-          await Promise.all(changes.map((ch) => handleIncomingSliceDoc(ch.doc.id, ch.doc.data() as Record<string, unknown>)));
-        });
-      }
-      if (!snapshot.metadata.fromCache) {
-        markSnapshotSource('slices', { received: true, truncated: snapshot.size >= 500, error: null });
-        lastSyncedAtIso = new Date().toISOString();
-        emitSyncStatus();
-      }
+      enqueueAppliedSnapshot('slices', snapshot, snapshot.size >= 500, async () => {
+        // Slice berbeda independen: terapkan paralel.
+        await Promise.all(changes.map((ch) => handleIncomingSliceDoc(ch.doc.id, ch.doc.data() as Record<string, unknown>)));
+      });
     },
     (error) => {
       if (!isOfflineOrTransientFirestoreError(error)) {
@@ -2599,14 +2686,11 @@ export function startRealtimeSync(): void {
       source,
       makeQuery,
       (snapshot) => {
-        if (!snapshot.metadata.fromCache) {
-          markSnapshotSource(source, { received: true, truncated: snapshot.size >= maxDocs, error: null });
-        }
         const batch = snapshot
           .docChanges()
           .filter((ch) => ch.type !== 'removed')
           .map((ch) => ({ docId: ch.doc.id, rawData: ch.doc.data() as Record<string, unknown> }));
-        if (batch.length > 0) enqueueSnapshotWork(() => handleIncomingRecordBatch(batch));
+        enqueueAppliedSnapshot(source, snapshot, snapshot.size >= maxDocs, () => handleIncomingRecordBatch(batch));
       },
       (error) => {
         if (!isOfflineOrTransientFirestoreError(error)) {
@@ -2636,14 +2720,7 @@ export function startRealtimeSync(): void {
         .docChanges()
         .filter((ch) => ch.type !== 'removed')
         .map((ch) => ({ docId: ch.doc.id, rawData: ch.doc.data() as Record<string, unknown> }));
-      if (batch.length > 0) {
-        enqueueSnapshotWork(() => handleIncomingRecordBatch(batch));
-      }
-      if (!snapshot.metadata.fromCache) {
-        markSnapshotSource('records-global', { received: true, truncated: snapshot.size >= 20000, error: null });
-        lastSyncedAtIso = new Date().toISOString();
-        emitSyncStatus();
-      }
+      enqueueAppliedSnapshot('records-global', snapshot, snapshot.size >= 20000, () => handleIncomingRecordBatch(batch));
     },
     (error) => {
       if (!isOfflineOrTransientFirestoreError(error)) {
@@ -2670,20 +2747,14 @@ export function startRealtimeSync(): void {
           .docChanges()
           .filter((ch) => ch.type !== 'removed')
           .map((ch) => ({ docId: ch.doc.id, rawData: ch.doc.data() as Record<string, unknown> }));
-        if (batch.length > 0) {
-          enqueueSnapshotWork(() => handleIncomingKvDocs(batch));
-        }
-        if (!snapshot.metadata.fromCache) {
-          // KV global memang jendela terbaru; kelengkapan per-key dinilai
-          // dari query per-key, global yang penuh bukan berarti partial.
-          markSnapshotSource(source, {
-            received: true,
-            truncated: source !== 'kv-global' && snapshot.size >= maxDocs,
-            error: null,
-          });
-          lastSyncedAtIso = new Date().toISOString();
-          emitSyncStatus();
-        }
+        // KV global memang jendela terbaru; kelengkapan per-key dinilai
+        // dari query per-key, global yang penuh bukan berarti partial.
+        enqueueAppliedSnapshot(
+          source,
+          snapshot,
+          source !== 'kv-global' && snapshot.size >= maxDocs,
+          () => handleIncomingKvDocs(batch),
+        );
       },
       (error) => {
         if (!isOfflineOrTransientFirestoreError(error)) {
@@ -2773,6 +2844,10 @@ export function stopRealtimeSync(): void {
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;
+  }
+  if (reconcileScheduleTimer) {
+    clearTimeout(reconcileScheduleTimer);
+    reconcileScheduleTimer = null;
   }
   started = false;
 }

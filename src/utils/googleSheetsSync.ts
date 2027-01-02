@@ -992,21 +992,162 @@ export async function pushAllDataToGoogleSheets(
   }
 }
 
-function hydrateLocalDataFromPulledPayload(parsed: {
-  sheets?: Record<string, Array<Record<string, unknown>>>;
-  stateSnapshot?: {
-    pdfConfig?: PdfSignatureConfig;
-    divisionChecklists?: Partial<Record<ChecklistDivisionId, DivisionDailyChecklistState[]>>;
-    dbCore?: Partial<LocalErpDatabase>;
-  } | null;
-}): number {
+// Pull (terutama auto-pull awal sesi) tidak boleh mengosongkan data lokal:
+// array kosong/bukan array dari Sheets tidak pernah menimpa data yang ada,
+// dan record lokal yang belum ada di Sheets dipertahankan (merge union per
+// id). Record id sama: versi dengan updatedAt/createdAt lebih baru menang;
+// bila timestamp tidak bisa dibandingkan, preferIncoming menentukan pemenang
+// (auto-pull: lokal menang agar snapshot Sheets basi tidak menimpa data
+// Firestore yang lebih segar; pull manual: Sheets menang agar edit sel
+// manual tetap diterapkan).
+export function mergePulledRecords<T extends { id: string }>(
+  local: T[],
+  incoming: unknown,
+  preferIncomingOnTie = true,
+): T[] {
+  if (!Array.isArray(incoming) || incoming.length === 0) return local;
+  const tsOf = (r: unknown): number => {
+    const rec = r as { updatedAt?: unknown; createdAt?: unknown } | null;
+    const raw = rec?.updatedAt ?? rec?.createdAt;
+    const ms = typeof raw === 'string' ? Date.parse(raw) : NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const byId = new Map<string, T>();
+  const withoutId: T[] = [];
+  const seenJson = new Set<string>();
+  const addWithoutId = (r: T) => {
+    const json = JSON.stringify(r);
+    if (!seenJson.has(json)) {
+      seenJson.add(json);
+      withoutId.push(r);
+    }
+  };
+  for (const r of local) {
+    if (r && typeof r.id === 'string' && r.id) byId.set(r.id, r);
+    else if (r) addWithoutId(r);
+  }
+  for (const raw of incoming) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as T;
+    if (typeof r.id !== 'string' || !r.id) {
+      addWithoutId(r);
+      continue;
+    }
+    const prev = byId.get(r.id);
+    if (!prev) {
+      byId.set(r.id, r);
+      continue;
+    }
+    const prevTs = tsOf(prev);
+    const nextTs = tsOf(r);
+    if (nextTs !== prevTs && nextTs > 0 && prevTs > 0) {
+      if (nextTs > prevTs) byId.set(r.id, r);
+    } else if (preferIncomingOnTie) {
+      byId.set(r.id, r);
+    }
+  }
+  return [...byId.values(), ...withoutId];
+}
+
+const CHECKLIST_SHIFT_KEYS: ChecklistShiftKey[] = ['pagi', 'siang', 'malam'];
+
+function checklistHasContent(st: Partial<DivisionDailyChecklistState> | null | undefined): boolean {
+  if (!st) return false;
+  if (CHECKLIST_SHIFT_KEYS.some((s) => Object.keys(st.answers?.[s] ?? {}).length > 0)) return true;
+  if (CHECKLIST_SHIFT_KEYS.some((s) => (st.officers?.[s] ?? '').trim())) return true;
+  if (Object.values(st.customItems ?? {}).some((list) => Array.isArray(list) && list.length > 0)) {
+    return true;
+  }
+  return false;
+}
+
+// Checklist hasil pull digabung per shift/item, bukan ditimpa utuh: jawaban
+// dan petugas lokal yang tidak ada di snapshot dipertahankan, snapshot
+// kosong tidak menghapus isian lokal.
+export function mergePulledChecklistState(
+  local: DivisionDailyChecklistState,
+  incoming: DivisionDailyChecklistState,
+  preferIncomingOnTie = true,
+): DivisionDailyChecklistState {
+  if (!checklistHasContent(incoming)) return local;
+  if (!checklistHasContent(local)) return incoming;
+  const localTs = Date.parse(local.updatedAt || '') || 0;
+  const incomingTs = Date.parse(incoming.updatedAt || '') || 0;
+  const incomingWins =
+    incomingTs !== localTs && incomingTs > 0 && localTs > 0
+      ? incomingTs > localTs
+      : preferIncomingOnTie;
+  const pick = <V,>(localValue: V, incomingValue: V): V =>
+    incomingWins ? incomingValue : localValue;
+  const officers = { ...local.officers };
+  const answers = {
+    pagi: { ...local.answers?.pagi },
+    siang: { ...local.answers?.siang },
+    malam: { ...local.answers?.malam },
+  } as DivisionDailyChecklistState['answers'];
+  for (const shift of CHECKLIST_SHIFT_KEYS) {
+    const incomingOfficer = (incoming.officers?.[shift] ?? '').trim();
+    if (incomingOfficer) {
+      officers[shift] = officers[shift]?.trim()
+        ? pick(officers[shift], incomingOfficer)
+        : incomingOfficer;
+    }
+    for (const [itemId, answer] of Object.entries(incoming.answers?.[shift] ?? {})) {
+      if (!answer) continue;
+      answers[shift][itemId] = answers[shift][itemId]
+        ? pick(answers[shift][itemId], answer)
+        : answer;
+    }
+  }
+  const customItems: DivisionDailyChecklistState['customItems'] = { ...local.customItems };
+  for (const [groupId, list] of Object.entries(incoming.customItems ?? {})) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const merged = [...(customItems[groupId] ?? [])];
+    const known = new Set(merged.map((item) => item.id));
+    for (const item of list) {
+      if (item && !known.has(item.id)) merged.push(item);
+    }
+    customItems[groupId] = merged;
+  }
+  return {
+    ...local,
+    areaOrUnit: incoming.areaOrUnit?.trim()
+      ? pick(local.areaOrUnit, incoming.areaOrUnit)
+      : local.areaOrUnit,
+    officers,
+    answers,
+    customItems,
+  };
+}
+
+function hydrateLocalDataFromPulledPayload(
+  parsed: {
+    sheets?: Record<string, Array<Record<string, unknown>>>;
+    stateSnapshot?: {
+      pdfConfig?: PdfSignatureConfig;
+      divisionChecklists?: Partial<Record<ChecklistDivisionId, DivisionDailyChecklistState[]>>;
+      dbCore?: Partial<LocalErpDatabase>;
+    } | null;
+  },
+  // Auto-pull: data lokal menang saat timestamp seri (snapshot Sheets bisa
+  // basi). Pull manual: Sheets menang agar edit sel manual diterapkan.
+  preferIncomingOnTie = true,
+): number {
   let hydratedRows = 0;
 
   // 1. Hydrate rich stateSnapshot if available
   const snap = parsed.stateSnapshot;
   if (snap) {
-    if (snap.pdfConfig) {
-      savePdfSignatureConfig(snap.pdfConfig, false);
+    const pdfCfg = snap.pdfConfig;
+    if (
+      pdfCfg &&
+      typeof pdfCfg === 'object' &&
+      pdfCfg.slot1 &&
+      pdfCfg.slot2 &&
+      // Config kosong/lebih lama tidak menimpa config lokal yang ada.
+      (pdfCfg.updatedAtMs ?? 0) >= (loadPdfSignatureConfig().updatedAtMs ?? 0)
+    ) {
+      savePdfSignatureConfig(pdfCfg, false);
       hydratedRows += 1;
     }
     if (snap.divisionChecklists) {
@@ -1015,8 +1156,12 @@ function hydrateLocalDataFromPulledPayload(parsed: {
         if (Array.isArray(list)) {
           for (const st of list) {
             if (st && st.dateIso) {
-              saveDivisionChecklistState(st, false);
-              hydratedRows += 1;
+              const local = loadDivisionChecklistState(divId, st.dateIso, '');
+              const mergedState = mergePulledChecklistState(local, st, preferIncomingOnTie);
+              if (mergedState !== local) {
+                saveDivisionChecklistState(mergedState, false);
+                hydratedRows += 1;
+              }
             }
           }
         }
@@ -1024,17 +1169,37 @@ function hydrateLocalDataFromPulledPayload(parsed: {
     }
     if (snap.dbCore) {
       const db = loadLocalErpDb();
+      // Merge union per koleksi; array kosong dari Sheets tidak pernah
+      // mengosongkan koleksi lokal.
       const merged: LocalErpDatabase = {
         ...db,
-        divisionOps: Array.isArray(snap.dbCore.divisionOps) ? snap.dbCore.divisionOps : db.divisionOps,
-        slas: Array.isArray(snap.dbCore.slas) ? snap.dbCore.slas : db.slas,
-        inspections: Array.isArray(snap.dbCore.inspections) ? snap.dbCore.inspections : db.inspections,
-        facilityTours: Array.isArray(snap.dbCore.facilityTours) ? snap.dbCore.facilityTours : db.facilityTours,
-        assets: Array.isArray(snap.dbCore.assets) ? snap.dbCore.assets : db.assets,
-        licenses: Array.isArray(snap.dbCore.licenses) ? snap.dbCore.licenses : db.licenses,
-        budgets: Array.isArray(snap.dbCore.budgets) ? snap.dbCore.budgets : db.budgets,
-        mortuary: Array.isArray(snap.dbCore.mortuary) ? snap.dbCore.mortuary : db.mortuary,
-        settings: snap.dbCore.settings ? { ...db.settings, ...snap.dbCore.settings } : db.settings,
+        divisionOps: mergePulledRecords(db.divisionOps, snap.dbCore.divisionOps, preferIncomingOnTie),
+        slas: mergePulledRecords(db.slas, snap.dbCore.slas, preferIncomingOnTie),
+        inspections: mergePulledRecords(db.inspections, snap.dbCore.inspections, preferIncomingOnTie),
+        facilityTours: mergePulledRecords(db.facilityTours, snap.dbCore.facilityTours, preferIncomingOnTie),
+        assets: mergePulledRecords(db.assets, snap.dbCore.assets, preferIncomingOnTie),
+        licenses: mergePulledRecords(db.licenses, snap.dbCore.licenses, preferIncomingOnTie),
+        budgets: mergePulledRecords(db.budgets, snap.dbCore.budgets, preferIncomingOnTie),
+        mortuary: mergePulledRecords(db.mortuary, snap.dbCore.mortuary, preferIncomingOnTie),
+        settings: snap.dbCore.settings
+          ? {
+              ...db.settings,
+              // Nilai kosong dari Sheets tidak menghapus setting lokal;
+              // auto-pull hanya mengisi setting lokal yang masih kosong.
+              ...Object.fromEntries(
+                Object.entries(snap.dbCore.settings).filter(
+                  ([key, value]) =>
+                    value !== null &&
+                    value !== undefined &&
+                    String(value).trim() !== '' &&
+                    (preferIncomingOnTie ||
+                      !String(
+                        (db.settings as unknown as Record<string, unknown>)[key] ?? '',
+                      ).trim()),
+                ),
+              ),
+            }
+          : db.settings,
       };
       saveLocalErpDb(merged, 'gsheets-pull', false);
     }
@@ -1059,7 +1224,7 @@ function hydrateLocalDataFromPulledPayload(parsed: {
       status: (['Tercapai', 'Terlewat', 'Menunggu'].includes(String(r.Status)) ? String(r.Status) : 'Menunggu') as SlaRecord['status'],
       notes: String(r.Catatan_Periode || ''),
     }));
-    db.slas = mappedSla;
+    db.slas = mergePulledRecords(db.slas, mappedSla, true);
     hydratedRows += mappedSla.length;
     dbTouched = true;
   }
@@ -1082,14 +1247,19 @@ function hydrateLocalDataFromPulledPayload(parsed: {
         ? String(r.Status)
         : 'Normal') as DivisionOpsRecord['status'],
       notes: String(r.Catatan || ''),
-      createdAt: new Date().toISOString(),
+      createdAt: '',
     }));
-    db.divisionOps = mappedOps;
+    const localOpsCreatedAt = new Map(db.divisionOps.map((r) => [r.id, r.createdAt]));
+    db.divisionOps = mergePulledRecords(db.divisionOps, mappedOps, true).map((r) =>
+      r.createdAt
+        ? r
+        : { ...r, createdAt: localOpsCreatedAt.get(r.id) || new Date().toISOString() },
+    );
     hydratedRows += mappedOps.length;
     dbTouched = true;
   }
 
-  if (Array.isArray(sheets.Inspeksi_GA) && sheets.Inspeksi_GA.length > 0 && !snap?.dbCore?.inspections) {
+  if (Array.isArray(sheets.Inspeksi_GA) && sheets.Inspeksi_GA.length > 0 && !(Array.isArray(snap?.dbCore?.inspections) && snap.dbCore.inspections.length > 0)) {
     const mappedInsp: InspectionRecord[] = sheets.Inspeksi_GA.map((r, idx) => ({
       id: String(r.ID || `insp-sheet-${idx + 1}`),
       inspectionCode: String(r.Kode_Inspeksi || `INSP-${idx + 1}`),
@@ -1110,7 +1280,7 @@ function hydrateLocalDataFromPulledPayload(parsed: {
         : 'Closed') as InspectionRecord['status'],
       score: Number(r.Skor_Persen) || 100,
     }));
-    db.inspections = mappedInsp;
+    db.inspections = mergePulledRecords(db.inspections, mappedInsp, true);
     hydratedRows += mappedInsp.length;
     dbTouched = true;
   }
@@ -1133,10 +1303,19 @@ function hydrateLocalDataFromPulledPayload(parsed: {
     }
     for (const [dateIso, list] of byDate.entries()) {
       const current = loadDivisionChecklistState(divId, dateIso, 'Petugas GA');
+      const beforeJson = JSON.stringify(current);
       for (const r of list) {
         const itemId = String(r.Item_ID || '').trim();
         if (!itemId) continue;
-        if (r.Area_Unit && String(r.Area_Unit) !== '-') current.areaOrUnit = String(r.Area_Unit);
+        // Auto-pull hanya mengisi celah; edit sel manual (pull manual)
+        // tetap menimpa isian lokal.
+        if (
+          r.Area_Unit &&
+          String(r.Area_Unit) !== '-' &&
+          (preferIncomingOnTie || !current.areaOrUnit?.trim())
+        ) {
+          current.areaOrUnit = String(r.Area_Unit);
+        }
         const shiftCols: Array<{ shift: ChecklistShiftKey; statusCol: string; officerCol: string }> = [
           { shift: 'pagi', statusCol: 'Status_Pagi', officerCol: 'Petugas_Pagi' },
           { shift: 'siang', statusCol: 'Status_Siang', officerCol: 'Petugas_Siang' },
@@ -1144,9 +1323,20 @@ function hydrateLocalDataFromPulledPayload(parsed: {
         ];
         for (const sc of shiftCols) {
           const off = String(r[sc.officerCol] || '').trim();
-          if (off && off !== '-') current.officers[sc.shift] = off;
+          if (
+            off &&
+            off !== '-' &&
+            (preferIncomingOnTie ||
+              !current.officers[sc.shift]?.trim() ||
+              current.officers[sc.shift] === 'Petugas GA')
+          ) {
+            current.officers[sc.shift] = off;
+          }
           const stVal = String(r[sc.statusCol] || '').trim().toLowerCase();
-          if (stVal === 'sesuai' || stVal === 'temuan' || stVal === 'na') {
+          if (
+            (stVal === 'sesuai' || stVal === 'temuan' || stVal === 'na') &&
+            (preferIncomingOnTie || !current.answers[sc.shift][itemId])
+          ) {
             current.answers[sc.shift][itemId] = {
               ...(current.answers[sc.shift][itemId] ?? { note: '' }),
               status: stVal,
@@ -1154,8 +1344,12 @@ function hydrateLocalDataFromPulledPayload(parsed: {
           }
         }
       }
-      saveDivisionChecklistState(current, false);
-      hydratedRows += list.length;
+      // Baris sheet kosong/'-' tidak menulis ulang (dan tidak menstempel
+      // updatedAt baru pada) checklist lokal yang sudah terisi.
+      if (JSON.stringify(current) !== beforeJson) {
+        saveDivisionChecklistState(current, false);
+        hydratedRows += list.length;
+      }
     }
   }
 
@@ -1168,7 +1362,7 @@ function hydrateLocalDataFromPulledPayload(parsed: {
 
 export async function pullAllDataFromGoogleSheets(
   rawUrl: string,
-  options?: { forceAntiCache?: boolean; actionTitle?: string },
+  options?: { forceAntiCache?: boolean; actionTitle?: string; autoPull?: boolean },
 ): Promise<SyncActionResult> {
   const cleanUrl = (rawUrl || '').trim();
   const forceAntiCache = Boolean(options?.forceAntiCache);
@@ -1255,7 +1449,7 @@ export async function pullAllDataFromGoogleSheets(
       return { ok: false, message: errDetail, durationMs, syncedRows: 0, timestampLabel: tsLabel, logEntry: entry };
     }
 
-    const hydratedRows = hydrateLocalDataFromPulledPayload(parsed);
+    const hydratedRows = hydrateLocalDataFromPulledPayload(parsed, !options?.autoPull);
     const totalRows = Math.max(hydratedRows, parsed.totalRows ?? 0);
     const msg = forceAntiCache
       ? `Berhasil menarik ulang ${totalRows} baris data terbaru (Anti-Cache) dari Google Sheets.`

@@ -175,7 +175,24 @@ export function ParkingRevenueModule({
     }
   };
 
-  const [members, setMembers] = useState<Array<Record<string,string>>>(() => { const raw=loadLocalCollection<any>('parkingMembers'); return Array.isArray(raw)?raw.filter((m)=>m&&typeof m==='object').map((m)=>Object.fromEntries(Object.entries(m).map(([k,v])=>[k,String(v??'')]))):[]; });
+  // Normalisasi yang sama untuk mount dan reload remote/storage: semua
+  // nilai member menjadi string agar tampilan tidak berubah bentuk.
+  const loadMembers = useCallback((): Array<Record<string, string>> => {
+    const raw = loadLocalCollection<any>('parkingMembers');
+    return Array.isArray(raw)
+      ? raw
+          .filter((m) => m && typeof m === 'object')
+          .map((m) =>
+            Object.fromEntries(Object.entries(m).map(([k, v]) => [k, String(v ?? '')])),
+          )
+      : [];
+  }, []);
+  const [members, setMembers] = useState<Array<Record<string, string>>>(loadMembers);
+  // Mount: baca ulang member dari storage terkini (data perangkat lain
+  // bisa tiba sesudah state awal terbentuk).
+  useEffect(() => {
+    setMembers(loadMembers());
+  }, [loadMembers]);
   const [memberChoiceOpen, setMemberChoiceOpen] = useState(false);
   const [memberMode, setMemberMode] = useState<'baru'|'hilang'>('baru');
   const [memberCameraOpen, setMemberCameraOpen] = useState(false);
@@ -194,7 +211,7 @@ export function ParkingRevenueModule({
   // form transaksi/member/status/riwayat terbuka.
   useRemoteRefresh(
     async () => {
-      setMembers((loadLocalCollection<any>('parkingMembers')||[]).filter((m:any)=>m&&typeof m==='object'));
+      setMembers(loadMembers());
       await load(true);
     },
     {

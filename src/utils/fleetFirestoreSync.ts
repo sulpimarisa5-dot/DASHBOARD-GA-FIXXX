@@ -10,7 +10,9 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
+  auth,
   db,
   hasFirestoreConfig,
   isOfflineOrTransientFirestoreError,
@@ -27,6 +29,7 @@ import {
   hasUploadedBlob,
   hydrateLargeBlobs,
   isPreClearRecord,
+  listenerRetryDelayMs,
   loadStrippedRecordKeys,
   markUploadedBlob,
   noteExternallyDeletedRecord,
@@ -76,6 +79,16 @@ const fleetPending = new Map<string, FleetPendingOp>();
 let fleetPendingLoaded = false;
 let fleetFlushing = false;
 let fleetRetryTimer: ReturnType<typeof setTimeout> | null = null;
+// Snapshot server awal ketiga query fleet (jendela terbaru, live,
+// tombstone) sudah diterapkan untuk slice ini. Sebelum itu flush/save
+// fleet ditahan: basis server (knownFleetServer/baseHash) belum dikenal
+// sehingga op pending/lokal bisa menimpa versi cloud yang lebih baru.
+// Sekali applied tetap applied untuk sesi ini walau panel di-unmount.
+const fleetInitialApplied = new Map<FleetSliceKey, boolean>();
+export function isFleetInitialApplied(sliceKey: FleetSliceKey): boolean {
+  if (!hasFirestoreConfig) return true;
+  return fleetInitialApplied.get(sliceKey) === true;
+}
 
 function fleetOpKey(sliceKey: string, recordId: string): string {
   return `${sliceKey}::${recordId}`;
@@ -181,6 +194,11 @@ async function flushFleetPending(): Promise<void> {
   fleetFlushing = true;
   try {
     for (const op of Array.from(fleetPending.values())) {
+      // Gerbang snapshot awal fleet: op slice yang ketiga query-nya
+      // belum applied ditahan (tetap persisten + terlihat pending),
+      // bukan di-flush membabi buta menimpa cloud. Flush dijadwalkan
+      // ulang begitu snapshot awal slice itu applied.
+      if (!isFleetInitialApplied(op.sliceKey)) continue;
       if (op.attempts >= MAX_FLEET_ATTEMPTS) {
         // Retry otomatis berhenti, tetapi statusnya gagal terlihat,
         // bukan pending selamanya yang tampil seperti masih syncing.
@@ -242,11 +260,12 @@ async function flushFleetPending(): Promise<void> {
     emitFleetSyncError(fleetLastError);
     // Hanya jadwalkan retry bila masih ada op yang boleh dicoba lagi.
     const retryable = Array.from(fleetPending.values()).some(
-      (op) => op.attempts < MAX_FLEET_ATTEMPTS && (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER,
+      (op) => isFleetInitialApplied(op.sliceKey)
+        && op.attempts < MAX_FLEET_ATTEMPTS && (op.nextRetryAtMs ?? 0) < Number.MAX_SAFE_INTEGER,
     );
     if (retryable) {
       const nextDue = Math.min(...Array.from(fleetPending.values())
-        .filter((op) => op.attempts < MAX_FLEET_ATTEMPTS)
+        .filter((op) => isFleetInitialApplied(op.sliceKey) && op.attempts < MAX_FLEET_ATTEMPTS)
         .map((op) => Math.max(1_000, (op.nextRetryAtMs ?? Date.now()) - Date.now())));
       scheduleFleetRetry(Math.min(nextDue, 60_000));
     }
@@ -463,6 +482,90 @@ function mergeWithOverlays<T extends { id: string }>(
   return sortFn(Array.from(merged.values()));
 }
 
+/** Keadaan snapshot server awal satu query fleet. */
+export interface FleetQueryInitialState {
+  applied: boolean;
+  truncated: boolean;
+  error: boolean;
+}
+/** Ketiga query fleet sudah menerapkan snapshot server awalnya. */
+export function fleetInitialQueriesApplied(
+  states: ReadonlyMap<string, FleetQueryInitialState>,
+  kinds: readonly string[],
+): boolean {
+  return kinds.every((kind) => states.get(kind)?.applied === true);
+}
+/**
+ * Ketiga query applied dan jendelanya utuh (tidak terpotong, tidak
+ * error): hanya maka record lokal yang absen terbukti tidak ada di
+ * cloud dan boleh di-upload ulang. Bila jendela terpotong, record
+ * lokal di luar jendela tetap dipertahankan di tampilan/DB lokal,
+ * tetapi tidak di-upload ulang membabi buta (bisa jadi sudah dihapus
+ * atau diubah device lain di luar jendela tombstone/live).
+ */
+export function fleetWindowComplete(
+  states: ReadonlyMap<string, FleetQueryInitialState>,
+  kinds: readonly string[],
+): boolean {
+  return kinds.every((kind) => {
+    const st = states.get(kind);
+    return Boolean(st?.applied && !st.truncated && !st.error);
+  });
+}
+
+export interface FleetLocalMergeOptions {
+  /** Jendela fleet terbukti utuh: record lokal absen boleh di-upload ulang. */
+  allowAbsentReupload: boolean;
+  isPreClear: (record: Record<string, unknown>) => boolean;
+  isStrippedEmpty: (recordId: string, record: Record<string, unknown>) => boolean;
+  isPendingDeleted: (recordId: string) => boolean;
+  isKnownDeleted: (recordId: string) => boolean;
+  cutoffMs: number;
+}
+/**
+ * Gabungkan record lokal ke peta server fleet tanpa pernah membuang
+ * record lokal yang tidak ada di jendela snapshot (refresh tidak
+ * mengosongkan data lokal). Mengembalikan record yang harus di-upload
+ * ulang: edit lokal yang lebih baru dari versi server yang dikenal,
+ * dan — hanya bila jendela utuh — record lokal yang absen dari cloud.
+ */
+export function mergeLocalFleetRecords<T extends { id: string }>(
+  serverMap: Map<string, { data: T; updatedAtMs: number; deleted: boolean }>,
+  localRecords: Array<Record<string, unknown>>,
+  options: FleetLocalMergeOptions,
+): Array<{ record: Record<string, unknown>; localMs: number }> {
+  const reuploads: Array<{ record: Record<string, unknown>; localMs: number }> = [];
+  for (const rec of localRecords) {
+    const id = String(rec?.id || '');
+    if (!id) continue;
+    if (options.isPreClear(rec)) continue;
+    const localMs = clampFutureMs(recordOwnTimestampMs(rec));
+    const server = serverMap.get(id);
+    if (server) {
+      // Versi slim lokal (kuota) tidak menimpa versi lengkap server
+      // dan tidak di-upload ulang sebagai foto/TTD kosong.
+      if (options.isStrippedEmpty(id, rec)) continue;
+      // Edit lokal lebih baru dari server (mis. offline lalu refresh):
+      // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
+      if (!server.deleted && localMs > server.updatedAtMs && localMs > options.cutoffMs) {
+        serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
+        reuploads.push({ record: rec, localMs });
+      }
+      continue;
+    }
+    if (options.isPendingDeleted(id)) continue;
+    if (options.isKnownDeleted(id)) continue;
+    // Di luar jendela snapshot / belum ada di server: pertahankan lokal.
+    serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
+    if (options.allowAbsentReupload
+      && localMs > options.cutoffMs
+      && !options.isStrippedEmpty(id, rec)) {
+      reuploads.push({ record: rec, localMs });
+    }
+  }
+  return reuploads;
+}
+
 const knownFleetServer = new Map<string, { updatedAtMs: number; hasRealization: boolean; deleted: boolean; hash?: string; versionMs?: number }>();
 async function writeRecordToFirestore<T extends { id: string }>(
   sliceKey: FleetSliceKey,
@@ -645,16 +748,36 @@ function subscribeSlice<T extends { id: string }>(
   }
 
   let active = true;
-  // Snapshot tiga query diproses berurutan: hidrasi blob query live yang
-  // lambat tidak boleh kalah dari query tombstone yang cepat lalu hasil
-  // merge-nya dibuang (record hilang sampai snapshot berikutnya).
-  // State server gabungan dari beberapa query: terbaru (orderBy), live
-  // saja, dan tombstone saja. Tombstone tidak menghabiskan jendela live,
-  // dan record terbaru tidak terpotong urutan docId.
+  // Tiga query: jendela terbaru (orderBy), live saja, tombstone saja.
+  // Tombstone tidak menghabiskan jendela live, dan record terbaru tidak
+  // terpotong urutan docId. Replace slice lokal + reconcile record
+  // lokal absen HANYA setelah snapshot server awal KETIGA query selesai
+  // diterapkan: snapshot query pertama yang tiba (mis. tombstone kosong
+  // atau live parsial) tidak boleh mengganti isi lokal (refresh -> 0)
+  // dan ketiadaan record di satu query belum membuktikan apa-apa
+  // sebelum dua query lain tiba.
+  type FleetQueryKind = 'window' | 'live' | 'tombstone';
+  const QUERY_KINDS: FleetQueryKind[] = ['window', 'live', 'tombstone'];
+  const queryStates = new Map<FleetQueryKind, FleetQueryInitialState>(
+    QUERY_KINDS.map((kind) => [kind, { applied: false, truncated: false, error: false }]),
+  );
+  const sourceBase = (kind: FleetQueryKind): string =>
+    kind === 'live' ? `fleet:${sliceKey}` : `fleet:${sliceKey}:${kind}`;
+  for (const kind of QUERY_KINDS) fleetIncompleteSources.add(`${sourceBase(kind)}:loading`);
+  registerFleetStatusProvider();
+  // State server gabungan dari beberapa query; snapshot diproses
+  // berurutan agar hidrasi blob query live yang lambat tidak kalah dari
+  // query tombstone yang cepat lalu hasil merge-nya dibuang.
   const serverState = new Map<string, { data: T; updatedAtMs: number; deleted: boolean }>();
 
   let snapshotChain: Promise<void> = Promise.resolve();
-  const processSnapshot = (docs: Array<{ data: () => Record<string, unknown> }>): void => {
+  const processSnapshot = (
+    kind: FleetQueryKind,
+    docs: Array<{ data: () => Record<string, unknown> }>,
+    fromCache: boolean,
+    size: number,
+    maxDocs: number,
+  ): void => {
     const work = async (): Promise<void> => {
       await Promise.all(
         docs.map(async (snapDoc) => {
@@ -693,40 +816,49 @@ function subscribeSlice<T extends { id: string }>(
         }),
       );
       if (!active) return;
+      if (!fromCache) {
+        // Applied dicatat setelah isi snapshot selesai diterapkan ke
+        // serverState, bukan saat snapshot diterima. Snapshot cache
+        // tidak pernah membuka gerbang.
+        queryStates.set(kind, { applied: true, truncated: size >= maxDocs, error: false });
+        fleetIncompleteSources.delete(`${sourceBase(kind)}:loading`);
+        fleetIncompleteSources.delete(`${sourceBase(kind)}:error`);
+        if (size >= maxDocs) fleetIncompleteSources.add(`${sourceBase(kind)}:truncated`);
+        else fleetIncompleteSources.delete(`${sourceBase(kind)}:truncated`);
+        registerFleetStatusProvider();
+      }
+      if (!fleetInitialQueriesApplied(queryStates, QUERY_KINDS)) return;
+      if (!isFleetInitialApplied(sliceKey)) {
+        fleetInitialApplied.set(sliceKey, true);
+        // Op pending slice ini yang tertahan gerbang boleh jalan.
+        void flushFleetPending();
+      }
       const serverMap = new Map(serverState);
-      // Snapshot remote kosong/lebih lama TIDAK boleh menimpa record lokal
-      // yang belum sampai ke Firestore (write gagal/offline): gabungkan
-      // record lokal yang tidak ada di server, kecuali tombstone.
+      // Snapshot remote kosong/parsial TIDAK boleh menimpa record lokal
+      // yang belum sampai ke Firestore atau di luar jendela query:
+      // record lokal absen dipertahankan. Re-upload record absen hanya
+      // bila jendela ketiga query terbukti utuh; bila terpotong, record
+      // dipertahankan tanpa di-upload ulang membabi buta.
       loadFleetPending();
       try {
         const localArr = ((loadLocalErpDb() as unknown as Record<string, unknown>)[sliceKey] as Array<Record<string, unknown>>) || [];
-        for (const rec of localArr) {
-          const id = String(rec?.id || '');
-          if (!id) continue;
-          if (isPreClearRecord(sliceKey, rec)) continue;
-          const localMs = clampFutureMs(recordOwnTimestampMs(rec));
-          const server = serverMap.get(id);
-          if (server) {
-            // Versi slim lokal (kuota) tidak menimpa versi lengkap server
-            // dan tidak di-upload ulang sebagai foto/TTD kosong.
-            if (isStrippedEmptyFleetRecord(sliceKey, id, rec)) continue;
-            // Edit lokal lebih baru dari server (mis. offline lalu refresh):
-            // versi lokal menang dan di-upload ulang, bukan ditimpa snapshot.
-            if (!server.deleted && localMs > server.updatedAtMs && localMs > DATA_CLEAR_CUTOFF_MS) {
-              serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
-              enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
-            }
-            continue;
-          }
-          if (fleetPending.get(fleetOpKey(sliceKey, id))?.deleted) continue;
-          if (knownFleetServer.get(fleetOpKey(sliceKey, id))?.deleted) continue;
-          serverMap.set(id, { data: rec as unknown as T, updatedAtMs: localMs, deleted: false });
-          // Record lokal yang belum ada di server di-upload ulang (retry
-          // offline wash/RFID), bukan hanya ditampilkan. Versi slim
-          // stripped tidak di-upload sebagai kosong.
-          if (localMs > DATA_CLEAR_CUTOFF_MS && !isStrippedEmptyFleetRecord(sliceKey, id, rec)) {
-            enqueueFleetPending({ sliceKey, recordId: id, deleted: false, data: rec, updatedAtMs: localMs, attempts: 0 });
-          }
+        const reuploads = mergeLocalFleetRecords(serverMap, localArr, {
+          allowAbsentReupload: fleetWindowComplete(queryStates, QUERY_KINDS),
+          isPreClear: (rec) => isPreClearRecord(sliceKey, rec),
+          isStrippedEmpty: (id, rec) => isStrippedEmptyFleetRecord(sliceKey, id, rec),
+          isPendingDeleted: (id) => fleetPending.get(fleetOpKey(sliceKey, id))?.deleted === true,
+          isKnownDeleted: (id) => knownFleetServer.get(fleetOpKey(sliceKey, id))?.deleted === true,
+          cutoffMs: DATA_CLEAR_CUTOFF_MS,
+        });
+        for (const { record, localMs } of reuploads) {
+          enqueueFleetPending({
+            sliceKey,
+            recordId: String(record.id || ''),
+            deleted: false,
+            data: record,
+            updatedAtMs: localMs,
+            attempts: 0,
+          });
         }
       } catch {}
       const merged = mergeWithOverlays(serverMap, overlays, sortFn);
@@ -741,44 +873,133 @@ function subscribeSlice<T extends { id: string }>(
     snapshotChain = snapshotChain.then(work, work);
   };
 
-  const unsubs: Unsubscribe[] = [];
-  const subscribeQuery = (q: ReturnType<typeof query>, reportError: boolean, maxDocs: number): void => {
-    unsubs.push(onSnapshot(
-      q,
+  // Listener terkelola: error onSnapshot mematikan listener di SDK
+  // Firestore. Tanpa resubscribe, satu error izin/index/auth membuat
+  // wash/RFID basi (atau tidak pernah applied) sampai reload manual.
+  // Retry backoff terbatas, dan langsung dihidupkan lagi saat
+  // online/visible/auth berubah.
+  interface FleetListener {
+    kind: FleetQueryKind;
+    makeQuery: () => ReturnType<typeof query>;
+    reportError: boolean;
+    maxDocs: number;
+    unsub: Unsubscribe | null;
+    attempt: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    generation: number;
+  }
+  const listeners: FleetListener[] = [];
+  const attachListener = (entry: FleetListener): void => {
+    if (!active) return;
+    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+    entry.generation += 1;
+    const generation = entry.generation;
+    entry.unsub = onSnapshot(
+      entry.makeQuery(),
       (snapshot) => {
-        const source = `fleet:${sliceKey}${reportError ? '' : ':window'}`;
-        if (!snapshot.metadata.fromCache) {
-          if (snapshot.size >= maxDocs) fleetIncompleteSources.add(`${source}:truncated`);
-          else fleetIncompleteSources.delete(`${source}:truncated`);
-          fleetIncompleteSources.delete(`${source}:error`);
-          registerFleetStatusProvider();
-        }
+        if (!active || generation !== entry.generation) return;
+        if (!snapshot.metadata.fromCache) entry.attempt = 0;
         // Hanya dokumen berubah: memproses seluruh snapshot (hidrasi +
         // hash + persist DB utuh) setiap perubahan membakar kuota/CPU HP.
         // Dokumen 'removed' diabaikan: penghapusan tiba lewat query
         // tombstone, record di luar jendela tidak dihapus lokal.
-        processSnapshot(snapshot.docChanges()
-          .filter((ch) => ch.type !== 'removed')
-          .map((ch) => ch.doc) as unknown as Array<{ data: () => Record<string, unknown> }>);
+        processSnapshot(
+          entry.kind,
+          snapshot.docChanges()
+            .filter((ch) => ch.type !== 'removed')
+            .map((ch) => ch.doc) as unknown as Array<{ data: () => Record<string, unknown> }>,
+          snapshot.metadata.fromCache,
+          snapshot.size,
+          entry.maxDocs,
+        );
       },
       (error) => {
-        if (isOfflineOrTransientFirestoreError(error)) return;
-        logFirestoreError(error, OperationType.LIST, RECORDS_COLLECTION);
-        fleetIncompleteSources.add(`fleet:${sliceKey}${reportError ? ':error' : ':window:truncated'}`);
-        registerFleetStatusProvider();
-        if (reportError) onError?.(`Gagal menyinkronkan data ${sliceKey} dari Firestore.`);
+        if (!active || generation !== entry.generation) return;
+        entry.unsub = null;
+        const state = queryStates.get(entry.kind);
+        if (state) queryStates.set(entry.kind, { ...state, error: true });
+        if (!isOfflineOrTransientFirestoreError(error)) {
+          logFirestoreError(error, OperationType.LIST, RECORDS_COLLECTION);
+          fleetIncompleteSources.add(`${sourceBase(entry.kind)}:error`);
+          registerFleetStatusProvider();
+          if (entry.reportError) onError?.(`Gagal menyinkronkan data ${sliceKey} dari Firestore.`);
+        }
+        entry.attempt += 1;
+        const code = typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code) : '';
+        entry.timer = setTimeout(() => {
+          entry.timer = null;
+          attachListener(entry);
+        }, listenerRetryDelayMs(entry.attempt, code));
       },
-    ));
+    );
   };
+  const subscribeQuery = (
+    kind: FleetQueryKind,
+    makeQuery: () => ReturnType<typeof query>,
+    reportError: boolean,
+    maxDocs: number,
+  ): void => {
+    const entry: FleetListener = {
+      kind, makeQuery, reportError, maxDocs, unsub: null, attempt: 0, timer: null, generation: 0,
+    };
+    listeners.push(entry);
+    attachListener(entry);
+  };
+  const reviveDeadListeners = (): void => {
+    for (const entry of listeners) {
+      if (!entry.unsub) {
+        entry.attempt = 0;
+        attachListener(entry);
+      }
+    }
+  };
+  const handleOnline = (): void => {
+    reviveDeadListeners();
+    void flushFleetPending();
+  };
+  const handleVisible = (): void => {
+    if (document.visibilityState === 'visible') reviveDeadListeners();
+  };
+  let authUnsubscribe: Unsubscribe | null = null;
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisible);
+    try {
+      authUnsubscribe = onAuthStateChanged(auth, () => {
+        reviveDeadListeners();
+        void flushFleetPending();
+      });
+    } catch { /* auth tidak tersedia: listener tetap jalan tanpa auth */ }
+  }
   // Terbaru dulu; bila composite index belum ada, query equality di bawah
-  // tetap jalan sebagai fallback (error query orderBy tidak mengosongkan).
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), orderBy('updatedAtMs', 'desc'), limit(MAX_SLICE_DOCS)), false, MAX_SLICE_DOCS);
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', false), limit(MAX_SLICE_DOCS)), true, MAX_SLICE_DOCS);
-  subscribeQuery(query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', true), limit(1000)), false, 1000);
+  // tetap jalan sebagai fallback (error query orderBy tidak mengosongkan,
+  // tetapi replace menunggu ketiganya applied; listener yang error
+  // di-resubscribe sampai index/izin pulih).
+  subscribeQuery('window', () => query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), orderBy('updatedAtMs', 'desc'), limit(MAX_SLICE_DOCS)), false, MAX_SLICE_DOCS);
+  subscribeQuery('live', () => query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', false), limit(MAX_SLICE_DOCS)), true, MAX_SLICE_DOCS);
+  subscribeQuery('tombstone', () => query(collection(db, RECORDS_COLLECTION), where('sliceKey', '==', sliceKey), where('deleted', '==', true), limit(1000)), false, 1000);
 
   return () => {
     active = false;
-    for (const unsub of unsubs) unsub();
+    for (const entry of listeners) {
+      entry.generation += 1;
+      if (entry.timer) clearTimeout(entry.timer);
+      try { entry.unsub?.(); } catch { /* abaikan */ }
+      entry.unsub = null;
+      fleetIncompleteSources.delete(`${sourceBase(entry.kind)}:loading`);
+      fleetIncompleteSources.delete(`${sourceBase(entry.kind)}:error`);
+      fleetIncompleteSources.delete(`${sourceBase(entry.kind)}:truncated`);
+    }
+    registerFleetStatusProvider();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisible);
+    }
+    if (authUnsubscribe) {
+      try { authUnsubscribe(); } catch { /* abaikan */ }
+      authUnsubscribe = null;
+    }
   };
 }
 
@@ -848,6 +1069,10 @@ export async function saveVehicleWashRecord(
 
   noteExternallySyncedRecords('vehicleWash', [stamped as unknown as Record<string, unknown>]);
   enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
+  // Snapshot awal fleet belum applied: jangan tulis membabi buta
+  // menimpa versi cloud yang belum dikenal; op persisten di atas
+  // di-flush begitu ketiga query applied (overlay tetap tampil).
+  if (!isFleetInitialApplied('vehicleWash')) return stamped;
   try {
     await writeRecordToFirestore('vehicleWash', stamped, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleWash', stamped.id);
@@ -890,6 +1115,7 @@ export async function deleteVehicleWashRecord(
 
   noteExternallyDeletedRecord('vehicleWash', id);
   enqueueFleetPending({ sliceKey: 'vehicleWash', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
+  if (!isFleetInitialApplied('vehicleWash')) return;
   try {
     await deleteRecordFromFirestore('vehicleWash', id, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleWash', id);
@@ -977,6 +1203,10 @@ export async function saveVehicleCardUsageRecord(
 
   noteExternallySyncedRecords('vehicleCardUsage', [stamped as unknown as Record<string, unknown>]);
   enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: stamped.id, deleted: false, data: stamped as unknown as Record<string, unknown>, updatedAtMs, attempts: 0, baseHash });
+  // Snapshot awal fleet belum applied: jangan tulis membabi buta
+  // menimpa versi cloud yang belum dikenal; op persisten di atas
+  // di-flush begitu ketiga query applied (overlay tetap tampil).
+  if (!isFleetInitialApplied('vehicleCardUsage')) return stamped;
   try {
     await writeRecordToFirestore('vehicleCardUsage', stamped, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleCardUsage', stamped.id);
@@ -1019,6 +1249,7 @@ export async function deleteVehicleCardUsageRecord(
 
   noteExternallyDeletedRecord('vehicleCardUsage', id);
   enqueueFleetPending({ sliceKey: 'vehicleCardUsage', recordId: id, deleted: true, updatedAtMs, attempts: 0, baseHash });
+  if (!isFleetInitialApplied('vehicleCardUsage')) return;
   try {
     await deleteRecordFromFirestore('vehicleCardUsage', id, updatedAtMs, source, baseHash);
     const key = fleetOpKey('vehicleCardUsage', id);

@@ -32,6 +32,7 @@ import type {
   VehicleWashScheduleRecord,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   deleteVehicleWashRecord,
   saveVehicleWashRecord,
@@ -3259,6 +3260,12 @@ export function VehicleTaxModule({
   useEffect(() => {
     load();
   }, [load]);
+
+  // Pajak/KIR/GPS/SIM dari perangkat/tab lain tanpa refresh halaman;
+  // ditunda selama form tambah/pembayaran/pratinjau terbuka.
+  useRemoteRefresh(load, {
+    canRefresh: () => !open && !payTarget && !payPreview && !payCameraOpen,
+  });
 
   const handleDeleteTax = async (id: string) => {
     setError(null);

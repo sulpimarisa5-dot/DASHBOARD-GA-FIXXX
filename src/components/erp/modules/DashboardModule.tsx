@@ -30,7 +30,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DATA_MUTATED_EVENT,
   loadLocalCollection,
@@ -60,6 +60,7 @@ import {
   GA_DIVISION_CATALOG,
 } from '../../../types/erp';
 import { erpApi } from '../../../utils/erpApi';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import {
   KV_UPDATED_EVENT,
   REMOTE_SYNC_EVENT,
@@ -568,16 +569,23 @@ export function DashboardModule({
   const [periodRisks, setPeriodRisks] = useState<MonthlyRiskRecord[] | null>(null);
   const [riskPeriodLoading, setRiskPeriodLoading] = useState(false);
 
+  const riskLoadSeqRef = useRef(0);
   const loadRiskRegisterByPeriod = useCallback(
     async (period: string) => {
+      const seq = ++riskLoadSeqRef.current;
       setRiskPeriodLoading(true);
       try {
         const res = await erpApi.getRisks(token, period);
-        setPeriodRisks(res.risks);
+        // Respons periode lama tidak menimpa periode yang sedang dipilih.
+        if (seq !== riskLoadSeqRef.current) return;
+        if (Array.isArray(res.risks)) setPeriodRisks(res.risks);
       } catch {
-        setPeriodRisks([]);
+        // Gagal muat ulang tidak mengosongkan daftar yang sudah tampil.
+        if (seq === riskLoadSeqRef.current) {
+          setPeriodRisks((prev) => prev ?? []);
+        }
       } finally {
-        setRiskPeriodLoading(false);
+        if (seq === riskLoadSeqRef.current) setRiskPeriodLoading(false);
       }
     },
     [token],
@@ -587,6 +595,17 @@ export function DashboardModule({
     if (subMenu !== 'dashboard-risk-register') return;
     loadRiskRegisterByPeriod(selectedRiskPeriod);
   }, [subMenu, selectedRiskPeriod, loadRiskRegisterByPeriod]);
+
+  // Risiko periode terpilih dari perangkat/tab lain: periodRisks tidak
+  // boleh basi menutupi riskRegister terbaru dari dashboard summary.
+  useRemoteRefresh(
+    () => {
+      if (subMenu === 'dashboard-risk-register') {
+        return loadRiskRegisterByPeriod(selectedRiskPeriod);
+      }
+    },
+    { canRefresh: () => !riskModalOpen },
+  );
 
   // Meeting Room Booking Modal & Inline Per-Room Forms (4 Dedicated Rooms)
   const [bookingSlot, setBookingSlot] = useState<{ roomId: string; roomName: string; slotLabel: string } | null>(null);

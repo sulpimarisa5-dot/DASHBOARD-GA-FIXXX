@@ -1,7 +1,8 @@
 import { MayapadaDatePicker } from '../../ui/MayapadaDatePicker';
 import { ArrowLeftRight, HeartHandshake } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadLocalCollection, loadLocalErpDb, saveLocalCollection } from '../../../utils/localErpStore';
+import { useRemoteRefresh } from '../../../utils/useRemoteRefresh';
 import { exportRowsToExcel } from '../../../utils/exportUtils';
 import {
   normalizePlateInput,
@@ -133,19 +134,21 @@ export function BenefitPasienModule({ section = 'rwi' }: { section?: 'rwi' | 'pu
     return () => window.clearInterval(timer);
   }, []);
 
-  // Refresh saved records on remote Firestore / BroadcastChannel updates without wiping active form
-  useEffect(() => {
-    const onRemote = (e: Event) => {
-      const source = (e as CustomEvent<{ source?: string }>).detail?.source ?? '';
-      if (true) {
-        setSaved(loadLocalCollection('benefitParkirForms'));
-        setActiveParkingCards((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active') as any);
-        setParkingAudits(loadLocalCollection('parkingCardAudits'));
-      }
-    };
-    window.addEventListener('mhkn-ga-data-mutated', onRemote);
-    return () => window.removeEventListener('mhkn-ga-data-mutated', onRemote);
+  // Muat ulang riwayat/kartu aktif/audit saat mount dan saat ada perubahan
+  // dari perangkat/tab lain (remote, storage antar-tab, fokus kembali),
+  // tanpa menghapus form yang sedang diisi. extraSources: simpan lokal
+  // dari modul lain di tab yang sama (audit kartu parkir, registrasi kartu).
+  const reloadBenefitData = useCallback(() => {
+    setSaved(loadLocalCollection('benefitParkirForms'));
+    setActiveParkingCards((loadLocalErpDb().parkingCards||[]).filter((c:any)=>c.status==='Active') as any);
+    setParkingAudits(loadLocalCollection('parkingCardAudits'));
   }, []);
+  useEffect(() => {
+    reloadBenefitData();
+  }, [reloadBenefitData]);
+  useRemoteRefresh(reloadBenefitData, {
+    extraSources: ['benefitParkirForms', 'parkingCardAudits', 'parkingCards'],
+  });
 
   const hasParkingCard =
     jenisKartu === 'Kartu Parkir' || jenisKartu === 'Kartu Parkir dan Kartu Akses';

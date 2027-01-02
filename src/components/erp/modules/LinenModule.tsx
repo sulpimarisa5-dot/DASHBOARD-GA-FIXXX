@@ -370,6 +370,10 @@ export function LinenModule({ userName }: LinenModuleProps) {
       applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
     };
     const onStorage = (e: StorageEvent) => {
+      if (!e.key) {
+        syncAll();
+        return;
+      }
       if (e.key === LINEN_STORAGE_KEY) applyLinensMerged();
       if (e.key === LINEN_MUTATIONS_KEY) { applyMerged(LINEN_MUTATIONS_KEY, mutationsRef.current, setMutations); applyLinensMerged(); }
       if (e.key === LINEN_AUDITS_KEY) applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
@@ -387,13 +391,23 @@ export function LinenModule({ userName }: LinenModuleProps) {
         applyMerged(LINEN_AUDITS_KEY, auditsRef.current, setAudits);
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncAll();
+    };
     window.addEventListener('storage', onStorage);
     window.addEventListener(KV_UPDATED_EVENT, onKvUpdated);
     window.addEventListener(REMOTE_SYNC_EVENT, syncAll);
+    window.addEventListener('focus', syncAll);
+    document.addEventListener('visibilitychange', onVisible);
+    // Mount: gabung isi storage terkini (snapshot perangkat lain bisa tiba
+    // sebelum modul dibuka) dan rekonsiliasi stok/hutang sejak awal tampil.
+    syncAll();
     return () => {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(KV_UPDATED_EVENT, onKvUpdated);
       window.removeEventListener(REMOTE_SYNC_EVENT, syncAll);
+      window.removeEventListener('focus', syncAll);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 

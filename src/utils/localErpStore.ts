@@ -92,6 +92,8 @@ import {
   TRANSPORTATION_SHIFT_WINDOWS,
 } from './erpLogic';
 import {
+  ASSET_CLEAR_CUTOFF_MS,
+  DATA_CLEAR_CUTOFF_MS,
   getRemoteRecordArrivalMs,
   isPreClearRecord,
   loadStrippedRecordKeys,
@@ -100,6 +102,79 @@ import {
   registerLocalDbAdapter,
   saveStrippedRecordKeys,
 } from './realtimeSync';
+
+// Slice master/config: tidak dikosongkan pengosongan 30 Des 2026 dan
+// penghapusannya tidak dihidupkan lagi oleh union save tab basi.
+const CONFIG_SLICE_KEYS = new Set([
+  'users', 'roles', 'departments', 'locations', 'assetCategories',
+  'masterItems', 'meetingRooms', 'rolePermissions',
+]);
+const MASTER_SLICE_KEYS = new Set([...CONFIG_SLICE_KEYS, 'vehicles']);
+const ASSET_SLICE_KEYS = new Set(['assets', 'assetTransfers', 'assetMaintenance', 'assetAudits']);
+
+function cutoffForSlice(key: string): number {
+  return ASSET_SLICE_KEYS.has(key) ? ASSET_CLEAR_CUTOFF_MS : DATA_CLEAR_CUTOFF_MS;
+}
+/** Terbukti lahir/diubah setelah pengosongan 30 Des 2026. */
+function isPostCutoffRecord(key: string, rec: unknown): boolean {
+  return Boolean(
+    rec && typeof rec === 'object' && !Array.isArray(rec)
+    && recordOwnTimestampMs(rec as Record<string, unknown>) > cutoffForSlice(key),
+  );
+}
+function keepPostCutoffRecords<T>(key: string, arr: T[] | undefined): T[] {
+  return (Array.isArray(arr) ? arr : []).filter((rec) => isPostCutoffRecord(key, rec));
+}
+function keepPostCutoffAttachments(
+  attachments: Record<string, StoredAttachment> | undefined,
+): Record<string, StoredAttachment> {
+  const out: Record<string, StoredAttachment> = {};
+  for (const [id, att] of Object.entries(attachments ?? {})) {
+    if (isPostCutoffRecord('attachments', att)) out[id] = att;
+  }
+  return out;
+}
+/**
+ * DB yang version-nya hilang/tertinggal tetapi berisi record post-cutoff
+ * adalah DB terkini (mis. raw dipulihkan dari backup), bukan DB lama yang
+ * harus dikosongkan migrasi v6/v9/v10.
+ */
+function hasPostCutoffRecords(db: LocalErpDatabase): boolean {
+  for (const [key, value] of Object.entries(db as unknown as Record<string, unknown>)) {
+    if (CONFIG_SLICE_KEYS.has(key)) continue;
+    if (Array.isArray(value) && value.some((rec) => isPostCutoffRecord(key, rec))) return true;
+  }
+  return Object.values(db.attachments ?? {}).some((att) => isPostCutoffRecord('attachments', att));
+}
+/**
+ * Buang entri null/bukan-objek dari semua slice record. Satu record null
+ * tidak boleh membuat load gagal lalu jatuh ke seed kosong (refresh 0),
+ * dan tidak boleh ikut ter-persist untuk meng-crash render berikutnya.
+ */
+function sanitizeDbRecords(db: LocalErpDatabase): void {
+  const obj = db as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(obj)) {
+    if (Array.isArray(value)) {
+      obj[key] = value.filter((rec) => rec && typeof rec === 'object' && !Array.isArray(rec));
+    }
+  }
+  if (db.rolePermissions && typeof db.rolePermissions === 'object') {
+    for (const [roleId, entries] of Object.entries(db.rolePermissions)) {
+      if (Array.isArray(entries)) {
+        db.rolePermissions[roleId] = entries.filter(
+          (rec) => rec && typeof rec === 'object' && !Array.isArray(rec),
+        );
+      }
+    }
+  }
+  if (!db.attachments || typeof db.attachments !== 'object' || Array.isArray(db.attachments)) {
+    db.attachments = {};
+  } else {
+    for (const [id, att] of Object.entries(db.attachments)) {
+      if (!att || typeof att !== 'object' || Array.isArray(att)) delete db.attachments[id];
+    }
+  }
+}
 
 export const LOCAL_ERP_DB_STORAGE_KEY = 'mhkn_ga_standalone_db_v1';
 const LOCAL_ERP_DB_BACKUP_KEY = 'mhkn_ga_standalone_db_backup_v1';
@@ -197,18 +272,26 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
       try { JSON.parse(prevRaw); window.localStorage.setItem(LOCAL_ERP_DB_BACKUP_KEY, prevRaw); } catch { quarantineRawDb(prevRaw); }
     }
   } catch { /* abaikan */ }
-  const stripDataUrls = (value: any, maxLen: number): any => {
-    if (typeof value === 'string' && value.startsWith('data:') && value.length > maxLen) return '';
-    if (Array.isArray(value)) return value.map((v) => stripDataUrls(v, maxLen));
-    if (value && typeof value === 'object') { for (const k of Object.keys(value)) value[k] = stripDataUrls(value[k], maxLen); }
+  // Foto/TTD tersimpan sebagai data: URL maupun base64 polos di dataBase64;
+  // keduanya harus bisa di-strip, kalau tidak semua attempt gagal kuota dan
+  // tidak ada yang ter-persist sama sekali (refresh kembali 0).
+  const stripRichStrings = (value: any, maxLen: number, key = ''): any => {
+    if (typeof value === 'string') {
+      if (value.length > maxLen && (value.startsWith('data:') || key === 'dataBase64')) return '';
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((v) => stripRichStrings(v, maxLen));
+    if (value && typeof value === 'object') {
+      for (const k of Object.keys(value)) value[k] = stripRichStrings(value[k], maxLen, k);
+    }
     return value;
   };
   const attempts: Array<() => LocalErpDatabase> = [
     () => db,
     () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return slim; },
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 200000); },
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 30000); },
-    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripDataUrls(slim, 0); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripRichStrings(slim, 200000); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripRichStrings(slim, 30000); },
+    () => { const slim = JSON.parse(JSON.stringify(db)); slim.attachments = {}; return stripRichStrings(slim, 0); },
   ];
   // Marker lama dipertahankan selama record-nya masih ada dan belum
   // terbukti lengkap kembali (ada isi rich dan persist penuh berhasil).
@@ -284,10 +367,21 @@ function persistLocalDb(db: LocalErpDatabase, allowOverwriteCorrupt = false, fro
       try { window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY); } catch { /* abaikan */ }
       if (!saveStrippedRecordKeys(markers)) continue;
     }
+    const writeCandidate = (): boolean => {
+      try {
+        window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
+        if (allowOverwriteCorrupt) localDbLoadError = false;
+        return true;
+      } catch { return false; }
+    };
+    if (writeCandidate()) return true;
+    // Backup tidak boleh membuat DB utama gagal ter-persist: korbankan
+    // backup lalu coba kandidat yang sama sekali lagi sebelum merampingkan.
     try {
-      window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(candidate));
-      if (allowOverwriteCorrupt) localDbLoadError = false;
-      return true;
+      if (window.localStorage.getItem(LOCAL_ERP_DB_BACKUP_KEY)) {
+        window.localStorage.removeItem(LOCAL_ERP_DB_BACKUP_KEY);
+        if (writeCandidate()) return true;
+      }
     } catch { /* coba versi lebih ramping */ }
   }
   console.error('Penyimpanan lokal penuh: data hanya di memori dan antrean sync.');
@@ -1156,6 +1250,8 @@ export function loadLocalErpDb(): LocalErpDatabase {
     if (!merged.attachments || typeof merged.attachments !== 'object' || Array.isArray(merged.attachments)) {
       merged.attachments = {};
     }
+    // Record null/rusak dibuang sebelum migrasi menyentuh .id-nya.
+    sanitizeDbRecords(merged);
 
     // Migrate v1 dummy seed records cleanly without touching any user-created data
     if (!parsed.version || parsed.version < 2) {
@@ -1180,7 +1276,11 @@ export function loadLocalErpDb(): LocalErpDatabase {
       if (!merged.meetingRooms.some((r) => r.id === 'mr-4')) {
         merged.meetingRooms = defaults.meetingRooms;
       }
-      const isDefaultFleetIds = merged.vehicles.every((v) => v.id.startsWith('veh-'));
+      // Hanya armada seed persis yang diganti defaults; kendaraan custom
+      // ber-id veh-* (uid) tidak boleh ikut ter-reset migrasi lama.
+      const defaultVehicleIds = new Set(defaults.vehicles.map((v) => v.id));
+      const isDefaultFleetIds = merged.vehicles.length > 0
+        && merged.vehicles.every((v) => defaultVehicleIds.has(v.id));
       if (isDefaultFleetIds) {
         merged.vehicles = defaults.vehicles;
       }
@@ -1218,56 +1318,59 @@ export function loadLocalErpDb(): LocalErpDatabase {
     }
 
     // Migrate v6: clear all user-inputted portal data once (preserve master catalogs, auth/session, settings, and PDF signature config)
+    // Record post-cutoff TIDAK ikut dikosongkan: version hilang/tertinggal
+    // pada DB terkini bukan alasan menghapus data setelah 30 Des 2026.
     if (!merged.version || merged.version < 6) {
-      merged.divisionOps = [];
-      merged.slas = [];
-      merged.inspections = [];
-      merged.facilityTours = [];
-      merged.operationalChecklists = [];
-      merged.workPrograms = [];
-      merged.risks = [];
-      merged.meetingBookings = [];
-      merged.vehicles = defaults.vehicles;
-      merged.vehicleUsage = [];
-      merged.vehicleMaintenance = [];
-      merged.vehicleTax = [];
-      merged.vehicleWash = [];
-      merged.vehicleCardUsage = [];
-      merged.driverSims = [];
-      merged.securityCctvOpenings = [];
-      merged.securityCctvCompliance = [];
-      merged.securitySlaEvaluations = [];
-      merged.linenStockCards = [];
-      merged.linenCleanroomChecklists = [];
-      merged.linenVendorChecklists = [];
-      merged.linenFindings = [];
-      merged.linenSlaEvaluations = [];
-      merged.fleetOperationalLogs = [];
-      merged.vehicleHygieneLogs = [];
-      merged.mortuary = [];
-      merged.mortuaryApdChecklists = [];
-      merged.assets = [];
-      merged.assetTransfers = [];
-      merged.assetMaintenance = [];
-      merged.parkingCards = [];
-      merged.accessCards = [];
-      merged.cardHistory = [];
-      merged.parkingTransactions = [];
-      merged.audits = [];
-      merged.licenses = [];
-      merged.budgets = [];
-      merged.hygieneMonthlyLogs = [];
-      merged.hygieneLogistics = [];
-      merged.hygieneItems = [];
-      merged.hygieneRefillLogs = [];
-      merged.attachments = {};
-      merged.reportHistory = [];
-      merged.activityLogs = [];
-      merged.googleRequests = [];
+      const hasPostCutoff = hasPostCutoffRecords(merged);
+      merged.divisionOps = keepPostCutoffRecords('divisionOps', merged.divisionOps);
+      merged.slas = keepPostCutoffRecords('slas', merged.slas);
+      merged.inspections = keepPostCutoffRecords('inspections', merged.inspections);
+      merged.facilityTours = keepPostCutoffRecords('facilityTours', merged.facilityTours);
+      merged.operationalChecklists = keepPostCutoffRecords('operationalChecklists', merged.operationalChecklists);
+      merged.workPrograms = keepPostCutoffRecords('workPrograms', merged.workPrograms);
+      merged.risks = keepPostCutoffRecords('risks', merged.risks);
+      merged.meetingBookings = keepPostCutoffRecords('meetingBookings', merged.meetingBookings);
+      if (!hasPostCutoff) merged.vehicles = defaults.vehicles;
+      merged.vehicleUsage = keepPostCutoffRecords('vehicleUsage', merged.vehicleUsage);
+      merged.vehicleMaintenance = keepPostCutoffRecords('vehicleMaintenance', merged.vehicleMaintenance);
+      merged.vehicleTax = keepPostCutoffRecords('vehicleTax', merged.vehicleTax);
+      merged.vehicleWash = keepPostCutoffRecords('vehicleWash', merged.vehicleWash);
+      merged.vehicleCardUsage = keepPostCutoffRecords('vehicleCardUsage', merged.vehicleCardUsage);
+      merged.driverSims = keepPostCutoffRecords('driverSims', merged.driverSims);
+      merged.securityCctvOpenings = keepPostCutoffRecords('securityCctvOpenings', merged.securityCctvOpenings);
+      merged.securityCctvCompliance = keepPostCutoffRecords('securityCctvCompliance', merged.securityCctvCompliance);
+      merged.securitySlaEvaluations = keepPostCutoffRecords('securitySlaEvaluations', merged.securitySlaEvaluations);
+      merged.linenStockCards = keepPostCutoffRecords('linenStockCards', merged.linenStockCards);
+      merged.linenCleanroomChecklists = keepPostCutoffRecords('linenCleanroomChecklists', merged.linenCleanroomChecklists);
+      merged.linenVendorChecklists = keepPostCutoffRecords('linenVendorChecklists', merged.linenVendorChecklists);
+      merged.linenFindings = keepPostCutoffRecords('linenFindings', merged.linenFindings);
+      merged.linenSlaEvaluations = keepPostCutoffRecords('linenSlaEvaluations', merged.linenSlaEvaluations);
+      merged.fleetOperationalLogs = keepPostCutoffRecords('fleetOperationalLogs', merged.fleetOperationalLogs);
+      merged.vehicleHygieneLogs = keepPostCutoffRecords('vehicleHygieneLogs', merged.vehicleHygieneLogs);
+      merged.mortuary = keepPostCutoffRecords('mortuary', merged.mortuary);
+      merged.mortuaryApdChecklists = keepPostCutoffRecords('mortuaryApdChecklists', merged.mortuaryApdChecklists);
+      merged.assets = keepPostCutoffRecords('assets', merged.assets);
+      merged.assetTransfers = keepPostCutoffRecords('assetTransfers', merged.assetTransfers);
+      merged.assetMaintenance = keepPostCutoffRecords('assetMaintenance', merged.assetMaintenance);
+      merged.parkingCards = keepPostCutoffRecords('parkingCards', merged.parkingCards);
+      merged.accessCards = keepPostCutoffRecords('accessCards', merged.accessCards);
+      merged.cardHistory = keepPostCutoffRecords('cardHistory', merged.cardHistory);
+      merged.parkingTransactions = keepPostCutoffRecords('parkingTransactions', merged.parkingTransactions);
+      merged.audits = keepPostCutoffRecords('audits', merged.audits);
+      merged.licenses = keepPostCutoffRecords('licenses', merged.licenses);
+      merged.budgets = keepPostCutoffRecords('budgets', merged.budgets);
+      merged.hygieneMonthlyLogs = keepPostCutoffRecords('hygieneMonthlyLogs', merged.hygieneMonthlyLogs);
+      merged.hygieneLogistics = keepPostCutoffRecords('hygieneLogistics', merged.hygieneLogistics);
+      merged.hygieneItems = keepPostCutoffRecords('hygieneItems', merged.hygieneItems);
+      merged.hygieneRefillLogs = keepPostCutoffRecords('hygieneRefillLogs', merged.hygieneRefillLogs);
+      merged.attachments = keepPostCutoffAttachments(merged.attachments);
+      merged.reportHistory = keepPostCutoffRecords('reportHistory', merged.reportHistory);
+      merged.activityLogs = keepPostCutoffRecords('activityLogs', merged.activityLogs);
+      merged.googleRequests = keepPostCutoffRecords('googleRequests', merged.googleRequests);
       merged.version = 6;
       merged.updatedAt = new Date().toISOString();
 
-      try {
+      if (!hasPostCutoff) try {
         const keysToRemove: string[] = [
           'mhkn_vehicle_in_out_logs_v1',
           'mhkn_driver_manpower_schedules_v1',
@@ -1298,10 +1401,10 @@ export function loadLocalErpDb(): LocalErpDatabase {
 
     // Migrate v7: kosongkan semua isian data menu Aset Non Medis (27 Des 2026)
     if (!merged.version || merged.version < 7) {
-      merged.assets = [];
-      merged.assetTransfers = [];
-      merged.assetMaintenance = [];
-      (merged as any).assetAudits = [];
+      merged.assets = keepPostCutoffRecords('assets', merged.assets);
+      merged.assetTransfers = keepPostCutoffRecords('assetTransfers', merged.assetTransfers);
+      merged.assetMaintenance = keepPostCutoffRecords('assetMaintenance', merged.assetMaintenance);
+      merged.assetAudits = keepPostCutoffRecords('assetAudits', merged.assetAudits);
       merged.version = 7;
       merged.updatedAt = new Date().toISOString();
       try { window.localStorage.setItem(LOCAL_ERP_DB_STORAGE_KEY, JSON.stringify(merged)); } catch { /* kuota: migrasi tetap di memori */ }
@@ -1311,69 +1414,74 @@ export function loadLocalErpDb(): LocalErpDatabase {
     merged.vehicleWash = (merged.vehicleWash || []).filter((w:any)=> { const ts=recordOwnTimestampMs(w); return !ts || ts > 1798534025290; });
     if (!merged.version || merged.version < 8) { merged.version = 8; merged.updatedAt = new Date().toISOString(); persistLocalDb(merged); }
 
-    // Kosongkan semua isian data dashboard (30 Des 2026)
+    // Kosongkan semua isian data dashboard (30 Des 2026); record
+    // post-cutoff dipertahankan (lihat catatan migrasi v6).
     if (!merged.version || merged.version < 9) {
-      merged.divisionOps = [];
-      merged.slas = [];
-      merged.inspections = [];
-      merged.facilityTours = [];
-      merged.operationalChecklists = [];
-      merged.workPrograms = [];
-      merged.risks = [];
-      merged.meetingBookings = [];
-      merged.vehicleUsage = [];
-      merged.vehicleMaintenance = [];
-      merged.vehicleTax = [];
-      merged.vehicleWash = [];
-      merged.vehicleCardUsage = [];
-      merged.driverSims = [];
-      merged.securityCctvOpenings = [];
-      merged.securityCctvCompliance = [];
-      merged.securitySlaEvaluations = [];
-      merged.linenStockCards = [];
-      merged.linenCleanroomChecklists = [];
-      merged.linenVendorChecklists = [];
-      merged.linenFindings = [];
-      merged.linenSlaEvaluations = [];
-      merged.fleetOperationalLogs = [];
-      merged.vehicleHygieneLogs = [];
-      merged.mortuary = [];
-      merged.mortuaryApdChecklists = [];
-      merged.assets = [];
-      merged.assetTransfers = [];
-      merged.assetMaintenance = [];
-      merged.parkingCards = [];
-      merged.accessCards = [];
-      merged.cardHistory = [];
-      merged.parkingTransactions = [];
-      merged.audits = [];
-      merged.licenses = [];
-      merged.budgets = [];
-      merged.hygieneMonthlyLogs = [];
-      merged.hygieneLogistics = [];
-      merged.hygieneItems = [];
-      merged.hygieneRefillLogs = [];
-      merged.reportHistory = [];
-      merged.activityLogs = [];
-      merged.googleRequests = [];
-      merged.benefitParkirForms = [];
-      merged.manpowerSchedules = [];
-      merged.manpowerCerts = [];
-      merged.parkingMembers = [];
-      merged.parkingCardSignatures = [];
-      merged.assetAudits = [];
-      merged.accessCardAudits = [];
-      merged.parkingCardAudits = [];
-      merged.attachments = {};
-      merged.vehicles = defaults.vehicles;
+      const hasPostCutoff = hasPostCutoffRecords(merged);
+      merged.divisionOps = keepPostCutoffRecords('divisionOps', merged.divisionOps);
+      merged.slas = keepPostCutoffRecords('slas', merged.slas);
+      merged.inspections = keepPostCutoffRecords('inspections', merged.inspections);
+      merged.facilityTours = keepPostCutoffRecords('facilityTours', merged.facilityTours);
+      merged.operationalChecklists = keepPostCutoffRecords('operationalChecklists', merged.operationalChecklists);
+      merged.workPrograms = keepPostCutoffRecords('workPrograms', merged.workPrograms);
+      merged.risks = keepPostCutoffRecords('risks', merged.risks);
+      merged.meetingBookings = keepPostCutoffRecords('meetingBookings', merged.meetingBookings);
+      merged.vehicleUsage = keepPostCutoffRecords('vehicleUsage', merged.vehicleUsage);
+      merged.vehicleMaintenance = keepPostCutoffRecords('vehicleMaintenance', merged.vehicleMaintenance);
+      merged.vehicleTax = keepPostCutoffRecords('vehicleTax', merged.vehicleTax);
+      merged.vehicleWash = keepPostCutoffRecords('vehicleWash', merged.vehicleWash);
+      merged.vehicleCardUsage = keepPostCutoffRecords('vehicleCardUsage', merged.vehicleCardUsage);
+      merged.driverSims = keepPostCutoffRecords('driverSims', merged.driverSims);
+      merged.securityCctvOpenings = keepPostCutoffRecords('securityCctvOpenings', merged.securityCctvOpenings);
+      merged.securityCctvCompliance = keepPostCutoffRecords('securityCctvCompliance', merged.securityCctvCompliance);
+      merged.securitySlaEvaluations = keepPostCutoffRecords('securitySlaEvaluations', merged.securitySlaEvaluations);
+      merged.linenStockCards = keepPostCutoffRecords('linenStockCards', merged.linenStockCards);
+      merged.linenCleanroomChecklists = keepPostCutoffRecords('linenCleanroomChecklists', merged.linenCleanroomChecklists);
+      merged.linenVendorChecklists = keepPostCutoffRecords('linenVendorChecklists', merged.linenVendorChecklists);
+      merged.linenFindings = keepPostCutoffRecords('linenFindings', merged.linenFindings);
+      merged.linenSlaEvaluations = keepPostCutoffRecords('linenSlaEvaluations', merged.linenSlaEvaluations);
+      merged.fleetOperationalLogs = keepPostCutoffRecords('fleetOperationalLogs', merged.fleetOperationalLogs);
+      merged.vehicleHygieneLogs = keepPostCutoffRecords('vehicleHygieneLogs', merged.vehicleHygieneLogs);
+      merged.mortuary = keepPostCutoffRecords('mortuary', merged.mortuary);
+      merged.mortuaryApdChecklists = keepPostCutoffRecords('mortuaryApdChecklists', merged.mortuaryApdChecklists);
+      merged.assets = keepPostCutoffRecords('assets', merged.assets);
+      merged.assetTransfers = keepPostCutoffRecords('assetTransfers', merged.assetTransfers);
+      merged.assetMaintenance = keepPostCutoffRecords('assetMaintenance', merged.assetMaintenance);
+      merged.parkingCards = keepPostCutoffRecords('parkingCards', merged.parkingCards);
+      merged.accessCards = keepPostCutoffRecords('accessCards', merged.accessCards);
+      merged.cardHistory = keepPostCutoffRecords('cardHistory', merged.cardHistory);
+      merged.parkingTransactions = keepPostCutoffRecords('parkingTransactions', merged.parkingTransactions);
+      merged.audits = keepPostCutoffRecords('audits', merged.audits);
+      merged.licenses = keepPostCutoffRecords('licenses', merged.licenses);
+      merged.budgets = keepPostCutoffRecords('budgets', merged.budgets);
+      merged.hygieneMonthlyLogs = keepPostCutoffRecords('hygieneMonthlyLogs', merged.hygieneMonthlyLogs);
+      merged.hygieneLogistics = keepPostCutoffRecords('hygieneLogistics', merged.hygieneLogistics);
+      merged.hygieneItems = keepPostCutoffRecords('hygieneItems', merged.hygieneItems);
+      merged.hygieneRefillLogs = keepPostCutoffRecords('hygieneRefillLogs', merged.hygieneRefillLogs);
+      merged.reportHistory = keepPostCutoffRecords('reportHistory', merged.reportHistory);
+      merged.activityLogs = keepPostCutoffRecords('activityLogs', merged.activityLogs);
+      merged.googleRequests = keepPostCutoffRecords('googleRequests', merged.googleRequests);
+      merged.benefitParkirForms = keepPostCutoffRecords('benefitParkirForms', merged.benefitParkirForms);
+      merged.manpowerSchedules = keepPostCutoffRecords('manpowerSchedules', merged.manpowerSchedules);
+      merged.manpowerCerts = keepPostCutoffRecords('manpowerCerts', merged.manpowerCerts);
+      merged.parkingMembers = keepPostCutoffRecords('parkingMembers', merged.parkingMembers);
+      merged.parkingCardSignatures = keepPostCutoffRecords('parkingCardSignatures', merged.parkingCardSignatures);
+      merged.assetAudits = keepPostCutoffRecords('assetAudits', merged.assetAudits);
+      merged.accessCardAudits = keepPostCutoffRecords('accessCardAudits', merged.accessCardAudits);
+      merged.parkingCardAudits = keepPostCutoffRecords('parkingCardAudits', merged.parkingCardAudits);
+      merged.attachments = keepPostCutoffAttachments(merged.attachments);
+      if (!hasPostCutoff) merged.vehicles = defaults.vehicles;
       merged.version = 9;
       merged.updatedAt = new Date().toISOString();
       persistLocalDb(merged);
-      try { for (let i=window.localStorage.length-1;i>=0;i--) { const k=window.localStorage.key(i); if(k && k.startsWith('mhkn_') && !k.includes('standalone_db') && !k.includes('session') && !k.includes('device_id')) window.localStorage.removeItem(k); } } catch {}
+      if (!hasPostCutoff) try { for (let i=window.localStorage.length-1;i>=0;i--) { const k=window.localStorage.key(i); if(k && k.startsWith('mhkn_') && !k.includes('standalone_db') && !k.includes('session') && !k.includes('device_id')) window.localStorage.removeItem(k); } } catch {}
     }
 
     if (!merged.version || merged.version < 10) {
-      merged.assets=[]; merged.assetTransfers=[]; merged.assetMaintenance=[]; merged.assetAudits=[];
+      merged.assets=keepPostCutoffRecords('assets', merged.assets);
+      merged.assetTransfers=keepPostCutoffRecords('assetTransfers', merged.assetTransfers);
+      merged.assetMaintenance=keepPostCutoffRecords('assetMaintenance', merged.assetMaintenance);
+      merged.assetAudits=keepPostCutoffRecords('assetAudits', merged.assetAudits);
       merged.version=10; merged.updatedAt=new Date().toISOString(); persistLocalDb(merged);
     }
     // Hilangkan data aset MH03NMAA2666 (30 Des 2026)
@@ -1388,7 +1496,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
         // Slice master/config tidak dikosongkan 30 Des, jangan difilter.
         if (!Array.isArray(value) || ['vehicles','users','roles','departments','locations','assetCategories','masterItems','meetingRooms','rolePermissions'].includes(key)) continue;
         (merged as unknown as Record<string, unknown>)[key] = value.filter(
-          (rec: any) => !rec || typeof rec !== 'object' || !isPreClearRecord(key, rec),
+          (rec: any) => rec && typeof rec === 'object' && !isPreClearRecord(key, rec),
         );
       }
       for (const [id, att] of Object.entries(merged.attachments)) {
@@ -1424,6 +1532,7 @@ export function loadLocalErpDb(): LocalErpDatabase {
       if (backup && typeof backup === 'object' && !Array.isArray(backup)) {
         const defaults = createSeedLocalErpDatabase();
         const restored = { ...defaults, ...backup } as LocalErpDatabase;
+        sanitizeDbRecords(restored);
         inMemoryDbCache = restored;
         return restored;
       }
@@ -1435,7 +1544,47 @@ export function loadLocalErpDb(): LocalErpDatabase {
   }
 }
 
+/**
+ * Benefit/TTD kartu tanpa timestamp dianggap pra-pengosongan, sehingga
+ * notifyLocalDbSaved melewatinya tanpa stempel. Record slice itu yang
+ * baru/berubah dibanding isi tersimpan adalah input lokal terkini:
+ * stempel sekarang agar ikut ter-persist dan tidak hilang saat refresh.
+ * Record lama yang tidak berubah tetap tanpa stempel (tetap tersembunyi).
+ */
+function stampChangedBenefitAndSignatureRecords(db: LocalErpDatabase): void {
+  if (typeof window === 'undefined') return;
+  let stored: Partial<LocalErpDatabase> | null = null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ERP_DB_STORAGE_KEY);
+    stored = raw ? (JSON.parse(raw) as Partial<LocalErpDatabase>) : null;
+  } catch { return; }
+  if (!stored) return;
+  const stripTs = (r: Record<string, unknown>) => {
+    const c = { ...r };
+    delete c.updatedAtMs;
+    delete c.createdAtMs;
+    return JSON.stringify(c);
+  };
+  for (const key of ['benefitParkirForms', 'parkingCardSignatures'] as const) {
+    const storedById = new Map(
+      (Array.isArray(stored[key]) ? stored[key] : [])
+        .filter((r: any) => r && typeof r === 'object')
+        .map((r: any) => [String(r.id || ''), r]),
+    );
+    for (const rec of db[key] as Array<Record<string, unknown>>) {
+      const id = String(rec?.id || '');
+      if (!id || recordOwnTimestampMs(rec) > DATA_CLEAR_CUTOFF_MS) continue;
+      const prev = storedById.get(id) as Record<string, unknown> | undefined;
+      if (!prev || stripTs(prev) !== stripTs(rec)) {
+        if (!Number(rec.createdAtMs)) rec.createdAtMs = Date.now();
+        rec.updatedAtMs = Date.now();
+      }
+    }
+  }
+}
+
 export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitEvent = true): void {
+  sanitizeDbRecords(db);
   // Save basi antar-tab: bila localStorage sudah lebih baru dari snapshot
   // yang disimpan, gabungkan record yang hanya ada di versi tersimpan
   // (union per id) agar save tab lama tidak menghapus data tab/device lain.
@@ -1456,12 +1605,17 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
               if (!id || isPreClearRecord(key, rec)) continue;
               const idx = indexById.get(id);
               if (idx === undefined) {
-                // Hanya record yang lahir setelah snapshot db ini yang
-                // digabungkan. Record lama yang tidak ada di db = memang
-                // dihapus pengguna; menghidupkannya lagi membuat
-                // penghapusan master tidak pernah berlaku.
+                // Record yang lahir setelah snapshot db ini digabungkan.
+                // Record tanpa timestamp sendiri tidak bisa dibuktikan
+                // lama/terhapus: untuk slice operasional ia dipertahankan
+                // (data hilang tidak bisa dipulihkan, penghapusan bisa
+                // diulang), sedangkan master/config tetap tidak
+                // dihidupkan lagi agar penghapusannya berlaku.
                 const recMs = Math.min(recordOwnTimestampMs(rec), Date.now() + 5 * 60_000);
-                if (recMs > dbMs) current.push(rec);
+                if (recMs > dbMs || (recMs === 0 && !MASTER_SLICE_KEYS.has(key))) {
+                  indexById.set(id, current.length);
+                  current.push(rec);
+                }
               } else {
                 // Save tab basi tidak menimpa edit record yang sama dari
                 // tab lain: versi tersimpan yang lebih baru menang.
@@ -1481,16 +1635,29 @@ export function saveLocalErpDb(db: LocalErpDatabase, source = 'local-erp', emitE
       }
     } catch { /* abaikan, lanjut save biasa */ }
   }
+  stampChangedBenefitAndSignatureRecords(db);
   db.updatedAt = new Date().toISOString();
   inMemoryDbCache = db;
+  // notify SEBELUM persist: notifyLocalDbSaved menstempel updatedAtMs pada
+  // record baru/berubah. Persist lebih dulu membuat stempel hanya ada di
+  // memori; setelah refresh record tanpa timestamp dianggap pra-pengosongan
+  // dan hilang. Urutan ini aman: antrean sync menerima versi lengkap,
+  // persist sesudahnya yang menulis marker stripped bila kuota memaksa
+  // versi ramping, dan event data-mutated tetap disiarkan setelah persist
+  // agar pembaca localStorage melihat isi terbaru. Kegagalan notify tidak
+  // boleh menggagalkan persist lokal.
+  if (source !== 'firestore-remote' && source !== 'firestore-optimistic') {
+    try {
+      notifyLocalDbSaved(db, source);
+    } catch (error) {
+      console.error('Gagal mengantre sinkronisasi, data tetap disimpan lokal:', error);
+    }
+  }
   if (typeof window !== 'undefined') {
     persistLocalDb(db);
   }
   if (emitEvent) {
     notifyLocalDataMutated(source);
-  }
-  if (source !== 'firestore-remote' && source !== 'firestore-optimistic') {
-    notifyLocalDbSaved(db, source);
   }
 }
 
@@ -1500,6 +1667,7 @@ export function applyRemoteDbPatch(
 ): void {
   const current = loadLocalErpDb();
   const changed = mutator(current);
+  sanitizeDbRecords(current);
   current.assets=(current.assets||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetTransfers=(current.assetTransfers||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetMaintenance=(current.assetMaintenance||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666'); current.assetAudits=(current.assetAudits||[]).filter((a:any)=>a.assetCode!=='MH03NMAA2666');
   if (!changed) return;
   current.updatedAt = new Date().toISOString();
@@ -2954,6 +3122,9 @@ export function loadLocalCollection<T>(key: LocalCollectionKey): T[] {
   return list;
 }
 export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[], deletedIds: string[] = []): void {
+  items = (Array.isArray(items) ? items : []).filter(
+    (item) => item && typeof item === 'object' && !Array.isArray(item),
+  );
   const db = loadLocalErpDb();
   const current = ((db as unknown as Record<string, unknown>)[key] as Array<Record<string, unknown>>) ?? [];
   const itemIds = new Set(items.map((r: any) => String(r?.id || '')));
@@ -2986,7 +3157,11 @@ export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[], dele
   const preserved = current.filter((rec) => {
     const id = String(rec?.id || '');
     if (!id || itemIds.has(id) || deletedIds.includes(id)) return false;
-    if (loadedIds && !loadedIds.has(id)) return true;
+    // Belum pernah load koleksi ini: penyimpan tidak pernah melihat record
+    // yang ada, jadi ketiadaannya di items bukan niat menghapus. Hanya
+    // deletedIds eksplisit yang menghapus.
+    if (!loadedIds) return true;
+    if (!loadedIds.has(id)) return true;
     return getRemoteRecordArrivalMs(key, id) > loadedAt && loadedAt > 0;
   });
   (db as unknown as Record<string, unknown>)[key] = [...mergedItems, ...preserved];
@@ -2997,7 +3172,8 @@ export function saveLocalCollection<T>(key: LocalCollectionKey, items: T[], dele
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
-    if (e.key === LOCAL_ERP_DB_STORAGE_KEY) {
+    // e.key === null berarti tab lain meng-clear seluruh localStorage.
+    if (e.key === null || e.key === LOCAL_ERP_DB_STORAGE_KEY) {
       // Tab lain menyimpan DB: cache tab ini basi, muat ulang saat dibaca.
       inMemoryDbCache = null;
       notifyLocalDataMutated('storage-remote');

@@ -2,9 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   containsUnresolvedBlobRef,
+  DATA_CLEAR_CUTOFF_MS,
+  initialSnapshotsApplied,
+  initialSnapshotsComplete,
+  isPreClearRecord,
   listenerRetryDelayMs,
   mapWithConcurrency,
+  type SnapshotSourceState,
 } from './realtimeSync';
+import {
+  fleetInitialQueriesApplied,
+  fleetWindowComplete,
+  mergeLocalFleetRecords,
+  type FleetQueryInitialState,
+} from './fleetFirestoreSync';
 
 test('mapWithConcurrency membatasi konkurensi dan menjaga urutan hasil', async () => {
   let inFlight = 0;
@@ -41,4 +52,109 @@ test('containsUnresolvedBlobRef mendeteksi ref bersarang, oversized bukan', () =
   assert.equal(containsUnresolvedBlobRef('__mhkn_blob__:oversized:999'), false);
   assert.equal(containsUnresolvedBlobRef(null), false);
   assert.equal(containsUnresolvedBlobRef({ a: { b: '__mhkn_blob__:bl_x:1' } }), true);
+});
+
+const CORE = ['slices', 'records-global', 'kv-global'];
+const srcState = (patch: Partial<SnapshotSourceState>): SnapshotSourceState => ({
+  received: false, applied: false, truncated: false, error: null, ...patch,
+});
+
+test('gerbang flush: received/error saja tidak membuka, applied ketiganya membuka', () => {
+  const receivedOnly = new Map(CORE.map((src) => [src, srcState({ received: true })]));
+  assert.equal(initialSnapshotsApplied(receivedOnly, CORE), false);
+  const errored = new Map(CORE.map((src) => [src, srcState({ received: true, error: 'izin' })]));
+  assert.equal(initialSnapshotsApplied(errored, CORE), false);
+  const twoApplied = new Map(CORE.map((src) => [src, srcState({ received: true, applied: src !== 'kv-global' })]));
+  assert.equal(initialSnapshotsApplied(twoApplied, CORE), false);
+  const allApplied = new Map(CORE.map((src) => [src, srcState({ received: true, applied: true })]));
+  assert.equal(initialSnapshotsApplied(allApplied, CORE), true);
+});
+
+test('reconcile absen hanya bila jendela applied + tidak terpotong + tidak error', () => {
+  const complete = new Map(CORE.map((src) => [src, srcState({ received: true, applied: true })]));
+  assert.equal(initialSnapshotsComplete(complete, CORE), true);
+  const truncated = new Map(complete);
+  truncated.set('records-global', srcState({ received: true, applied: true, truncated: true }));
+  assert.equal(initialSnapshotsComplete(truncated, CORE), false);
+  // Flush tetap boleh (op eksplisit terjaga baseHash), reconcile tidak.
+  assert.equal(initialSnapshotsApplied(truncated, CORE), true);
+  const errored = new Map(complete);
+  errored.set('kv-global', srcState({ received: true, applied: true, error: 'gagal' }));
+  assert.equal(initialSnapshotsComplete(errored, CORE), false);
+  assert.equal(initialSnapshotsComplete(new Map(), CORE), false);
+});
+
+test('cutoff benefit/TTD tanpa stempel sendiri memakai incomingMs pasca-cutoff', () => {
+  for (const sliceKey of ['benefitParkirForms', 'parkingCardSignatures']) {
+    // Dokumen cloud ditulis setelah pengosongan: sah, tidak hilang refresh.
+    assert.equal(isPreClearRecord(sliceKey, { id: 'x' }, DATA_CLEAR_CUTOFF_MS + 1), false);
+    // Dokumen pra-pengosongan / salinan lokal tanpa bukti waktu: ditahan.
+    assert.equal(isPreClearRecord(sliceKey, { id: 'x' }, DATA_CLEAR_CUTOFF_MS), true);
+    assert.equal(isPreClearRecord(sliceKey, { id: 'x' }), true);
+    // Stempel sendiri pasca-cutoff tetap sah, pra-cutoff tetap ditahan
+    // walau dokumennya di-upload ulang setelah cutoff.
+    assert.equal(isPreClearRecord(sliceKey, { id: 'x', updatedAtMs: DATA_CLEAR_CUTOFF_MS + 5 }), false);
+    assert.equal(
+      isPreClearRecord(sliceKey, { id: 'x', updatedAtMs: DATA_CLEAR_CUTOFF_MS - 5 }, DATA_CLEAR_CUTOFF_MS + 1000),
+      true,
+    );
+  }
+});
+
+const KINDS = ['window', 'live', 'tombstone'];
+const fleetState = (patch: Partial<FleetQueryInitialState>): FleetQueryInitialState => ({
+  applied: false, truncated: false, error: false, ...patch,
+});
+
+test('fleet replace menunggu ketiga query applied, reupload absen menunggu jendela utuh', () => {
+  const two = new Map(KINDS.map((k) => [k, fleetState({ applied: k !== 'tombstone' })]));
+  assert.equal(fleetInitialQueriesApplied(two, KINDS), false);
+  assert.equal(fleetWindowComplete(two, KINDS), false);
+  const all = new Map(KINDS.map((k) => [k, fleetState({ applied: true })]));
+  assert.equal(fleetInitialQueriesApplied(all, KINDS), true);
+  assert.equal(fleetWindowComplete(all, KINDS), true);
+  const truncated = new Map(all);
+  truncated.set('tombstone', fleetState({ applied: true, truncated: true }));
+  assert.equal(fleetInitialQueriesApplied(truncated, KINDS), true);
+  assert.equal(fleetWindowComplete(truncated, KINDS), false);
+  const errored = new Map(all);
+  errored.set('window', fleetState({ applied: true, error: true }));
+  assert.equal(fleetWindowComplete(errored, KINDS), false);
+});
+
+test('merge fleet mempertahankan record lokal di luar jendela tanpa reupload membabi buta', () => {
+  const cutoffMs = DATA_CLEAR_CUTOFF_MS;
+  const local = [
+    { id: 'di-luar-jendela', updatedAtMs: cutoffMs + 10 },
+    { id: 'sudah-dihapus', updatedAtMs: cutoffMs + 10 },
+    { id: 'edit-lokal-baru', updatedAtMs: cutoffMs + 5000 },
+    { id: 'pra-cutoff', updatedAtMs: cutoffMs - 10 },
+  ];
+  const makeServer = () => new Map([
+    ['edit-lokal-baru', { data: { id: 'edit-lokal-baru' }, updatedAtMs: cutoffMs + 100, deleted: false }],
+    ['dari-server', { data: { id: 'dari-server' }, updatedAtMs: cutoffMs + 100, deleted: false }],
+  ]);
+  const options = {
+    isPreClear: (rec: Record<string, unknown>) => Number(rec.updatedAtMs) <= cutoffMs,
+    isStrippedEmpty: () => false,
+    isPendingDeleted: () => false,
+    isKnownDeleted: (id: string) => id === 'sudah-dihapus',
+    cutoffMs,
+  };
+  // Jendela terpotong: record absen dipertahankan, hanya edit lokal
+  // yang lebih baru dari versi server dikenal yang di-upload ulang.
+  const serverTruncated = makeServer();
+  const reTruncated = mergeLocalFleetRecords(serverTruncated, local, { ...options, allowAbsentReupload: false });
+  assert.equal(serverTruncated.has('di-luar-jendela'), true);
+  assert.equal(serverTruncated.has('dari-server'), true);
+  assert.equal(serverTruncated.has('sudah-dihapus'), false);
+  assert.equal(serverTruncated.has('pra-cutoff'), false);
+  assert.deepEqual(reTruncated.map((r) => r.record.id), ['edit-lokal-baru']);
+  // Jendela utuh: record lokal absen terbukti belum ada di cloud.
+  const serverComplete = makeServer();
+  const reComplete = mergeLocalFleetRecords(serverComplete, local, { ...options, allowAbsentReupload: true });
+  assert.deepEqual(
+    reComplete.map((r) => r.record.id).sort(),
+    ['di-luar-jendela', 'edit-lokal-baru'],
+  );
 });

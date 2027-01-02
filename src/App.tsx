@@ -81,6 +81,7 @@ import {
   startRealtimeSync,
   stopRealtimeSync,
 } from './utils/realtimeSync';
+import { jakartaTodayIso } from './utils/jakartaDate';
 import { isRemoteStorageKey } from './utils/useRemoteRefresh';
 
 const BREADCRUMBS: Record<ErpMenuId, string> = {
@@ -160,6 +161,57 @@ const BREADCRUMBS: Record<ErpMenuId, string> = {
   'dashboard-access': 'Settings · Hak Akses Dashboard',
   'database-worksheet': 'Settings · Database',
 };
+
+// Sesi tersimpan bisa basi/rusak (versi lama, storage terpotong): bentuk
+// permissions dan target menu divalidasi sebelum dipakai, agar refresh
+// tidak membuka menu tidak dikenal atau menganggap semua modul terlarang
+// hanya karena entri permissions rusak. Permissions kosong yang valid
+// tetap kosong di sini; refreshSession saat mount mengisinya ulang untuk
+// user non-PIN.
+function sanitizePermissions(raw: unknown): RolePermissionEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, RolePermissionEntry>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Partial<RolePermissionEntry>;
+    if (typeof e.moduleKey !== 'string' || !e.moduleKey.trim()) continue;
+    byKey.set(e.moduleKey, {
+      moduleKey: e.moduleKey,
+      canView: e.canView === true,
+      canCreate: e.canCreate === true,
+      canEdit: e.canEdit === true,
+      canDelete: e.canDelete === true,
+      canApprove: e.canApprove === true,
+    });
+  }
+  return Array.from(byKey.values());
+}
+
+function isValidMenuId(value: unknown): value is ErpMenuId {
+  return typeof value === 'string' && value in BREADCRUMBS;
+}
+
+function validateRestoredSession(
+  session: ReturnType<typeof loadActiveSession>,
+): ReturnType<typeof loadActiveSession> {
+  if (!session) return null;
+  if (typeof session.token !== 'string' || !session.token.trim()) return null;
+  const user = session.user as Partial<ErpUser> | null;
+  if (
+    !user ||
+    typeof user.id !== 'string' ||
+    !user.id.trim() ||
+    typeof user.roleCode !== 'string' ||
+    !user.roleCode.trim()
+  ) {
+    return null;
+  }
+  return {
+    ...session,
+    permissions: sanitizePermissions(session.permissions),
+    targetMenu: isValidMenuId(session.targetMenu) ? session.targetMenu : 'dashboard',
+  };
+}
 
 function resolveQrVehicleFromLocation(): SelectedChecklistVehicle | null {
   if (typeof window === 'undefined') return null;
@@ -280,7 +332,7 @@ export default function App() {
   // 100% Client-side persistent session (restored from localStorage on refresh)
   const initialSessionRef = useRef<ReturnType<typeof loadActiveSession> | undefined>(undefined);
   if (initialSessionRef.current === undefined) {
-    initialSessionRef.current = loadActiveSession();
+    initialSessionRef.current = validateRestoredSession(loadActiveSession());
   }
   const initialSession = initialSessionRef.current;
 
@@ -325,6 +377,7 @@ export default function App() {
   const [syncRefreshKey, setSyncRefreshKey] = useState(0);
   const [newVersionAvailable, setNewVersionAvailable] = useState(false);
   const autoPullAttemptedRef = useRef(false);
+  const sessionRefreshMountRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -352,7 +405,7 @@ export default function App() {
     }
   }, []);
 
-  const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [meetingDate, setMeetingDate] = useState(() => jakartaTodayIso());
 
   const loadDashboard = useCallback(
     async (authToken: string, from: string, to: string, mDate?: string, silent = false) => {
@@ -395,8 +448,9 @@ export default function App() {
             JSON.stringify(prev) === JSON.stringify(rulesRes.rules) ? prev : rulesRes.rules,
           );
         }
+        if (!Array.isArray(usersRes.users)) return;
         const fresh = usersRes.users.find((u) => u.id === user.id);
-        if (!fresh) return;
+        if (!fresh || typeof fresh.roleCode !== 'string' || !fresh.roleCode.trim()) return;
         const nextUser: ErpUser = {
           ...fresh,
           pinProfileKey: user.pinProfileKey ?? fresh.pinProfileKey,
@@ -409,11 +463,13 @@ export default function App() {
           const permRes = await erpApi
             .getRolePermissions(token, fresh.roleId)
             .catch(() => null);
-          if (permRes?.permissions) {
+          const freshPermissions = sanitizePermissions(permRes?.permissions);
+          // Respons kosong/rusak tidak menghapus permissions yang berlaku.
+          if (freshPermissions.length > 0) {
             setPermissions((prev) =>
-              JSON.stringify(prev) === JSON.stringify(permRes.permissions)
+              JSON.stringify(prev) === JSON.stringify(freshPermissions)
                 ? prev
-                : permRes.permissions,
+                : freshPermissions,
             );
           }
         }
@@ -426,6 +482,13 @@ export default function App() {
       loadMasterData(token);
       void refreshSession();
     };
+    // Mount sesi hasil restore: permissions/user langsung dibaca ulang,
+    // tidak menunggu event mutasi, fokus, atau interval 15 detik.
+    const sessionKey = `${token}|${user.id}`;
+    if (sessionRefreshMountRef.current !== sessionKey) {
+      sessionRefreshMountRef.current = sessionKey;
+      void refreshSession();
+    }
     const onMutated = () => {
       if (debounce) clearTimeout(debounce);
       debounce = setTimeout(refreshSilent, 300);
@@ -576,6 +639,7 @@ export default function App() {
     pullAllDataFromGoogleSheets(cfg.scriptUrl, {
       forceAntiCache: false,
       actionTitle: 'Auto-Pull Awal Sesi',
+      autoPull: true,
     })
       .then((res) => {
         if (res.ok) {
@@ -645,13 +709,16 @@ export default function App() {
     targetMenu?: ErpMenuId,
   ) => {
     const qrTarget = resolveQrMenuFromLocation();
-    const resolvedTarget = targetMenu ?? qrTarget;
+    const candidateTarget = targetMenu ?? qrTarget;
+    const resolvedTarget = isValidMenuId(candidateTarget) ? candidateTarget : null;
+    const cleanPerms = sanitizePermissions(newPerms);
     const initialMenu =
       resolvedTarget ??
-      resolveDefaultDashboardMenu(newUser.roleCode, newUser.id, dashboardAccessRules, newPerms);
+      resolveDefaultDashboardMenu(newUser.roleCode, newUser.id, dashboardAccessRules, cleanPerms);
+    sessionRefreshMountRef.current = null;
     setToken(newToken);
     setUser(newUser);
-    setPermissions(newPerms);
+    setPermissions(cleanPerms);
     setRecoveryKeyBanner(recoveryKey ?? null);
     setSurface('erp');
     setActiveMenu(initialMenu);
@@ -659,7 +726,7 @@ export default function App() {
     saveActiveSession({
       token: newToken,
       user: newUser,
-      permissions: newPerms,
+      permissions: cleanPerms,
       targetMenu: initialMenu,
       savedAt: new Date().toISOString(),
     });
@@ -668,7 +735,7 @@ export default function App() {
       .then((res) => {
         setDashboardAccessRules(res.rules);
         if (!resolvedTarget) {
-          setActiveMenu(resolveDefaultDashboardMenu(newUser.roleCode, newUser.id, res.rules, newPerms));
+          setActiveMenu(resolveDefaultDashboardMenu(newUser.roleCode, newUser.id, res.rules, cleanPerms));
         }
       })
       .catch(() => {});
@@ -679,6 +746,7 @@ export default function App() {
   const handleLogout = () => {
     clearActiveSession();
     autoPullAttemptedRef.current = false;
+    sessionRefreshMountRef.current = null;
     setToken(null);
     setUser(null);
     setPermissions([]);

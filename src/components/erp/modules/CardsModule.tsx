@@ -326,6 +326,7 @@ export function CardsModule({
     try {
       setBenefitRecords(loadLocalCollection<Record<string, string>>('benefitParkirForms'));
       setCardSignatures(loadLocalCollection<Record<string, string>>('parkingCardSignatures'));
+      setAccessAudits(loadLocalCollection<Record<string, string>>('accessCardAudits'));
       if (kind === 'parking') {
         const res = await erpApi.getParkingCards(token);
         setParkingCards(res.cards);
@@ -352,7 +353,7 @@ export function CardsModule({
   useRemoteRefresh(() => load(true), {
     canRefresh: () =>
       !createOpen && !choiceOpen && !actionCard && !historyView && !auditHistoryOpen,
-    extraSources: ['benefitParkirForms', 'parkingCardSignatures'],
+    extraSources: ['benefitParkirForms', 'parkingCardSignatures', 'accessCardAudits'],
   });
 
   useEffect(() => {
